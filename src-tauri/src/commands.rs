@@ -1,0 +1,48 @@
+use tauri::AppHandle;
+
+use crate::window;
+
+#[tauri::command]
+pub fn toggle_panel(app: AppHandle) -> Result<(), String> {
+    window::toggle_panel(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn show_panel(app: AppHandle) -> Result<(), String> {
+    window::show_panel(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn hide_panel(app: AppHandle) -> Result<(), String> {
+    window::hide_panel(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn enter_panel_mode(app: AppHandle) -> Result<(), String> {
+    window::enter_panel_mode(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn enter_analytics_mode(app: AppHandle) -> Result<(), String> {
+    window::enter_analytics_mode(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn cancel_panel_snap() {
+    window::cancel_panel_snap();
+}
+
+#[tauri::command]
+pub fn reposition_panel(app: AppHandle) -> Result<(), String> {
+    window::reposition_panel(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn fit_panel_height(app: AppHandle, height: f64) -> Result<(), String> {
+    window::fit_panel_height(&app, height).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_panel_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
+    window::set_panel_pinned(&app, pinned).map_err(|e| e.to_string())
+}

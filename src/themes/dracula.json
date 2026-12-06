@@ -1,0 +1,13 @@
+{
+  "id": "dracula",
+  "name": "Dracula",
+  "bg": "#282A36",
+  "surface": "#303240",
+  "border": "#44475A",
+  "fg": "#F8F8F2",
+  "muted": "#B0B4CC",
+  "accent": "#BD93F9",
+  "good": "#50FA7B",
+  "warn": "#FFB86C",
+  "bad": "#FF5555"
+}

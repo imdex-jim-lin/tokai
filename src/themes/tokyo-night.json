@@ -1,0 +1,13 @@
+{
+  "id": "tokyo-night",
+  "name": "Tokyo Night",
+  "bg": "#1A1B26",
+  "surface": "#24283B",
+  "border": "#3B4261",
+  "fg": "#C0CAF5",
+  "muted": "#9AA5CE",
+  "accent": "#7AA2F7",
+  "good": "#9ECE6A",
+  "warn": "#E0AF68",
+  "bad": "#F7768E"
+}

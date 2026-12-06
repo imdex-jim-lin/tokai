@@ -1,0 +1,13 @@
+{
+  "id": "nord",
+  "name": "Nord",
+  "bg": "#2E3440",
+  "surface": "#3B4252",
+  "border": "#4C566A",
+  "fg": "#ECEFF4",
+  "muted": "#D8DEE9",
+  "accent": "#88C0D0",
+  "good": "#A3BE8C",
+  "warn": "#EBCB8B",
+  "bad": "#BF616A"
+}

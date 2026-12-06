@@ -1,0 +1,13 @@
+{
+  "id": "editorial",
+  "name": "Editorial",
+  "bg": "#1F1C1A",
+  "surface": "#2B2724",
+  "border": "#4A433C",
+  "fg": "#F3EEE7",
+  "muted": "#B7AFA5",
+  "accent": "#D37D64",
+  "good": "#C9896E",
+  "warn": "#D4A27F",
+  "bad": "#C45C4A"
+}

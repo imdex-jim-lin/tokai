@@ -1,0 +1,368 @@
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow};
+
+const MARGIN_LOGICAL: f64 = 16.0;
+const PANEL_WIDTH: f64 = 384.0;
+const PANEL_HEIGHT: f64 = 640.0;
+const ANALYTICS_WIDTH: f64 = 1120.0;
+const ANALYTICS_HEIGHT: f64 = 760.0;
+
+/// Cancels in-flight delayed panel snaps so a user drag is not yanked back.
+static CANCEL_PANEL_SNAP: AtomicBool = AtomicBool::new(false);
+
+/// Our own dismissed flag. GTK/Tauri `is_minimized` / `is_visible` lie on GNOME
+/// (minimized windows still report visible + not minimized), which trapped toggle
+/// in a permanent hide loop.
+static PANEL_DISMISSED: AtomicBool = AtomicBool::new(false);
+
+/// When pinned, the panel stays always-on-top and does not auto-hide on focus loss.
+static PANEL_PINNED: AtomicBool = AtomicBool::new(false);
+
+/// Ignore focus-loss auto-hide until this unix-ms (map/show can flicker focus).
+static IGNORE_BLUR_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Bumps so older delayed-snap threads exit when a newer fit/show schedules.
+static PANEL_SNAP_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn arm_blur_grace(ms: u64) {
+    IGNORE_BLUR_UNTIL_MS.store(now_unix_ms().saturating_add(ms), Ordering::SeqCst);
+}
+
+fn primary_monitor(window: &WebviewWindow) -> tauri::Result<tauri::Monitor> {
+    window
+        .primary_monitor()?
+        .or(window.current_monitor()?)
+        .ok_or_else(|| tauri::Error::WindowNotFound)
+}
+
+/// Place the window at the bottom-right of the primary (main) monitor.
+pub fn position_bottom_right(window: &WebviewWindow) -> tauri::Result<()> {
+    let monitor = primary_monitor(window)?;
+    let origin = monitor.position();
+    let screen = monitor.size();
+    let scale = monitor.scale_factor();
+    let win = window.outer_size()?;
+
+    if win.width == 0 || win.height == 0 {
+        return Err(tauri::Error::WindowNotFound);
+    }
+
+    // Ignore first-map garbage sizes (often huge or tiny) so we do not flash mid-screen.
+    // Height is content-driven, so only guard width + a coarse min height.
+    let expected_w = (PANEL_WIDTH * scale).round() as u32;
+    if win.width > expected_w + 120 || win.height < 200 {
+        eprintln!(
+            "[tokai] panel position skipped: unstable size {}x{} (expect width ~{})",
+            win.width, win.height, expected_w
+        );
+        return Err(tauri::Error::WindowNotFound);
+    }
+
+    let margin = (MARGIN_LOGICAL * scale).round() as i32;
+    let x = origin.x + screen.width as i32 - win.width as i32 - margin;
+    let y = origin.y + screen.height as i32 - win.height as i32 - margin;
+
+    eprintln!(
+        "[tokai] panel bottom-right monitor=({},{}) screen={}x{} win={}x{} -> ({},{}) scale={:.2}",
+        origin.x,
+        origin.y,
+        screen.width,
+        screen.height,
+        win.width,
+        win.height,
+        x,
+        y,
+        scale
+    );
+
+    window.set_position(PhysicalPosition::new(x.max(origin.x), y.max(origin.y)))?;
+    Ok(())
+}
+
+fn position_center_monitor(window: &WebviewWindow) -> tauri::Result<()> {
+    let monitor = primary_monitor(window)?;
+    let origin = monitor.position();
+    let screen = monitor.size();
+    let win = window.outer_size()?;
+
+    if win.width == 0 || win.height == 0 {
+        return Err(tauri::Error::WindowNotFound);
+    }
+
+    let x = origin.x + (screen.width as i32 - win.width as i32) / 2;
+    let y = origin.y + (screen.height as i32 - win.height as i32) / 2;
+    eprintln!(
+        "[tokai] analytics center monitor=({},{}) -> ({},{})",
+        origin.x, origin.y, x, y
+    );
+    window.set_position(PhysicalPosition::new(x, y))?;
+    Ok(())
+}
+
+fn schedule_reposition(window: WebviewWindow, kind: &'static str) {
+    let gen = if kind == "panel" {
+        CANCEL_PANEL_SNAP.store(false, Ordering::SeqCst);
+        PANEL_SNAP_GEN.fetch_add(1, Ordering::SeqCst) + 1
+    } else {
+        0
+    };
+
+    std::thread::spawn(move || {
+        for delay_ms in [80_u64, 200, 450] {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            if kind == "panel" {
+                if CANCEL_PANEL_SNAP.load(Ordering::SeqCst) {
+                    eprintln!("[tokai] delayed panel position cancelled (user drag)");
+                    return;
+                }
+                if PANEL_SNAP_GEN.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+            }
+            let win = window.clone();
+            let label = kind;
+            let snap_gen = gen;
+            let _ = window.run_on_main_thread(move || {
+                if label == "panel" {
+                    if CANCEL_PANEL_SNAP.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if PANEL_SNAP_GEN.load(Ordering::SeqCst) != snap_gen {
+                        return;
+                    }
+                }
+                let result = if label == "panel" {
+                    position_bottom_right(&win)
+                } else {
+                    position_center_monitor(&win)
+                };
+                if let Err(err) = result {
+                    eprintln!("[tokai] delayed {label} position skipped: {err}");
+                }
+            });
+        }
+    });
+}
+
+/// Stop delayed bottom-right snaps; call when the user starts dragging the panel.
+pub fn cancel_panel_snap() {
+    CANCEL_PANEL_SNAP.store(true, Ordering::SeqCst);
+}
+
+fn present_window(window: &WebviewWindow) {
+    // Order matters on GNOME: unminimize alone often leaves Iconic stuck.
+    let _ = window.unminimize();
+    let _ = window.show();
+
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        if let Ok(gtk_window) = window.gtk_window() {
+            gtk_window.deiconify();
+            gtk_window.set_urgency_hint(true);
+            gtk_window.show();
+            gtk_window.present();
+            if let Some(gdk_win) = WidgetExt::window(&gtk_window) {
+                gdk_win.show();
+                gdk_win.raise();
+                gdk_win.focus(0);
+            }
+            gtk_window.set_urgency_hint(false);
+        }
+    }
+
+    let _ = window.set_focus();
+    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+}
+
+pub fn show_panel(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+
+    PANEL_DISMISSED.store(false, Ordering::SeqCst);
+    CANCEL_PANEL_SNAP.store(false, Ordering::SeqCst);
+    // Keep current height when already in panel-ish size so content fit is not
+    // yanked back to the 640 default on every toggle/show.
+    let current_h = window.outer_size().ok().map(|s| s.height).unwrap_or(0);
+    if current_h < 300 || current_h > 1000 {
+        let _ = enter_panel_mode(app);
+    } else {
+        window.set_resizable(false)?;
+        apply_pin_top(&window);
+    }
+    present_window(&window);
+    arm_blur_grace(450);
+    let _ = position_bottom_right(&window);
+    schedule_reposition(window.clone(), "panel");
+    eprintln!("[tokai] show_panel");
+    Ok(())
+}
+
+pub fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+
+    PANEL_DISMISSED.store(true, Ordering::SeqCst);
+    cancel_panel_snap();
+    eprintln!("[tokai] hide_panel");
+
+    // Do NOT call window.hide() on Linux: Withdrawn windows stop receiving
+    // global-shortcut events, so Ctrl+Shift+U cannot bring Tokai back.
+    // Minimize keeps the X11 client alive for the hotkey grab.
+    let _ = window.set_always_on_top(false);
+    let _ = window.minimize();
+    Ok(())
+}
+
+pub fn toggle_panel(app: &AppHandle) -> tauri::Result<()> {
+    // Always trust our flag first. GTK often reports minimized Tokai as still
+    // visible + not-minimized, which used to trap toggle in a permanent hide.
+    if PANEL_DISMISSED.load(Ordering::SeqCst) {
+        eprintln!("[tokai] toggle -> show (dismissed flag)");
+        show_panel(app)?;
+        return Ok(());
+    }
+
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+
+    let minimized = window.is_minimized().unwrap_or(false);
+    let visible = window.is_visible().unwrap_or(true);
+    if minimized || !visible {
+        eprintln!("[tokai] toggle -> show (minimized={minimized} visible={visible})");
+        show_panel(app)?;
+    } else {
+        eprintln!("[tokai] toggle -> hide");
+        hide_panel(app)?;
+    }
+    Ok(())
+}
+
+pub fn enter_panel_mode(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+
+    window.set_resizable(false)?;
+    // Default height; frontend fitPanelHeight tightens to content afterward.
+    window.set_size(LogicalSize::new(PANEL_WIDTH, PANEL_HEIGHT))?;
+    apply_pin_top(&window);
+    let _ = position_bottom_right(&window);
+    Ok(())
+}
+
+fn apply_pin_top(window: &WebviewWindow) {
+    // Pinned: stay above other windows. Unpinned: still float while visible so
+    // blur/focus-loss can detect "clicked elsewhere" and fold the panel.
+    let pinned = PANEL_PINNED.load(Ordering::SeqCst);
+    let _ = window.set_always_on_top(true);
+    if pinned {
+        eprintln!("[tokai] pin active (always on top, no auto-hide)");
+    }
+}
+
+pub fn set_panel_pinned(app: &AppHandle, pinned: bool) -> tauri::Result<()> {
+    PANEL_PINNED.store(pinned, Ordering::SeqCst);
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    apply_pin_top(&window);
+    eprintln!("[tokai] set_panel_pinned={pinned}");
+    Ok(())
+}
+
+/// Fold the panel when focus is lost, unless the user pinned it.
+pub fn on_focus_changed(app: &AppHandle, focused: bool) {
+    if focused || PANEL_PINNED.load(Ordering::SeqCst) || PANEL_DISMISSED.load(Ordering::SeqCst) {
+        return;
+    }
+    if now_unix_ms() < IGNORE_BLUR_UNTIL_MS.load(Ordering::SeqCst) {
+        eprintln!("[tokai] focus lost ignored (show grace)");
+        return;
+    }
+    // Ignore analytics-sized windows; auto-hide is a quick-panel behavior.
+    if let Some(window) = app.get_webview_window("main") {
+        if let Ok(size) = window.outer_size() {
+            if size.width > 900 {
+                return;
+            }
+        }
+    }
+    eprintln!("[tokai] focus lost (unpinned) -> hide");
+    let _ = hide_panel(app);
+}
+
+pub fn reposition_panel(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    position_bottom_right(&window)
+}
+
+/// Resize the compact panel to content height and keep it bottom-right.
+pub fn fit_panel_height(app: &AppHandle, height: f64) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+
+    let clamped = height.clamp(380.0, 900.0);
+    eprintln!("[tokai] fit_panel_height -> {clamped:.0}");
+
+    // GTK ignores set_size while resizable=false on some builds; flip briefly.
+    let _ = window.set_resizable(true);
+    window.set_size(LogicalSize::new(PANEL_WIDTH, clamped))?;
+
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        if let Ok(gtk_window) = window.gtk_window() {
+            let w = PANEL_WIDTH.round() as i32;
+            let h = clamped.round() as i32;
+            // Clear prior size-request mins so shrinks (fewer model rows) apply.
+            gtk_window.set_size_request(-1, -1);
+            gtk_window.resize(w, h);
+            gtk_window.set_size_request(w, h);
+        }
+    }
+
+    let _ = window.set_resizable(false);
+    if let Ok(size) = window.outer_size() {
+        eprintln!(
+            "[tokai] fit_panel_height applied outer={}x{}",
+            size.width, size.height
+        );
+    }
+    // GTK grows/shrinks from the top-left; re-anchor bottom-right now and
+    // again after the size settles so tab height changes stay parked.
+    let _ = position_bottom_right(&window);
+    schedule_reposition(window.clone(), "panel");
+    Ok(())
+}
+
+pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+
+    PANEL_DISMISSED.store(false, Ordering::SeqCst);
+    cancel_panel_snap();
+    window.set_always_on_top(false)?;
+    window.set_resizable(true)?;
+    window.set_size(LogicalSize::new(ANALYTICS_WIDTH, ANALYTICS_HEIGHT))?;
+    present_window(&window);
+    let _ = position_center_monitor(&window);
+    schedule_reposition(window.clone(), "analytics");
+    Ok(())
+}
