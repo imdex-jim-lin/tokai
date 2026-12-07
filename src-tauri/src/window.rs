@@ -275,25 +275,75 @@ pub fn set_panel_pinned(app: &AppHandle, pinned: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+/// What a focus change should do to the quick panel.
+#[derive(Debug, PartialEq, Eq)]
+enum FocusAction {
+    Nothing,
+    /// Focused again after a hide, by a route other than `show_panel` (the dock,
+    /// Alt+Tab, a click): the panel is visible, so it is no longer dismissed.
+    Restored,
+    /// Focus left an unpinned panel: fold it away.
+    Hide,
+    /// Focus left during the show grace period (map/show flickers focus).
+    GraceIgnored,
+}
+
+fn focus_action(
+    focused: bool,
+    pinned: bool,
+    dismissed: bool,
+    in_grace: bool,
+    analytics: bool,
+) -> FocusAction {
+    if focused {
+        return if dismissed {
+            FocusAction::Restored
+        } else {
+            FocusAction::Nothing
+        };
+    }
+    // Auto-hide is a quick-panel behavior; the Analytics window stays.
+    if pinned || dismissed || analytics {
+        return FocusAction::Nothing;
+    }
+    if in_grace {
+        return FocusAction::GraceIgnored;
+    }
+    FocusAction::Hide
+}
+
 /// Fold the panel when focus is lost, unless the user pinned it.
 pub fn on_focus_changed(app: &AppHandle, focused: bool) {
-    if focused || PANEL_PINNED.load(Ordering::SeqCst) || PANEL_DISMISSED.load(Ordering::SeqCst) {
-        return;
-    }
-    if now_unix_ms() < IGNORE_BLUR_UNTIL_MS.load(Ordering::SeqCst) {
-        eprintln!("[tokai] focus lost ignored (show grace)");
-        return;
-    }
-    // Ignore analytics-sized windows; auto-hide is a quick-panel behavior.
-    if let Some(window) = app.get_webview_window("main") {
-        if let Ok(size) = window.outer_size() {
-            if size.width > 900 {
-                return;
+    let window = app.get_webview_window("main");
+    let analytics = window
+        .as_ref()
+        .and_then(|w| w.outer_size().ok())
+        .is_some_and(|size| size.width > 900);
+    let action = focus_action(
+        focused,
+        PANEL_PINNED.load(Ordering::SeqCst),
+        PANEL_DISMISSED.load(Ordering::SeqCst),
+        now_unix_ms() < IGNORE_BLUR_UNTIL_MS.load(Ordering::SeqCst),
+        analytics,
+    );
+    match action {
+        FocusAction::Nothing => {}
+        FocusAction::Restored => {
+            // Without this, a panel brought back from the dock kept the dismissed
+            // flag: it never auto-hid again and toggle tried to "show" it.
+            PANEL_DISMISSED.store(false, Ordering::SeqCst);
+            if let (Some(window), false) = (window.as_ref(), analytics) {
+                // hide_panel dropped always-on-top; restore the panel's normal layer.
+                apply_pin_top(window);
             }
+            eprintln!("[tokai] panel restored outside toggle -> no longer dismissed");
+        }
+        FocusAction::GraceIgnored => eprintln!("[tokai] focus lost ignored (show grace)"),
+        FocusAction::Hide => {
+            eprintln!("[tokai] focus lost (unpinned) -> hide");
+            let _ = hide_panel(app);
         }
     }
-    eprintln!("[tokai] focus lost (unpinned) -> hide");
-    let _ = hide_panel(app);
 }
 
 pub fn reposition_panel(app: &AppHandle) -> tauri::Result<()> {
@@ -379,4 +429,54 @@ pub fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let _ = (&window, opacity);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{focus_action, FocusAction};
+
+    #[test]
+    fn unpinned_panel_hides_when_focus_leaves() {
+        assert_eq!(
+            focus_action(false, false, false, false, false),
+            FocusAction::Hide
+        );
+    }
+
+    #[test]
+    fn pinned_panel_and_analytics_stay() {
+        assert_eq!(
+            focus_action(false, true, false, false, false),
+            FocusAction::Nothing
+        );
+        assert_eq!(
+            focus_action(false, false, false, false, true),
+            FocusAction::Nothing
+        );
+    }
+
+    #[test]
+    fn show_grace_ignores_focus_flicker() {
+        assert_eq!(
+            focus_action(false, false, false, true, false),
+            FocusAction::GraceIgnored
+        );
+    }
+
+    /// Hide, restore from the dock, pin, unpin, switch apps: it must hide again.
+    #[test]
+    fn panel_restored_from_dock_auto_hides_again() {
+        let mut dismissed = true; // auto-hidden earlier
+        if focus_action(true, false, dismissed, false, false) == FocusAction::Restored {
+            dismissed = false;
+        }
+        assert!(
+            !dismissed,
+            "focus after a restore clears the dismissed flag"
+        );
+        assert_eq!(
+            focus_action(false, false, dismissed, false, false),
+            FocusAction::Hide
+        );
+    }
 }
