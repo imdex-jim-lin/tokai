@@ -97,6 +97,7 @@ pub fn bundle_from_cursor(
         format!("Cursor {seat} usage for this billing period.")
     };
 
+    let hero_label = hero_label(&limits);
     ProviderBundle {
         provider: ProviderUsage {
             id: "cursor".into(),
@@ -108,6 +109,8 @@ pub fn bundle_from_cursor(
             source: "cursor".into(),
             limits,
             note: String::new(),
+            hero_label,
+            info: Vec::new(),
             confidence: confidence.clone(),
         },
         models: Vec::new(),
@@ -228,6 +231,19 @@ fn words_of(source: &str) -> Vec<String> {
             other => other.to_string(),
         })
         .collect()
+}
+
+/// The ring shows the fullest included-plan row; without one, the first row.
+fn hero_label(limits: &[UsageLimit]) -> Option<String> {
+    limits
+        .iter()
+        .filter(|limit| PLAN_LABELS.contains(&limit.label.as_str()))
+        .fold(None::<&UsageLimit>, |best, limit| match best {
+            Some(best) if best.used_percent >= limit.used_percent => Some(best),
+            _ => Some(limit),
+        })
+        .or_else(|| limits.first())
+        .map(|limit| limit.label.clone())
 }
 
 /// Rows that measure the included plan, as opposed to on-demand or side pools.
@@ -457,6 +473,7 @@ mod tests {
         assert_eq!(bundle.provider.limits[1].label, "Other models");
         assert_eq!(bundle.provider.limits[1].used_percent, 46);
         assert_eq!(bundle.provider.limits[2].label, "Grok Bot weekly");
+        assert_eq!(bundle.provider.hero_label.as_deref(), Some("Other models"));
         assert_eq!(bundle.provider.limits[2].used_percent, 35);
         assert!(bundle.provider.limits[2].resets_in.contains('d'), "ISO reset parsed");
         assert!(bundle.session_used_percent.is_none());

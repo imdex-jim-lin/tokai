@@ -6,7 +6,7 @@ Guidance for coding agents working on Tokai.
 
 - **Rust (`src-tauri`)** owns tray, global shortcut, window show/hide/position, and (later) provider collection.
 - **SolidJS (`src`)** owns panel UI, theme application, and presentation of a `UsageSnapshot`.
-- Mock data in `src/mocks/usage.ts` is the browser/fallback snapshot only. Live data comes from Rust `get_usage_snapshot`.
+- Mock data in `src/mocks/usage.ts` is for the plain-browser preview only. Inside the app a failed refresh keeps the last real snapshot (or shows a loading/error note); it never falls back to mock numbers. Live data comes from Rust `get_usage_snapshot`, which runs collection off the main thread.
 
 ## Provider adapters
 
@@ -18,13 +18,15 @@ src-tauri/src/providers/
   mod.rs               # UsageProvider trait + merge
   claude/oauth.rs      # live GET /api/oauth/usage (preferred)
   claude/local.rs      # ~/.claude.json cache (fallback)
-  codex/               # next
+  codex/mod.rs         # live GET chatgpt.com/backend-api/wham/usage, session-log fallback
+  codex/map.rs         # 5-hour / weekly windows, credits, ChatGPT plan -> account type
   cursor/              # local state.vscdb session + GetCurrentPeriodUsage
 ```
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
 
 Human-facing Claude account / plan / API setup lives in [`docs/claude-accounts.md`](docs/claude-accounts.md). Keep that doc in sync when pockets or credentials change.
+Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-accounts.md). Never refresh or rewrite `~/.codex/auth.json`: OpenAI refresh tokens are single use, so rotating one signs Codex out.
 
 ## Accounting rules
 

@@ -1,0 +1,360 @@
+//! Codex CLI usage.
+//!
+//! Live: the same ChatGPT endpoint Codex's `/status` reads,
+//! `GET https://chatgpt.com/backend-api/wham/usage`, with the access token from
+//! `~/.codex/auth.json`.
+//!
+//! Fallback: the newest `rate_limits` snapshot Codex writes into its session
+//! logs under `~/.codex/sessions`.
+//!
+//! Tokai never refreshes or rewrites Codex's tokens. OpenAI refresh tokens are
+//! single use, so rotating one here would sign Codex out. An expired access
+//! token falls back to the session snapshot until Codex refreshes it.
+
+mod map;
+
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde_json::Value;
+
+use crate::providers::jwt;
+use crate::providers::timefmt::{format_system_now, now_unix_ms, parse_iso_to_unix};
+use crate::providers::{Confidence, ProviderBundle, ProviderError};
+
+use map::{CodexContext, CodexUsage};
+
+const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+const USER_AGENT: &str = "codex_cli_rs";
+/// How much of a session log to scan from the end. Logs grow past 20 MB.
+const TAIL_BYTES: u64 = 2 * 1024 * 1024;
+/// Newest session logs to try before giving up.
+const SESSION_FILES: usize = 6;
+/// Snapshots older than this are shown with Low confidence.
+const STALE_AFTER_SECS: i64 = 15 * 60;
+
+struct CodexAuth {
+    access_token: Option<String>,
+    account_id: Option<String>,
+    plan_hint: Option<String>,
+    has_api_key: bool,
+    chatgpt: bool,
+}
+
+pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
+    let home = codex_home()?;
+    let auth = read_auth(&home.join("auth.json"))?;
+
+    if !auth.chatgpt {
+        if auth.has_api_key {
+            return Ok(map::api_only_bundle());
+        }
+        return Err(ProviderError::Missing(
+            "Codex is not signed in on this machine. Run codex login.".into(),
+        ));
+    }
+
+    let now_ms = now_unix_ms();
+    let now = (now_ms / 1000) as i64;
+    let expired = auth
+        .access_token
+        .as_deref()
+        .and_then(jwt::exp_ms)
+        .is_some_and(|exp| exp <= now_ms.saturating_add(60_000));
+
+    let live_err = match (&auth.access_token, expired) {
+        (Some(token), false) => match fetch_live(token, auth.account_id.as_deref()) {
+            Ok(body) => {
+                let usage = map::usage_from_live(&body, now);
+                return Ok(map::bundle_from_codex(
+                    &usage,
+                    CodexContext {
+                        plan_hint: auth.plan_hint.as_deref(),
+                        has_api: auth.has_api_key,
+                        note: "Codex usage via ChatGPT".into(),
+                        confidence: Confidence::High,
+                        updated_at: Some(format_system_now()),
+                    },
+                ));
+            }
+            Err(err) => err,
+        },
+        (Some(_), true) => ProviderError::Auth(
+            "Codex sign-in expired. Open Codex once to refresh it.".into(),
+        ),
+        (None, _) => ProviderError::Missing("Codex access token missing".into()),
+    };
+    eprintln!("[tokai] codex live usage failed ({live_err}); falling back to session logs");
+
+    let Some((rate_limits, at)) = latest_session_snapshot(&home.join("sessions")) else {
+        return Err(live_err);
+    };
+    let mut usage: CodexUsage = map::usage_from_session(&rate_limits);
+    let dropped = map::drop_expired(&mut usage, now);
+    let age = at.map(|at| now - at);
+    let mut note = format!(
+        "Codex session snapshot{}",
+        age.map(|secs| format!(" from {}", ago(secs))).unwrap_or_default()
+    );
+    if dropped > 0 {
+        note.push_str(&format!("; {dropped} window(s) past reset hidden"));
+    }
+    if expired {
+        note.push_str("; open Codex to refresh live usage");
+    }
+    let confidence = if age.is_none_or(|secs| secs > STALE_AFTER_SECS) || dropped > 0 {
+        Confidence::Low
+    } else {
+        Confidence::Medium
+    };
+    Ok(map::bundle_from_codex(
+        &usage,
+        CodexContext {
+            plan_hint: auth.plan_hint.as_deref(),
+            has_api: auth.has_api_key,
+            note,
+            confidence,
+            updated_at: at.map(|secs| format!("{secs}Z")),
+        },
+    ))
+}
+
+fn codex_home() -> Result<PathBuf, ProviderError> {
+    if let Some(dir) = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
+    let home =
+        std::env::var_os("HOME").ok_or_else(|| ProviderError::Missing("HOME unset".into()))?;
+    Ok(PathBuf::from(home).join(".codex"))
+}
+
+fn read_auth(path: &Path) -> Result<CodexAuth, ProviderError> {
+    if !path.exists() {
+        return Err(ProviderError::Missing(
+            "Codex is not signed in on this machine. Run codex login.".into(),
+        ));
+    }
+    let raw = fs::read_to_string(path)
+        .map_err(|e| ProviderError::Io(format!("read {}: {e}", path.display())))?;
+    let root: Value = serde_json::from_str(&raw)
+        .map_err(|e| ProviderError::Parse(format!("parse {}: {e}", path.display())))?;
+
+    let token = |key: &str| {
+        root.pointer(&format!("/tokens/{key}"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    let access_token = token("access_token");
+    let id_token = token("id_token");
+    let mode = root
+        .get("auth_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let has_api_key = root
+        .get("OPENAI_API_KEY")
+        .and_then(|v| v.as_str())
+        .is_some_and(|k| !k.is_empty());
+    // Older auth files have no auth_mode; tokens alone mean a ChatGPT login.
+    let chatgpt = mode == "chatgpt"
+        || (mode != "apikey" && access_token.is_some());
+
+    let plan_hint = [id_token.as_deref(), access_token.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(|t| {
+            jwt::claims(t)?
+                .pointer("/https:~1~1api.openai.com~1auth/chatgpt_plan_type")?
+                .as_str()
+                .map(String::from)
+        });
+    let account_id = token("account_id").or_else(|| {
+        access_token.as_deref().and_then(|t| {
+            jwt::claims(t)?
+                .pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")?
+                .as_str()
+                .map(String::from)
+        })
+    });
+
+    // API-key mode: the key is the whole account even when it lives in the
+    // environment instead of auth.json.
+    let api_mode = mode == "apikey";
+    Ok(CodexAuth {
+        access_token,
+        account_id,
+        plan_hint,
+        has_api_key: has_api_key || api_mode,
+        chatgpt: chatgpt && !api_mode,
+    })
+}
+
+fn fetch_live(token: &str, account_id: Option<&str>) -> Result<Value, ProviderError> {
+    let mut request = ureq::get(USAGE_URL)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("User-Agent", USER_AGENT)
+        .timeout(std::time::Duration::from_secs(15));
+    if let Some(id) = account_id {
+        request = request.set("ChatGPT-Account-Id", id);
+    }
+    let response = request.call().map_err(|e| match e {
+        ureq::Error::Status(401 | 403, _) => ProviderError::Auth(
+            "Codex sign-in was rejected. Open Codex once to refresh it.".into(),
+        ),
+        other => ProviderError::Io(format!("codex usage request failed: {other}")),
+    })?;
+    response
+        .into_json()
+        .map_err(|e| ProviderError::Parse(format!("codex usage json: {e}")))
+}
+
+/// Newest `rate_limits` object across the most recent session logs, with the
+/// line's timestamp in unix seconds.
+fn latest_session_snapshot(dir: &Path) -> Option<(Value, Option<i64>)> {
+    let mut files = Vec::new();
+    collect_jsonl(dir, &mut files, 0);
+    files.sort_by_key(|(mtime, _)| std::cmp::Reverse(*mtime));
+    files
+        .into_iter()
+        .take(SESSION_FILES)
+        .find_map(|(_, path)| snapshot_in(&path))
+}
+
+fn collect_jsonl(dir: &Path, out: &mut Vec<(u64, PathBuf)>, depth: usize) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            collect_jsonl(&path, out, depth + 1);
+        } else if path.extension().is_some_and(|ext| ext == "jsonl") {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            out.push((mtime, path));
+        }
+    }
+}
+
+fn snapshot_in(path: &Path) -> Option<(Value, Option<i64>)> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if start > 0 && !lines.is_empty() {
+        // The first line was cut mid-way by the seek.
+        lines.remove(0);
+    }
+    lines.iter().rev().find_map(|line| parse_snapshot_line(line))
+}
+
+fn parse_snapshot_line(line: &str) -> Option<(Value, Option<i64>)> {
+    if !line.contains("\"rate_limits\":{") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    let rate_limits = value.pointer("/payload/rate_limits")?;
+    if !rate_limits.is_object() {
+        return None;
+    }
+    let at = value
+        .get("timestamp")
+        .and_then(|v| v.as_str())
+        .and_then(parse_iso_to_unix);
+    Some((rate_limits.clone(), at))
+}
+
+fn ago(secs: i64) -> String {
+    match secs {
+        s if s < 60 => "just now".into(),
+        s if s < 3_600 => format!("{}m ago", s / 60),
+        s if s < 86_400 => format!("{}h ago", s / 3_600),
+        s => format!("{}d ago", s / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_line_needs_a_rate_limits_object() {
+        let line = r#"{"timestamp":"2026-12-07T07:15:21.972Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":65.0,"window_minutes":300,"resets_at":1796637819},"plan_type":"plus"}}}"#;
+        let (rl, at) = parse_snapshot_line(line).expect("snapshot");
+        assert_eq!(rl["plan_type"], "plus");
+        assert_eq!(at, parse_iso_to_unix("2026-12-07T07:15:21Z"));
+        assert!(parse_snapshot_line(r#"{"payload":{"rate_limits":null}}"#).is_none());
+    }
+
+    #[test]
+    fn auth_modes_resolve_to_plan_api_or_signed_out() {
+        let dir = std::env::temp_dir().join(format!("tokai-codex-auth-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auth.json");
+
+        fs::write(&path, r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-test","tokens":null}"#).unwrap();
+        let auth = read_auth(&path).unwrap();
+        assert!(!auth.chatgpt);
+        assert!(auth.has_api_key);
+
+        fs::write(&path, r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":"sk-test","tokens":{"access_token":"a.b.c","account_id":"acct"}}"#).unwrap();
+        let auth = read_auth(&path).unwrap();
+        assert!(auth.chatgpt);
+        assert!(auth.has_api_key, "API key beside a plan is a second pocket");
+        assert_eq!(auth.account_id.as_deref(), Some("acct"));
+
+        fs::write(&path, r#"{"OPENAI_API_KEY":null,"tokens":{"access_token":"a.b.c"}}"#).unwrap();
+        let auth = read_auth(&path).unwrap();
+        assert!(auth.chatgpt, "older files have no auth_mode");
+        assert!(!auth.has_api_key);
+
+        fs::write(&path, r#"{"OPENAI_API_KEY":null,"tokens":null}"#).unwrap();
+        let auth = read_auth(&path).unwrap();
+        assert!(!auth.chatgpt && !auth.has_api_key);
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reads_live_codex_when_signed_in() {
+        let Ok(home) = codex_home() else { return };
+        if !home.join("auth.json").exists() {
+            return;
+        }
+        match collect_codex() {
+            Ok(bundle) => eprintln!(
+                "codex ok type={} plan={} api={} hero={:?} info={:?} conf={:?} limits={:?}",
+                bundle.provider.account_type,
+                bundle.provider.plan,
+                bundle.provider.has_api,
+                bundle.provider.hero_label,
+                bundle.provider.info,
+                bundle.confidence,
+                bundle
+                    .provider
+                    .limits
+                    .iter()
+                    .map(|l| format!("{} {}% {}", l.label, l.used_percent, l.resets_in))
+                    .collect::<Vec<_>>()
+            ),
+            Err(err) => eprintln!("codex skipped: {err}"),
+        }
+    }
+}

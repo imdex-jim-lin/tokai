@@ -4,7 +4,9 @@
 //! reconstruction). Prefer live reported data; fall back without inventing numbers.
 
 mod claude;
+mod codex;
 mod cursor;
+mod jwt;
 mod snapshot;
 mod timefmt;
 
@@ -89,6 +91,31 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
         }
     }
 
+    match codex::collect_codex() {
+        Ok(bundle) => {
+            eprintln!(
+                "[tokai] provider {} ok plan={} type={} limits={} confidence={:?}",
+                bundle.provider.id,
+                bundle.provider.plan,
+                bundle.provider.account_type,
+                bundle.provider.limits.len(),
+                bundle.confidence
+            );
+            worst = worse_confidence(worst, bundle.confidence.clone());
+            if updated_at.is_none() && bundle.updated_at.is_some() {
+                updated_at = bundle.updated_at.clone();
+            }
+            notes.push(bundle.note.clone());
+            bundles.push(bundle);
+        }
+        Err(err) => {
+            eprintln!("[tokai] provider codex failed: {err}");
+            notes.push(format!("codex unavailable ({err})"));
+            worst = worse_confidence(worst, Confidence::Unavailable);
+            bundles.push(unavailable_bundle("codex", "Codex", "Cx", err.to_string()));
+        }
+    }
+
     match cursor::collect_cursor() {
         Ok(bundle) => {
             eprintln!(
@@ -133,6 +160,8 @@ fn unavailable_bundle(id: &str, name: &str, symbol: &str, reason: String) -> Pro
             limits: Vec::new(),
             confidence: Confidence::Unavailable,
             note: reason.clone(),
+            hero_label: None,
+            info: Vec::new(),
         },
         models: Vec::new(),
         account: AccountInfo {
@@ -208,7 +237,7 @@ fn merge_bundles(
         if bundle.provider.note.is_empty() {
             bundle.provider.note = bundle.note.clone();
         }
-        // Claude owns the shared hero. Cursor (and later Codex) stay on their
+        // Claude owns the shared hero. Codex and Cursor stay on their
         // own provider limits so a second plan cannot overwrite those percents.
         let drives_hero = bundle.provider.source == "claude";
         if drives_hero {
@@ -359,4 +388,14 @@ fn chrono_now_iso() -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     format!("{secs}")
+}
+
+#[cfg(test)]
+mod snapshot_ipc_tests {
+    #[test]
+    fn live_snapshot_serializes_for_ipc() {
+        let snap = super::collect_usage_snapshot();
+        let json = serde_json::to_string(&snap).expect("snapshot serializes");
+        eprintln!("snapshot json bytes={} providers={}", json.len(), snap.providers.len());
+    }
 }

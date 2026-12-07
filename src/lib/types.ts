@@ -26,13 +26,17 @@ export type ProviderUsage = {
   plan: string;
   /** Personal, Team, Enterprise, or API. Claude leaves this empty and uses `account`. */
   accountType?: string;
-  /** Cursor API pocket beside a plan. The percent stays off the plan ring. */
+  /** An API pocket beside a plan (Codex, Cursor). The percent stays off the plan ring. */
   hasApi?: boolean;
   source: Exclude<SourceId, "all">;
   limits: UsageLimit[];
   confidence: Confidence;
   /** What was collected, or why nothing was. Shown when there are no limits. */
   note?: string;
+  /** Which limit the ring shows: the one closest to blocking the user. */
+  heroLabel?: string | null;
+  /** Counts and balances with no cap (credits, limit resets). Drawn without a bar. */
+  info?: { label: string; detail: string }[];
 };
 
 export type ModelUsage = {

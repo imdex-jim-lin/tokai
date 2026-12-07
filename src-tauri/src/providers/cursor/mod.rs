@@ -12,6 +12,7 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
+use crate::providers::jwt;
 use crate::providers::timefmt::{format_system_now, now_unix_ms};
 use crate::providers::{ProviderBundle, ProviderError};
 
@@ -115,7 +116,7 @@ fn fresh_access_token(
                 }
             }
         }
-        if jwt_exp_ms(stored).is_some_and(|exp| exp > now.saturating_add(60_000)) {
+        if jwt::exp_ms(stored).is_some_and(|exp| exp > now.saturating_add(60_000)) {
             remember(stored, stored);
             return Ok(stored.to_string());
         }
@@ -129,7 +130,7 @@ fn fresh_access_token(
 }
 
 fn remember(source: &str, token: &str) {
-    let exp_ms = jwt_exp_ms(token).unwrap_or(0);
+    let exp_ms = jwt::exp_ms(token).unwrap_or(0);
     if let Ok(mut guard) = FRESH_ACCESS.lock() {
         *guard = Some(FreshAccess {
             source: source.to_string(),
@@ -191,9 +192,7 @@ fn fetch_usage_summary(access: &str) -> Value {
 }
 
 fn jwt_user_id(token: &str) -> Option<String> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = b64url_decode(payload)?;
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let value = jwt::claims(token)?;
     let sub = value.get("sub")?.as_str()?;
     let id = sub.rsplit('|').next()?.trim();
     if id.is_empty() {
@@ -218,43 +217,6 @@ fn connect_post(url: &str, access: &str) -> Result<Value, ProviderError> {
     response
         .into_json()
         .map_err(|err| ProviderError::Parse(format!("cursor usage json: {err}")))
-}
-
-fn jwt_exp_ms(token: &str) -> Option<u64> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = b64url_decode(payload)?;
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
-    let exp = value.get("exp")?.as_u64()?;
-    Some(exp.saturating_mul(1000))
-}
-
-fn b64url_decode(input: &str) -> Option<Vec<u8>> {
-    fn val(c: u8) -> Option<u8> {
-        match c {
-            b'A'..=b'Z' => Some(c - b'A'),
-            b'a'..=b'z' => Some(c - b'a' + 26),
-            b'0'..=b'9' => Some(c - b'0' + 52),
-            b'+' | b'-' => Some(62),
-            b'/' | b'_' => Some(63),
-            _ => None,
-        }
-    }
-    let mut out = Vec::new();
-    let mut buf = 0u32;
-    let mut bits = 0u32;
-    for &c in input.as_bytes() {
-        if c == b'=' {
-            break;
-        }
-        let v = val(c)?;
-        buf = (buf << 6) | u32::from(v);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-        }
-    }
-    Some(out)
 }
 
 #[cfg(test)]

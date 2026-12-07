@@ -48,7 +48,11 @@ pub fn set_panel_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
     window::set_panel_pinned(&app, pinned).map_err(|e| e.to_string())
 }
 
+/// Collection makes several network calls (seconds). Run it off the main
+/// thread so the panel keeps painting and handling window events meanwhile.
 #[tauri::command]
-pub fn get_usage_snapshot() -> Result<UsageSnapshot, String> {
-    Ok(providers::collect_usage_snapshot())
+pub async fn get_usage_snapshot() -> Result<UsageSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(providers::collect_usage_snapshot)
+        .await
+        .map_err(|e| format!("usage collection failed: {e}"))
 }

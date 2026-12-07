@@ -363,6 +363,11 @@
   color: #1c1c1c;
 }
 
+.panel__badge--codex {
+  background: #10a37f;
+  color: #06231b;
+}
+
 .panel__badge--type {
   background: rgba(255, 255, 255, 0.08);
   color: var(--tokai-fg);
@@ -525,6 +530,17 @@
 .model-row--meter {
   grid-template-columns: 24px minmax(0, 1.15fr) minmax(0, 1fr) 34px;
   align-items: center;
+}
+
+/* Counts and balances with no cap: label left, value right, no bar. */
+.model-row--info .model-row__value {
+  grid-column: 3 / span 2;
+  justify-self: end;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tokai-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .model-row__copy {

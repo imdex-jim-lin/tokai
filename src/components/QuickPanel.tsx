@@ -40,6 +40,28 @@ function resetCaption(resetsIn: string | null | undefined): string | null {
   return `Resets in ${resetsIn}`;
 }
 
+type ProviderTab = "codex" | "cursor";
+
+const PROVIDER_COPY: Record<ProviderTab, { name: string; signIn: string; empty: string; api: string }> = {
+  codex: {
+    name: "Codex",
+    signIn: "Codex usage is not available. Run codex login on this machine.",
+    empty: "Codex is signed in, but no rate limits were reported yet.",
+    api: "OpenAI API spend is separate from the plan",
+  },
+  cursor: {
+    name: "Cursor",
+    signIn: "Cursor usage is not available. Sign in to Cursor on this machine.",
+    empty: "Cursor is signed in, but this billing period has no usage figures yet.",
+    api: "Usage API spend is separate from the plan",
+  },
+};
+
+function isProviderTab(id: SourceId): id is ProviderTab {
+  return id === "codex" || id === "cursor";
+}
+
+/** Fallback for snapshots from before Rust sent `heroLabel`. */
 function cursorHeroLabel(limits: { label: string; usedPercent: number }[]): string | null {
   const pools = limits.filter((limit) => CURSOR_PLAN_LABELS.has(limit.label));
   const hero = pools.reduce<(typeof pools)[number] | null>((best, limit) => {
@@ -85,30 +107,44 @@ export default function QuickPanel(props: QuickPanelProps) {
       usedPercent: number | null;
       detail: string | null;
       source: "claude" | "codex" | "cursor";
+      /** A count or balance with no cap: shown as a value, never a bar. */
+      info?: boolean;
     }[] = [];
 
-    if (selected === "cursor") {
-      const limits = props.snapshot.providers.find((p) => p.source === "cursor")?.limits ?? [];
-      const hero = cursorHeroLabel(limits);
+    if (isProviderTab(selected)) {
+      const provider = tabProvider();
+      const limits = provider?.limits ?? [];
+      const heroLabel = provider?.heroLabel ?? cursorHeroLabel(limits);
+      const heroResets = limits.find((limit) => limit.label === heroLabel)?.resetsIn;
       for (const limit of limits) {
-        if (limit.label === hero) continue;
-        const reset = limit.label === "Grok Bot weekly" ? resetCaption(limit.resetsIn) : null;
+        if (limit.label === heroLabel) continue;
+        // Rows on the hero's own cycle need no caption; other windows do.
+        const reset = limit.resetsIn !== heroResets ? resetCaption(limit.resetsIn) : null;
         rows.push({
-          id: `cursor-${limit.label}`,
+          id: `${selected}-${limit.label}`,
           label: limit.label,
           usedPercent: limit.usedPercent,
           detail: limit.detail ?? reset,
-          source: "cursor",
+          source: selected,
         });
       }
-      const cursor = props.snapshot.providers.find((p) => p.source === "cursor");
-      if (cursor?.hasApi) {
+      for (const info of provider?.info ?? []) {
         rows.push({
-          id: "cursor-api",
+          id: `${selected}-info-${info.label}`,
+          label: info.label,
+          usedPercent: null,
+          detail: info.detail,
+          source: selected,
+          info: true,
+        });
+      }
+      if (provider?.hasApi) {
+        rows.push({
+          id: `${selected}-api`,
           label: "API",
           usedPercent: null,
-          detail: "Usage API spend is separate from the plan",
-          source: "cursor",
+          detail: PROVIDER_COPY[selected].api,
+          source: selected,
         });
       }
       return rows;
@@ -175,8 +211,10 @@ export default function QuickPanel(props: QuickPanelProps) {
     return rows;
   });
 
-  const cursorProvider = () =>
-    props.snapshot.providers.find((provider) => provider.source === "cursor");
+  const tabProvider = () => {
+    const selected = source();
+    return props.snapshot.providers.find((provider) => provider.source === selected);
+  };
 
   const limitsMissing = () => {
     const k = props.snapshot.kpis;
@@ -189,7 +227,8 @@ export default function QuickPanel(props: QuickPanelProps) {
   };
 
   const shown = createMemo(() => {
-    if (source() !== "cursor") {
+    const selected = source();
+    if (!isProviderTab(selected)) {
       const k = props.snapshot.kpis;
       return {
         label: k.primaryLabel,
@@ -200,23 +239,26 @@ export default function QuickPanel(props: QuickPanelProps) {
         missingNote: props.snapshot.account.planModeNote,
       };
     }
-    const cursor = cursorProvider();
-    const limits = cursor?.limits ?? [];
-    const heroLabel = cursorHeroLabel(limits);
+    const copy = PROVIDER_COPY[selected];
+    const provider = tabProvider();
+    const limits = provider?.limits ?? [];
+    const heroLabel = provider?.heroLabel ?? cursorHeroLabel(limits);
     const hero = limits.find((limit) => limit.label === heroLabel);
     if (!hero) {
-      const reason = cursor?.note?.trim();
+      const reason = provider?.note?.trim();
       return {
-        label: "Cursor",
+        label: copy.name,
         used: 0,
         resets: "n/a",
         detail: null as string | null,
         missing: true,
-        missingNote: !cursor
-          ? "Cursor usage is not available. Sign in to Cursor on this machine."
-          : cursor.confidence === "unavailable" && !cursor.accountType
-            ? `Cursor usage is not available. ${reason ?? ""}`.trim()
-            : reason || "Cursor is signed in, but this billing period has no usage figures yet.",
+        missingNote: !provider
+          ? props.snapshot.providers.length === 0
+            ? props.snapshot.account.planModeNote // still loading, or the whole refresh failed
+            : copy.signIn
+          : provider.confidence === "unavailable" && !provider.accountType
+            ? `${copy.name} usage is not available. ${reason ?? ""}`.trim()
+            : reason || copy.empty,
       };
     }
     return {
@@ -246,14 +288,14 @@ export default function QuickPanel(props: QuickPanelProps) {
   const offset = () => circumference * (1 - Math.min(100, primary()) / 100);
 
   const identity = createMemo(() => {
-    if (source() === "cursor") {
-      const cursor = cursorProvider();
+    if (isProviderTab(source())) {
+      const provider = tabProvider();
       // A failed collection has no seat to describe.
-      if (!cursor?.accountType) return { type: null, option: null, hasApi: false };
-      const type = cursor.accountType;
-      const plan = cursor?.plan ?? "";
+      if (!provider?.accountType) return { type: null, option: null, hasApi: false };
+      const type = provider.accountType;
+      const plan = provider.plan ?? "";
       const option = plan && plan !== type ? plan : null;
-      return { type, option, hasApi: Boolean(cursor?.hasApi) };
+      return { type, option, hasApi: Boolean(provider.hasApi) };
     }
     const label = props.snapshot.account.planLabel;
     const pockets = props.snapshot.account.pockets;
@@ -457,7 +499,7 @@ export default function QuickPanel(props: QuickPanelProps) {
               </Show>
               <Show when={identity().option}>
                 <span
-                  class={`panel__badge ${source() === "cursor" ? "panel__badge--cursor" : "panel__badge--plan"}`}
+                  class={`panel__badge ${isProviderTab(source()) ? `panel__badge--${source()}` : "panel__badge--plan"}`}
                 >
                   {identity().option}
                 </span>
@@ -517,22 +559,33 @@ export default function QuickPanel(props: QuickPanelProps) {
       <div class="panel__models" data-no-drag>
         <For each={meters()}>
           {(meter) => (
-            <div class="model-row model-row--meter">
-              <ModelMark source={meter.source} />
-              <div class="model-row__copy">
-                <span class="model-row__name">{meter.label}</span>
-                <Show when={meter.detail}>
-                  <span class="model-row__detail">{meter.detail}</span>
-                </Show>
+            <Show
+              when={!meter.info}
+              fallback={
+                <div class="model-row model-row--meter model-row--info">
+                  <ModelMark source={meter.source} />
+                  <span class="model-row__name">{meter.label}</span>
+                  <span class="model-row__value">{meter.detail}</span>
+                </div>
+              }
+            >
+              <div class="model-row model-row--meter">
+                <ModelMark source={meter.source} />
+                <div class="model-row__copy">
+                  <span class="model-row__name">{meter.label}</span>
+                  <Show when={meter.detail}>
+                    <span class="model-row__detail">{meter.detail}</span>
+                  </Show>
+                </div>
+                <ProgressBar
+                  usedPercent={meter.usedPercent ?? 0}
+                  tone={meter.usedPercent == null ? "muted" : "semantic"}
+                />
+                <span class="model-row__pct">
+                  {meter.usedPercent == null ? "–" : `${meter.usedPercent}%`}
+                </span>
               </div>
-              <ProgressBar
-                usedPercent={meter.usedPercent ?? 0}
-                tone={meter.usedPercent == null ? "muted" : "semantic"}
-              />
-              <span class="model-row__pct">
-                {meter.usedPercent == null ? "–" : `${meter.usedPercent}%`}
-              </span>
-            </div>
+            </Show>
           )}
         </For>
       </div>

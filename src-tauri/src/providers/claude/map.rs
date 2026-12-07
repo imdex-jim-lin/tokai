@@ -208,6 +208,8 @@ pub fn bundle_from_windows(
             source: "claude".into(),
             limits,
             note: String::new(),
+            hero_label: None,
+            info: Vec::new(),
             confidence: Confidence::High,
         },
         models,

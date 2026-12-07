@@ -3,13 +3,12 @@ import QuickPanel from "./components/QuickPanel";
 import AnalyticsView from "./features/analytics/AnalyticsView";
 import { applyTheme, getStoredThemeId, getThemeById } from "./lib/theme";
 import type { AppView, UsageSnapshot } from "./lib/types";
-import { getUsageSnapshot } from "./lib/usage";
+import { emptySnapshot, getUsageSnapshot } from "./lib/usage";
 import {
   enterAnalyticsMode,
   hideMainWindow,
   showPanel,
 } from "./lib/windowMode";
-import { mockUsage } from "./mocks/usage";
 import "./styles/tokens.css";
 import "./styles/panel.css";
 import "./styles/analytics.css";
@@ -37,7 +36,8 @@ function readRefreshInterval(): number {
 export default function App() {
   const [themeId, setThemeId] = createSignal(getStoredThemeId());
   const [view, setView] = createSignal<AppView>("panel");
-  const [snapshot, setSnapshot] = createSignal<UsageSnapshot>(mockUsage);
+  const [snapshot, setSnapshot] = createSignal<UsageSnapshot>(emptySnapshot("Loading usage…"));
+  let haveLiveSnapshot = false;
   const [refreshing, setRefreshing] = createSignal(false);
   const [refreshMs, setRefreshMs] = createSignal(readRefreshInterval());
   let refreshInFlight = false;
@@ -49,7 +49,16 @@ export default function App() {
     setRefreshing(true);
     try {
       const next = await getUsageSnapshot();
-      if (!refreshCancelled) setSnapshot(next);
+      if (!refreshCancelled) {
+        setSnapshot(next);
+        haveLiveSnapshot = true;
+      }
+    } catch (err) {
+      console.error("[tokai] usage refresh failed", err);
+      // Keep the last real snapshot; only replace the loading state.
+      if (!refreshCancelled && !haveLiveSnapshot) {
+        setSnapshot(emptySnapshot(`Could not load usage. ${String(err)}`));
+      }
     } finally {
       refreshInFlight = false;
       if (!refreshCancelled) setRefreshing(false);

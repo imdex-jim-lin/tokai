@@ -80,6 +80,20 @@ pub struct ProviderUsage {
     /// What was collected, or why nothing was. Shown when there are no limits.
     #[serde(default)]
     pub note: String,
+    /// Which limit the ring shows: the one closest to blocking the user.
+    #[serde(default)]
+    pub hero_label: Option<String>,
+    /// Counts and balances with no cap (credits, limit resets). They have no
+    /// percent, so they are never drawn as a bar.
+    #[serde(default)]
+    pub info: Vec<InfoRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InfoRow {
+    pub label: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
