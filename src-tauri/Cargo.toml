@@ -25,6 +25,8 @@ dirs = "6"
 rusqlite = { version = "0.37", features = ["bundled"] }
 # Codex names its keyring entry after a SHA-256 of its home folder.
 sha2 = "0.10"
+# Fast substring search while scanning gigabytes of local session logs.
+memchr = "2"
 # Read-only access to sign-ins other tools keep in the OS credential store.
 keyring = { version = "3.6", default-features = false }
 
@@ -33,6 +35,8 @@ gtk = "0.19"
 keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Transparent windows on macOS need the private API (translucency setting).
+tauri = { version = "2", features = [] }
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

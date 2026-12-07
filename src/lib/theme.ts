@@ -1,23 +1,39 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ThemeTokens } from "./types";
+import catppuccinMocha from "../themes/catppuccin-mocha.json";
 import dracula from "../themes/dracula.json";
 import editorial from "../themes/editorial.json";
-import tokyoNight from "../themes/tokyo-night.json";
+import githubDark from "../themes/github-dark.json";
+import gruvboxDark from "../themes/gruvbox-dark.json";
 import nord from "../themes/nord.json";
+import oneDark from "../themes/one-dark.json";
+import rosePine from "../themes/rose-pine.json";
+import solarizedDark from "../themes/solarized-dark.json";
+import tokyoNight from "../themes/tokyo-night.json";
 
 const STORAGE_KEY = "tokai-theme";
 const STORAGE_VERSION_KEY = "tokai-theme-version";
-const STORAGE_VERSION = "4";
-const DEFAULT_THEME_ID = "dracula";
+// Bumped when the default theme changes, so the new default applies once.
+const STORAGE_VERSION = "5";
+const DEFAULT_THEME_ID = "tokyo-night";
+const APPEARANCE_KEY = "tokai.appearance";
 
 export const themes: ThemeTokens[] = [
-  dracula as ThemeTokens,
-  editorial as ThemeTokens,
-  tokyoNight as ThemeTokens,
-  nord as ThemeTokens,
-];
+  tokyoNight,
+  dracula,
+  catppuccinMocha,
+  nord,
+  oneDark,
+  gruvboxDark,
+  rosePine,
+  solarizedDark,
+  githubDark,
+  editorial,
+] as ThemeTokens[];
 
+/** Every theme is dark; chart colors are validated against each surface. */
 export function getThemeById(id: string): ThemeTokens {
-  return themes.find((t) => t.id === id) ?? (dracula as ThemeTokens);
+  return themes.find((t) => t.id === id) ?? (tokyoNight as ThemeTokens);
 }
 
 export function getStoredThemeId(): string {
@@ -33,7 +49,98 @@ export function getStoredThemeId(): string {
   }
 }
 
-export function applyTheme(theme: ThemeTokens): void {
+/** Window translucency. Opacity applies to every background layer; text stays solid. */
+export type Appearance = {
+  translucent: boolean;
+  /** 0.4 (most see-through) to 1 (solid). */
+  opacity: number;
+};
+
+export const DEFAULT_APPEARANCE: Appearance = { translucent: false, opacity: 0.85 };
+
+/**
+ * Linux keeps an opaque window (transparent WebKitGTK windows do not repaint
+ * reliably) and fades the whole window through the window manager, text
+ * included. macOS and Windows draw see-through backgrounds instead.
+ */
+export const WHOLE_WINDOW_OPACITY =
+  /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
+export const MIN_OPACITY = 0.4;
+
+export function getStoredAppearance(): Appearance {
+  try {
+    const raw = JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? "null");
+    if (raw && typeof raw.translucent === "boolean" && typeof raw.opacity === "number") {
+      return {
+        translucent: raw.translucent,
+        opacity: Math.min(1, Math.max(MIN_OPACITY, raw.opacity)),
+      };
+    }
+  } catch {
+    // ignore malformed or unavailable storage
+  }
+  return DEFAULT_APPEARANCE;
+}
+
+export function storeAppearance(appearance: Appearance): void {
+  try {
+    localStorage.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+/** The solid colors each background layer uses before translucency. */
+type Layers = {
+  bg: string;
+  panel: string;
+  sidebar: string;
+  canvas: string;
+  card: string;
+  surface: string;
+};
+
+function layersFor(theme: ThemeTokens): Layers {
+  if (theme.id === "dracula") {
+    return {
+      bg: "#1e1f29",
+      panel: "#282a36",
+      sidebar: "#191a21",
+      canvas: "#23242f",
+      card: "#2b2d3a",
+      surface: "#313341",
+    };
+  }
+  return {
+    bg: theme.bg,
+    panel: theme.bg,
+    sidebar: mix(theme.bg, "#000000", 0.25),
+    canvas: theme.bg,
+    card: theme.surface,
+    surface: theme.surface,
+  };
+}
+
+function rgb(hex: string): [number, number, number] {
+  const h = hex.replace("#", "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  const n = parseInt(full.slice(0, 6), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mix(a: string, b: string, amount: number): string {
+  const [ar, ag, ab] = rgb(a);
+  const [br, bg, bb] = rgb(b);
+  const c = (x: number, y: number) => Math.round(x + (y - x) * amount);
+  return `#${[c(ar, br), c(ag, bg), c(ab, bb)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function rgba(hex: string, alpha: number): string {
+  const [r, g, b] = rgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${Number(alpha.toFixed(3))})`;
+}
+
+export function applyTheme(theme: ThemeTokens, appearance: Appearance = getStoredAppearance()): void {
   const root = document.documentElement;
   root.style.setProperty("--tokai-fg", theme.fg);
   root.style.setProperty("--tokai-muted", theme.muted);
@@ -41,31 +148,36 @@ export function applyTheme(theme: ThemeTokens): void {
   root.style.setProperty("--tokai-good", theme.good);
   root.style.setProperty("--tokai-warn", theme.warn);
   root.style.setProperty("--tokai-bad", theme.bad);
+  root.style.setProperty("--tokai-fill", theme.accent);
+  root.style.setProperty("--tokai-cyan", theme.id === "dracula" ? "#8BE9FD" : theme.accent);
+  root.style.setProperty("--tokai-pink", theme.id === "dracula" ? "#FF79C6" : theme.warn);
+  root.style.setProperty(
+    "--tokai-border",
+    theme.id === "dracula" ? "rgba(68, 71, 90, 0.9)" : theme.border,
+  );
+  root.style.setProperty(
+    "--tokai-border-soft",
+    theme.id === "dracula" ? "rgba(68, 71, 90, 0.55)" : rgba(theme.border, 0.75),
+  );
 
-  if (theme.id === "dracula") {
-    root.style.setProperty("--tokai-bg", "#1e1f29");
-    root.style.setProperty("--tokai-bg-elevated", "rgba(40, 42, 54, 0.92)");
-    root.style.setProperty("--tokai-surface", "rgba(49, 51, 65, 0.88)");
-    root.style.setProperty("--tokai-border", "rgba(68, 71, 90, 0.9)");
-    root.style.setProperty("--tokai-border-soft", "rgba(68, 71, 90, 0.55)");
-    root.style.setProperty("--tokai-fill", "#c9a0fa");
-    root.style.setProperty("--tokai-cyan", "#8BE9FD");
-    root.style.setProperty("--tokai-pink", "#FF79C6");
-    root.style.setProperty("--tokai-sidebar", "#191a21");
-    root.style.setProperty("--tokai-canvas", "#23242f");
-    root.style.setProperty("--tokai-card", "#2b2d3a");
-  } else {
-    root.style.setProperty("--tokai-bg", theme.bg);
-    root.style.setProperty("--tokai-bg-elevated", theme.bg);
-    root.style.setProperty("--tokai-surface", theme.surface);
-    root.style.setProperty("--tokai-border", theme.border);
-    root.style.setProperty("--tokai-border-soft", theme.border);
-    root.style.setProperty("--tokai-fill", theme.accent);
-    root.style.setProperty("--tokai-cyan", theme.accent);
-    root.style.setProperty("--tokai-pink", theme.warn);
-    root.style.setProperty("--tokai-sidebar", theme.bg);
-    root.style.setProperty("--tokai-canvas", theme.surface);
-    root.style.setProperty("--tokai-card", theme.surface);
+  // Translucency: every background layer takes the same opacity. Solid by default.
+  const seeThrough = appearance.translucent && !WHOLE_WINDOW_OPACITY;
+  const alpha = seeThrough ? appearance.opacity : 1;
+  const layers = layersFor(theme);
+  root.style.setProperty("--tokai-bg", rgba(layers.bg, alpha));
+  root.style.setProperty("--tokai-bg-elevated", rgba(layers.panel, alpha));
+  root.style.setProperty("--tokai-panel-bg", rgba(layers.panel, alpha));
+  root.style.setProperty("--tokai-sidebar", rgba(layers.sidebar, alpha));
+  root.style.setProperty("--tokai-canvas", rgba(layers.canvas, alpha));
+  root.style.setProperty("--tokai-card", rgba(layers.card, alpha));
+  root.style.setProperty("--tokai-surface", rgba(layers.surface, alpha));
+  // Outside the rounded panel: see-through when translucent, the theme's color otherwise.
+  root.style.setProperty("--tokai-window-bg", seeThrough ? "transparent" : layers.panel);
+  root.classList.toggle("tokai-translucent", appearance.translucent);
+  if (WHOLE_WINDOW_OPACITY && isTauri()) {
+    void invoke("set_window_opacity", {
+      opacity: appearance.translucent ? appearance.opacity : 1,
+    }).catch(() => undefined);
   }
 
   try {

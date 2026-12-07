@@ -1,0 +1,13 @@
+{
+  "id": "solarized-dark",
+  "name": "Solarized Dark",
+  "bg": "#002B36",
+  "surface": "#073642",
+  "border": "#2A4B53",
+  "fg": "#EEE8D5",
+  "muted": "#93A1A1",
+  "accent": "#268BD2",
+  "good": "#859900",
+  "warn": "#B58900",
+  "bad": "#DC322F"
+}

@@ -366,3 +366,25 @@ pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
     schedule_reposition(window.clone(), "analytics");
     Ok(())
 }
+
+/// Whole-window opacity for the translucency setting on Linux. A transparent
+/// WebKitGTK window does not repaint reliably, so Linux keeps an opaque window
+/// and asks the window manager to blend all of it (`_NET_WM_WINDOW_OPACITY`,
+/// honored by KWin and Mutter). macOS and Windows use a transparent window
+/// with see-through CSS backgrounds instead, so this does nothing there.
+pub fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    let opacity = opacity.clamp(0.3, 1.0);
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        if let Ok(gtk_window) = window.gtk_window() {
+            gtk_window.set_opacity(opacity);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (&window, opacity);
+    Ok(())
+}

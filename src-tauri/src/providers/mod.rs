@@ -6,6 +6,7 @@
 mod claude;
 mod codex;
 mod cursor;
+pub mod history;
 mod jwt;
 mod paths;
 mod secrets;
@@ -196,6 +197,7 @@ fn unavailable_bundle(id: &str, name: &str, symbol: &str, err: &ProviderError) -
             info: Vec::new(),
             fetched_at: None,
             status,
+            resets: Vec::new(),
         },
         models: Vec::new(),
         account: AccountInfo {

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Tokai",
+        "width": 384,
+        "height": 640,
+        "resizable": false,
+        "decorations": false,
+        "skipTaskbar": false,
+        "visible": true,
+        "alwaysOnTop": true,
+        "focus": true,
+        "transparent": true,
+        "shadow": false
+      }
+    ],
+    "macOSPrivateApi": true
+  }
+}

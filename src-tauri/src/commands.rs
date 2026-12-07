@@ -43,9 +43,25 @@ pub fn fit_panel_height(app: AppHandle, height: f64) -> Result<(), String> {
     window::fit_panel_height(&app, height).map_err(|e| e.to_string())
 }
 
+/// Translucency on Linux: blend the whole window (see `window::set_window_opacity`).
+#[tauri::command]
+pub fn set_window_opacity(app: AppHandle, opacity: f64) -> Result<(), String> {
+    window::set_window_opacity(&app, opacity).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn set_panel_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
     window::set_panel_pinned(&app, pinned).map_err(|e| e.to_string())
+}
+
+/// Measured token history for the last `days` days, from the tools' own logs.
+/// The first call scans the logs once (seconds); later calls read only what
+/// was appended since.
+#[tauri::command]
+pub async fn get_usage_history(days: u32) -> Result<providers::history::UsageHistory, String> {
+    tauri::async_runtime::spawn_blocking(move || providers::history::collect(days))
+        .await
+        .map_err(|e| format!("history read failed: {e}"))
 }
 
 /// Collection makes several network calls (seconds). Run it off the main

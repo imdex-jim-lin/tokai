@@ -10,6 +10,9 @@ Tokai does not sign in to anything itself. It reads the sign-in each tool alread
 | Codex in keyring mode | Secret Service `Codex Auth` | Keychain `Codex Auth` (asks once) | Credential Manager `Codex Auth` |
 | Codex fallback | `~/.codex/sessions/**/rollout-*.jsonl` | same | same |
 | **Cursor** | `~/.config/Cursor/User/globalStorage/state.vscdb` | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` |
+| Claude Code token history | `~/.claude/projects/**/*.jsonl` (also `~/.config/claude/projects`, `CLAUDE_CONFIG_DIR`) | same | `%USERPROFILE%\.claude\projects` |
+| Codex token history | `~/.codex/sessions/**/*.jsonl` | same | `%USERPROFILE%\.codex\sessions` |
+| Cursor token history | usage events from cursor.com (signed-in session) | same | same |
 | Tokai's own cache | `~/.cache/tokai` | `~/Library/Caches/tokai` | `%LOCALAPPDATA%\tokai` |
 
 `CODEX_HOME` overrides the Codex folder on every OS.

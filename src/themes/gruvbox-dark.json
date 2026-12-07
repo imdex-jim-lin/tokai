@@ -1,0 +1,13 @@
+{
+  "id": "gruvbox-dark",
+  "name": "Gruvbox Dark",
+  "bg": "#282828",
+  "surface": "#3C3836",
+  "border": "#504945",
+  "fg": "#EBDBB2",
+  "muted": "#BDAE93",
+  "accent": "#83A598",
+  "good": "#B8BB26",
+  "warn": "#FABD2F",
+  "bad": "#FB4934"
+}

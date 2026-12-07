@@ -42,6 +42,8 @@ pub fn bundle_from_cursor(
             used_percent: percent,
             resets_in: resets.clone(),
             detail: None,
+            resets_at: None,
+            window_secs: None,
         });
     }
     if let Some(percent) = json_percent(usage, "apiPercentUsed") {
@@ -50,6 +52,8 @@ pub fn bundle_from_cursor(
             used_percent: percent,
             resets_in: resets.clone(),
             detail: None,
+            resets_at: None,
+            window_secs: None,
         });
     }
     if limits.is_empty() {
@@ -65,6 +69,8 @@ pub fn bundle_from_cursor(
             used_percent: percent,
             resets_in: resets.clone(),
             detail: Some(detail),
+            resets_at: None,
+            window_secs: None,
         }),
         Some(OnDemand::Uncapped { spent }) => info.push(InfoRow {
             label: "On-demand spent".into(),
@@ -90,6 +96,8 @@ pub fn bundle_from_cursor(
                 used_percent: percent,
                 resets_in: resets,
                 detail: Some(detail),
+                resets_at: None,
+                window_secs: None,
             });
         }
     }
@@ -109,6 +117,17 @@ pub fn bundle_from_cursor(
         format!("Cursor {seat} usage for this billing period.")
     };
 
+    // Everything but Grok Bot runs on the billing cycle.
+    let cycle_start = json_i64(period, "billingCycleStart").map(|raw| to_unix_ms(raw) / 1000);
+    let cycle_end_secs = cycle_end.map(|raw| to_unix_ms(raw) / 1000);
+    let cycle_secs = match (cycle_start, cycle_end_secs) {
+        (Some(start), Some(end)) if end > start => Some(end - start),
+        _ => None,
+    };
+    for limit in limits.iter_mut().filter(|l| l.resets_at.is_none()) {
+        limit.resets_at = cycle_end_secs;
+        limit.window_secs = cycle_secs;
+    }
     let hero_label = hero_label(&limits);
     ProviderBundle {
         provider: ProviderUsage {
@@ -126,6 +145,7 @@ pub fn bundle_from_cursor(
             fetched_at: None,
             status: crate::providers::ProviderStatus::Connected,
             confidence: confidence.clone(),
+            resets: Vec::new(),
         },
         models: Vec::new(),
         account: AccountInfo {
@@ -280,6 +300,8 @@ fn included_usage(plan: &Value, resets: &str) -> Option<UsageLimit> {
         used_percent: cap_percent(percent),
         resets_in: resets.into(),
         detail,
+        resets_at: None,
+        window_secs: None,
     })
 }
 
@@ -297,6 +319,8 @@ fn summary_plan_limits(summary: &Value, resets: &str) -> Vec<UsageLimit> {
             used_percent: percent,
             resets_in: resets.into(),
             detail: None,
+            resets_at: None,
+            window_secs: None,
         });
     }
     if let Some(percent) = json_percent(plan, "apiPercentUsed") {
@@ -305,6 +329,8 @@ fn summary_plan_limits(summary: &Value, resets: &str) -> Vec<UsageLimit> {
             used_percent: percent,
             resets_in: resets.into(),
             detail: None,
+            resets_at: None,
+            window_secs: None,
         });
     }
     if limits.is_empty() {
@@ -321,6 +347,8 @@ fn summary_plan_limits(summary: &Value, resets: &str) -> Vec<UsageLimit> {
                     used_percent: cap_percent(used / limit * 100.0),
                     resets_in: resets.into(),
                     detail: Some(format!("{used:.0} / {limit:.0}")),
+                    resets_at: None,
+                    window_secs: None,
                 });
             }
         }
@@ -366,20 +394,25 @@ fn grok_bot_weekly(sand: &Value) -> Option<UsageLimit> {
     }
     let percent = json_percent(sand, "usagePercent")?;
     // Shipped as an ISO string ("2026-12-10T00:00:00.001Z"); older builds sent unix time.
-    let resets = json_i64(sand, "nextResetTimestampUtc")
-        .map(|raw| format_resets_in_unix_ms(to_unix_ms(raw)))
-        .or_else(|| {
-            sand.get("nextResetTimestampUtc")
-                .and_then(|v| v.as_str())
-                .and_then(parse_iso_to_unix)
-                .map(format_resets_in_unix)
-        })
-        .unwrap_or_else(|| "weekly".into());
+    let reset_at = |key: &str| {
+        json_i64(sand, key)
+            .map(|raw| to_unix_ms(raw) / 1000)
+            .or_else(|| sand.get(key).and_then(|v| v.as_str()).and_then(parse_iso_to_unix))
+    };
+    let resets_at = reset_at("nextResetTimestampUtc");
+    let window_secs = match (reset_at("currentPeriodStart"), resets_at) {
+        (Some(start), Some(end)) if end > start => Some(end - start),
+        _ => Some(7 * 86_400),
+    };
     Some(UsageLimit {
         label: "Grok Bot weekly".into(),
         used_percent: percent,
-        resets_in: resets,
+        resets_in: resets_at
+            .map(format_resets_in_unix)
+            .unwrap_or_else(|| "weekly".into()),
         detail: None,
+        resets_at,
+        window_secs,
     })
 }
 

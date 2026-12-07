@@ -42,7 +42,9 @@ pub fn run() {
             commands::reposition_panel,
             commands::fit_panel_height,
             commands::set_panel_pinned,
-            commands::get_usage_snapshot
+            commands::get_usage_snapshot,
+            commands::get_usage_history,
+            commands::set_window_opacity
         ])
         .setup(|app| {
             let show_i = MenuItem::with_id(app, "show", "Show / Hide", true, None::<&str>)?;

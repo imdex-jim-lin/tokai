@@ -1,0 +1,13 @@
+{
+  "id": "catppuccin-mocha",
+  "name": "Catppuccin Mocha",
+  "bg": "#1E1E2E",
+  "surface": "#313244",
+  "border": "#45475A",
+  "fg": "#CDD6F4",
+  "muted": "#A6ADC8",
+  "accent": "#CBA6F7",
+  "good": "#A6E3A1",
+  "warn": "#F9E2AF",
+  "bad": "#F38BA8"
+}

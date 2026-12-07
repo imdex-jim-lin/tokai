@@ -1,9 +1,16 @@
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import QuickPanel from "./components/QuickPanel";
 import AnalyticsView from "./features/analytics/AnalyticsView";
-import { applyTheme, getStoredThemeId, getThemeById } from "./lib/theme";
+import {
+  applyTheme,
+  getStoredAppearance,
+  getStoredThemeId,
+  getThemeById,
+  storeAppearance,
+  type Appearance,
+} from "./lib/theme";
 import type { AppView, UsageSnapshot } from "./lib/types";
-import { emptySnapshot, getUsageSnapshot } from "./lib/usage";
+import { emptySnapshot, getUsageSnapshot, isBrowserPreview } from "./lib/usage";
 import {
   enterAnalyticsMode,
   hideMainWindow,
@@ -35,7 +42,13 @@ function readRefreshInterval(): number {
 
 export default function App() {
   const [themeId, setThemeId] = createSignal(getStoredThemeId());
-  const [view, setView] = createSignal<AppView>("panel");
+  const [appearance, setAppearance] = createSignal<Appearance>(getStoredAppearance());
+  // Browser preview only: `?view=analytics` opens Analytics directly.
+  const [view, setView] = createSignal<AppView>(
+    isBrowserPreview && new URLSearchParams(window.location.search).get("view") === "analytics"
+      ? "analytics"
+      : "panel",
+  );
   const [snapshot, setSnapshot] = createSignal<UsageSnapshot>(emptySnapshot("Loading usage…"));
   let haveLiveSnapshot = false;
   const [refreshing, setRefreshing] = createSignal(false);
@@ -66,7 +79,7 @@ export default function App() {
   }
 
   onMount(() => {
-    applyTheme(getThemeById(themeId()));
+    applyTheme(getThemeById(themeId()), appearance());
     // Ensure panel mode lands bottom-right even if Rust setup raced Wayland configure.
     void showPanel();
 
@@ -94,7 +107,13 @@ export default function App() {
 
   function handleThemeChange(nextId: string) {
     setThemeId(nextId);
-    applyTheme(getThemeById(nextId));
+    applyTheme(getThemeById(nextId), appearance());
+  }
+
+  function handleAppearanceChange(next: Appearance) {
+    setAppearance(next);
+    storeAppearance(next);
+    applyTheme(getThemeById(themeId()), next);
   }
 
   async function openAnalytics() {
@@ -127,6 +146,13 @@ export default function App() {
         snapshot={snapshot()}
         themeId={themeId()}
         onThemeChange={handleThemeChange}
+        appearance={appearance()}
+        onAppearanceChange={handleAppearanceChange}
+        refreshing={refreshing()}
+        refreshMs={refreshMs()}
+        refreshOptions={REFRESH_OPTIONS}
+        onRefreshInterval={handleRefreshInterval}
+        onRefresh={() => refreshSnapshot()}
         onBackToPanel={() => void backToPanel()}
       />
     </Show>

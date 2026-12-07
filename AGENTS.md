@@ -21,6 +21,10 @@ src-tauri/src/providers/
   codex/mod.rs         # live GET chatgpt.com/backend-api/wham/usage, session-log fallback
   codex/map.rs         # 5-hour / weekly windows, credits, ChatGPT plan -> account type
   cursor/              # local state.vscdb session + GetCurrentPeriodUsage; Stripe view + credit grants for credits and plan status
+  history/             # measured token history for Analytics (get_usage_history)
+    claude.rs          #   Claude Code transcripts, deduped by message id + request id
+    codex.rs           #   Codex session logs, deltas of running totals
+    cursor.rs          #   Cursor dashboard usage events
 ```
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
@@ -42,12 +46,15 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Distinguish reported / measured / estimated / unavailable data when real collectors exist
 - Show last successful sync time when live data arrives
 - Every request has a timeout, and providers collect in parallel: one slow provider must not stall the others
-- Counts and balances with no cap (credits, limit resets, uncapped spend) are values, never bars
+- Counts and balances with no cap (credits, limit resets, uncapped spend) are values, never bars, in the quick panel. Analytics draws limit resets as expiry bars
+- Token history is read from the tools' own records, never stored by Tokai as its own history. Logs are large (gigabytes): readers resume from a per-file offset kept in `~/.cache/tokai/history-*.json` and read only appended lines
 - A provider that is not installed or not signed in returns `ProviderError::Missing` with a setup step the user can follow ("Install Codex, then run codex login."). Any other error means it is set up but failing. The UI keys off that difference (`ProviderStatus`)
 
 ## Editing norms
 
 - Keep the quick panel compact; do not turn Milestone A into a dashboard
 - Prefer native CSS + theme tokens over heavy UI libraries
+- Background colors come from theme variables set in `src/lib/theme.ts` (`--tokai-panel-bg`, `--tokai-window-bg`, …), never hard-coded hex, so translucency and themes apply everywhere
+- Never make the Linux window transparent: WebKitGTK stops repainting. Linux translucency is whole-window opacity (`set_window_opacity`); only macOS/Windows configs set `transparent: true`
 - Linux is the verified target for Milestone A
 - Do not expand scope into SQLite history, notifications, auth, or packaging unless asked

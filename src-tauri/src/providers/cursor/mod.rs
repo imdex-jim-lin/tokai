@@ -61,6 +61,19 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
     Ok(bundle)
 }
 
+/// The cursor.com session cookie for the signed-in account, for history reads.
+pub(crate) fn session_cookie() -> Result<String, ProviderError> {
+    let access = read_auth()?.access_token.ok_or_else(|| {
+        ProviderError::Missing("Cursor is installed but not signed in. Open Cursor and sign in.".into())
+    })?;
+    if jwt::exp_ms(&access).is_some_and(|exp| exp <= now_unix_ms()) {
+        return Err(ProviderError::Auth(EXPIRED.into()));
+    }
+    let user_id = jwt_user_id(&access)
+        .ok_or_else(|| ProviderError::Parse("Cursor token names no user".into()))?;
+    Ok(format!("WorkosCursorSessionToken={user_id}%3A%3A{access}"))
+}
+
 /// `~/.config/Cursor` on Linux, `~/Library/Application Support/Cursor` on
 /// macOS, `%APPDATA%/Cursor` on Windows.
 fn db_path() -> Result<PathBuf, ProviderError> {

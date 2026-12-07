@@ -25,7 +25,9 @@ use crate::providers::claude::map::{
 use crate::providers::timefmt::{
     format_resets_in_unix, now_unix_ms, parse_iso_to_unix,
 };
-use crate::providers::{Confidence, InfoRow, ProviderBundle, ProviderError, UsageProvider};
+use crate::providers::{
+    Confidence, InfoRow, ProviderBundle, ProviderError, ResetGrant, UsageProvider,
+};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
@@ -90,9 +92,11 @@ impl UsageProvider for ClaudeOauthProvider {
             bundle.confidence = Confidence::Medium;
             bundle.provider.confidence = Confidence::Medium;
         }
-        if let Some(row) = reset_grants_row(&access, &account) {
+        let (row, grants) = reset_grants(&access, &account);
+        if let Some(row) = row {
             bundle.provider.info.insert(0, row);
         }
+        bundle.provider.resets = grants;
         Ok(bundle)
     }
 }
@@ -106,7 +110,7 @@ const RESET_GRANTS_EVERY_MS: u64 = 60 * 60 * 1000;
 /// "Limit resets · 1 · expires in 92d". Read at most hourly; between reads,
 /// and when a read fails, the last good list stands (expired grants still drop
 /// out by date). None when there are no resets left.
-fn reset_grants_row(access: &str, account: &str) -> Option<InfoRow> {
+fn reset_grants(access: &str, account: &str) -> (Option<InfoRow>, Vec<ResetGrant>) {
     let now = now_unix_ms();
     let mut cache = load_live_cache(account);
     if now >= cache.grants_attempt_ms + RESET_GRANTS_EVERY_MS {
@@ -121,7 +125,47 @@ fn reset_grants_row(access: &str, account: &str) -> Option<InfoRow> {
         }
         save_live_cache(&cache);
     }
-    summarize_grants(cache.grants.as_ref()?, (now / 1000) as i64)
+    match cache.grants.as_ref() {
+        Some(cedar) => {
+            let now = (now / 1000) as i64;
+            (summarize_grants(cedar, now), live_grants(cedar, now))
+        }
+        None => (None, Vec::new()),
+    }
+}
+
+/// Each grant with resets left that is neither paused nor expired.
+fn live_grants(cedar: &Value, now: i64) -> Vec<ResetGrant> {
+    if cedar.get("eligible").and_then(|v| v.as_bool()) == Some(false) {
+        return Vec::new();
+    }
+    let Some(grants) = cedar.get("grants").and_then(|g| g.as_array()) else {
+        return Vec::new();
+    };
+    let time = |grant: &Value, key: &str| {
+        grant.get(key).and_then(|v| v.as_str()).and_then(parse_iso_to_unix)
+    };
+    grants
+        .iter()
+        .filter_map(|grant| {
+            let left = grant.get("resets_left").and_then(|v| v.as_u64()).unwrap_or(0);
+            let paused = grant.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+            let expires_at = time(grant, "ends_at")?;
+            if left == 0 || paused || expires_at <= now {
+                return None;
+            }
+            Some(ResetGrant {
+                title: grant
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Limit reset")
+                    .to_string(),
+                granted_at: time(grant, "starts_at"),
+                expires_at,
+                count: left as u32,
+            })
+        })
+        .collect()
 }
 
 fn fetch_reset_grants(access: &str) -> Option<Value> {
@@ -489,6 +533,9 @@ mod tests {
             ]
         });
         let row = summarize_grants(&cedar, now).expect("one live reset");
+        let grants = live_grants(&cedar, now);
+        assert_eq!(grants.len(), 1);
+        assert_eq!(grants[0].expires_at, parse_iso_to_unix("2027-03-09T07:59:00Z").unwrap());
         assert_eq!(row.label, "Limit resets");
         assert!(row.detail.starts_with("1 · expires in "), "{}", row.detail);
         assert!(summarize_grants(&serde_json::json!({"eligible": false, "grants": []}), now).is_none());

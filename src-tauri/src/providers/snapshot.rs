@@ -59,6 +59,27 @@ pub struct UsageLimit {
     /// Dollar or other caption. Absent when the row is only a percent.
     #[serde(default)]
     pub detail: Option<String>,
+    /// When the window resets, unix seconds. With `window_secs` it gives the
+    /// pace: how much of the window has passed against how much is used.
+    #[serde(default)]
+    pub resets_at: Option<i64>,
+    /// Length of the window in seconds (5 hours, a week, a billing cycle).
+    #[serde(default)]
+    pub window_secs: Option<i64>,
+}
+
+/// A one-off full limit reset the user can spend (Claude grants, Codex reset credits).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetGrant {
+    pub title: String,
+    /// When it was granted (or became usable), unix seconds.
+    #[serde(default)]
+    pub granted_at: Option<i64>,
+    /// When it expires unused, unix seconds.
+    pub expires_at: i64,
+    /// Resets left on this grant.
+    pub count: u32,
 }
 
 /// Whether a provider is set up on this machine, as opposed to failing.
@@ -104,6 +125,9 @@ pub struct ProviderUsage {
     pub fetched_at: Option<i64>,
     #[serde(default)]
     pub status: ProviderStatus,
+    /// Limit resets that can be spent, each with its expiry.
+    #[serde(default)]
+    pub resets: Vec<ResetGrant>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -1,0 +1,13 @@
+{
+  "id": "one-dark",
+  "name": "One Dark",
+  "bg": "#282C34",
+  "surface": "#31353F",
+  "border": "#3E4451",
+  "fg": "#DCDFE4",
+  "muted": "#9DA5B4",
+  "accent": "#61AFEF",
+  "good": "#98C379",
+  "warn": "#E5C07B",
+  "bad": "#E06C75"
+}

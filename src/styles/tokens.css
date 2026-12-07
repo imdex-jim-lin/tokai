@@ -1,22 +1,25 @@
 :root {
-  --tokai-bg: #1e1f29;
-  --tokai-bg-elevated: #282a36;
-  --tokai-surface: #313341;
-  --tokai-surface-solid: #313341;
-  --tokai-border: rgba(68, 71, 90, 0.9);
-  --tokai-border-soft: rgba(68, 71, 90, 0.55);
-  --tokai-fg: #f8f8f2;
-  --tokai-muted: #9ea3b8;
-  --tokai-accent: #bd93f9;
-  --tokai-fill: #c9a0fa;
-  --tokai-good: #50fa7b;
-  --tokai-warn: #ffb86c;
-  --tokai-bad: #ff5555;
-  --tokai-cyan: #8be9fd;
-  --tokai-pink: #ff79c6;
-  --tokai-sidebar: #191a21;
-  --tokai-canvas: #23242f;
-  --tokai-card: #2b2d3a;
+  /* Tokyo Night, the default theme: what shows before src/lib/theme.ts applies the chosen one. */
+  --tokai-bg: #1a1b26;
+  --tokai-bg-elevated: #1a1b26;
+  --tokai-surface: #24283b;
+  --tokai-surface-solid: #24283b;
+  --tokai-border: #3b4261;
+  --tokai-border-soft: rgba(59, 66, 97, 0.75);
+  --tokai-fg: #c0caf5;
+  --tokai-muted: #9aa5ce;
+  --tokai-accent: #7aa2f7;
+  --tokai-fill: #7aa2f7;
+  --tokai-good: #9ece6a;
+  --tokai-warn: #e0af68;
+  --tokai-bad: #f7768e;
+  --tokai-cyan: #7aa2f7;
+  --tokai-pink: #e0af68;
+  --tokai-sidebar: #141520;
+  --tokai-canvas: #1a1b26;
+  --tokai-card: #24283b;
+  --tokai-panel-bg: #1a1b26;
+  --tokai-window-bg: #1a1b26;
   --tokai-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
   --tokai-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --tokai-radius: 16px;
@@ -38,8 +41,8 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  /* Opaque fill keeps WebKitGTK stable; panel/analytics use rounded borders. */
-  background: #282a36;
+  /* The theme's color outside the rounded panel; transparent when translucency is on. */
+  background: var(--tokai-window-bg);
 }
 
 html,
@@ -59,7 +62,7 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #282a36;
+  background: var(--tokai-window-bg);
 }
 
 /* Panel view sizes to content (class toggled from QuickPanel). */

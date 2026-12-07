@@ -1,0 +1,13 @@
+{
+  "id": "github-dark",
+  "name": "GitHub Dark",
+  "bg": "#0D1117",
+  "surface": "#161B22",
+  "border": "#30363D",
+  "fg": "#E6EDF3",
+  "muted": "#8B949E",
+  "accent": "#58A6FF",
+  "good": "#3FB950",
+  "warn": "#D29922",
+  "bad": "#F85149"
+}

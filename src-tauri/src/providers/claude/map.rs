@@ -7,7 +7,10 @@
 //! (cents).
 
 use crate::providers::claude::account::{resolve_account, AccountSignals};
-use crate::providers::timefmt::format_resets_in;
+use crate::providers::timefmt::{format_resets_in, parse_iso_to_unix};
+
+const SESSION_SECS: i64 = 5 * 3600;
+const WEEK_SECS: i64 = 7 * 86_400;
 use crate::providers::{
     AccountInfo, Confidence, InfoRow, ModelUsage, PlanMode, ProviderBundle, ProviderUsage,
     UsageLimit,
@@ -163,6 +166,8 @@ pub fn bundle_from_windows(
                 .map(format_resets_in)
                 .unwrap_or_else(|| "unknown".into()),
             detail: None,
+            resets_at: session_reset.and_then(parse_iso_to_unix),
+            window_secs: Some(SESSION_SECS),
         });
     }
     if let Some(p) = weekly {
@@ -173,6 +178,8 @@ pub fn bundle_from_windows(
                 .map(format_resets_in)
                 .unwrap_or_else(|| "unknown".into()),
             detail: None,
+            resets_at: weekly_reset.and_then(parse_iso_to_unix),
+            window_secs: Some(WEEK_SECS),
         });
     }
     for (name, bucket) in [
@@ -187,6 +194,8 @@ pub fn bundle_from_windows(
                 used_percent: normalize_pct(b.utilization),
                 resets_in: reset_label(b.resets_at.as_deref()),
                 detail: None,
+                resets_at: b.resets_at.as_deref().and_then(parse_iso_to_unix),
+                window_secs: Some(WEEK_SECS),
             });
         }
     }
@@ -196,6 +205,8 @@ pub fn bundle_from_windows(
             used_percent: p.min(100),
             resets_in: "monthly".into(),
             detail: extra_detail.clone(),
+            resets_at: None,
+            window_secs: None,
         });
     }
 
@@ -245,6 +256,7 @@ pub fn bundle_from_windows(
             fetched_at: None,
             status: crate::providers::ProviderStatus::Connected,
             confidence: Confidence::High,
+            resets: Vec::new(),
         },
         models,
         account: AccountInfo {

@@ -1,0 +1,13 @@
+{
+  "id": "rose-pine",
+  "name": "Ros\u00e9 Pine",
+  "bg": "#191724",
+  "surface": "#1F1D2E",
+  "border": "#403D52",
+  "fg": "#E0DEF4",
+  "muted": "#908CAA",
+  "accent": "#C4A7E7",
+  "good": "#9CCFD8",
+  "warn": "#F6C177",
+  "bad": "#EB6F92"
+}

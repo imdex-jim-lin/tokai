@@ -7,19 +7,30 @@
    - **Provider tabs** keep the ring for that provider's tightest limit, with the other limits as rows below.
    - **Missing accounts.** Each provider is *connected*, *not set up* (not installed or not signed in), or *error* (set up, but the read failed). All shows cards only for connected and erroring providers; not-set-up ones collapse into one muted line, `Not connected: Claude · Cursor`, whose names open their tabs. An erroring card stays, with its reason in the warning color. With nothing connected, All shows a short welcome with one setup step per tool. All four tabs always stay (the layout never shifts); a not-set-up tab is dimmed and shows its setup step.
    - Browser preview scenarios: `?mock=none`, `?mock=codex`, `?mock=error` (`src/mocks/scenarios.ts`).
+2. **Analytics** (Open Analytics…): live limits plus measured token history. Nothing in it is invented.
+   - **Filters** in one row: sidebar source (All, Claude Code, Codex, Cursor) and range (Today, 7D, 30D) scope everything below.
+   - **Usage:** stat tiles (tokens, requests, cache reads, top model); tokens by day (by hour for Today) as stacked columns by source with a hover/focus tooltip; share of tokens as a tall segmented bar; top models; a weekday × hour heatmap on one blue ramp; **Limits now** on the right.
+   - **Limits:** every limit with a meter and an **even-pace tick** (how much of the window has passed). "▲ Ahead of pace" when usage runs more than 10 points ahead of time; "■ Limit reached" at 100%. Limit resets are bars that fill as their expiry nears. Uncapped values (credits, spend) are text.
+   - **Models:** every model with requests, input, output, cache write, cache read, tokens, share.
+   - **Tokens** means input + output + cache writes; cache reads are reported separately (they dwarf everything else).
+   - **Colors** follow the source, never rank: Claude `#e76624`, Codex `#00a888`, Cursor `#338ced`, validated with the dataviz palette script on every theme surface (adjacent CVD ΔE 12.8, normal-vision ΔE 19.4). On Nord, Cursor's blue is 2.93:1, so values always also appear as text and in the Models table.
+   - Browser preview: `?view=analytics` opens it directly with sample history; add `&tab=sources` or `&tab=settings`, and `&mock=none|codex|error` for account states.
+3. **Sources** (Analytics → Sources): says up front that connecting is automatic: Tokai reads the sign-in each tool already saved, read-only, so there is nothing to click. Each tool shows Account, Usage limits (which service, last read), Token history (which records), Sign-in (where it was found, read-only) and Data quality, each with an ⓘ tooltip. A tool that is not connected shows numbered setup steps instead; one that is failing shows its reason once. **Check again** re-reads limits and history.
+4. **Settings:** theme gallery (10 dark themes, chart colors validated on each surface), translucent window with an opacity slider (40–100%), refresh interval, and a "Your data" section (read-only sign-ins, nothing uploaded, cache folder).
+   - **Translucency per platform.** Transparent WebKitGTK windows do not repaint reliably (half-drawn with compositing off, invisible with it on), so on **Linux** the window stays opaque and the window manager fades the whole window (`_NET_WM_WINDOW_OPACITY` via GTK `set_opacity`), text included. On **macOS and Windows** the window is transparent (`tauri.macos.conf.json`, `tauri.windows.conf.json`) and only the backgrounds take the opacity.
 2. **Analytics** ([`docs/references/analytics.png`](docs/references/analytics.png)): full window opened from the panel. Sidebar sources, Analytics/Sources/Settings nav, KPI cards, model table, source donut, 7-day trend, heatmap, confidence footer.
 
-Layout follows those mocks. **Default color system is Dracula.**
+Layout follows those mocks. **Default theme is Tokyo Night.**
 
 ## Brand
 
 - Name: Tokai (Token + AI)
 - Wordmark: lowercase `tokai`
-- Default theme: Dracula
+- Default theme: Tokyo Night; translucency off
 
 ## Theme tokens
 
-JSON themes under `src/themes/` drive `--tokai-*`. Default: Dracula. Editorial / Tokyo Night / Nord remain selectable in Analytics → Settings.
+JSON themes under `src/themes/` drive `--tokai-*`. Default: Tokyo Night. Ten dark themes are selectable in Analytics → Settings.
 
 ## Window behavior
 

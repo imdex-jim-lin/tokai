@@ -1,0 +1,205 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { HourBucket, SourceId, UsageHistory } from "./types";
+
+type ProviderSource = Exclude<SourceId, "all">;
+
+/** The widest range Analytics offers. */
+export const HISTORY_DAYS = 30;
+
+/**
+ * Measured token history from the tools' own records. The first read scans
+ * the local logs once (it can take a while); later reads only add new lines.
+ */
+export async function getUsageHistory(days = HISTORY_DAYS): Promise<UsageHistory> {
+  if (!isTauri()) {
+    const { sampleHistory } = await import("../mocks/history");
+    return sampleHistory();
+  }
+  return invoke<UsageHistory>("get_usage_history", { days });
+}
+
+export type RangeKey = "today" | "7d" | "30d";
+
+/** Local midnight `days - 1` days ago, in unix seconds: Today = since midnight. */
+export function rangeStart(range: RangeKey, now = new Date()): number {
+  const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
+  return Math.floor(start.getTime() / 1000);
+}
+
+/** Tokens the model actually processed fresh: input, output and cache writes. Cache reads are separate. */
+export function freshTokens(b: Pick<HourBucket, "input" | "output" | "cacheWrite">): number {
+  return b.input + b.output + b.cacheWrite;
+}
+
+export function inRange(
+  buckets: HourBucket[],
+  range: RangeKey,
+  source: SourceId,
+): HourBucket[] {
+  const since = rangeStart(range);
+  return buckets.filter((b) => b.hour >= since && (source === "all" || b.source === source));
+}
+
+export type Totals = {
+  tokens: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  requests: number;
+  cents: number;
+};
+
+export function sum(buckets: HourBucket[]): Totals {
+  const t: Totals = { tokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0, cents: 0 };
+  for (const b of buckets) {
+    t.tokens += freshTokens(b);
+    t.input += b.input;
+    t.output += b.output;
+    t.cacheRead += b.cacheRead;
+    t.cacheWrite += b.cacheWrite;
+    t.requests += b.requests;
+    t.cents += b.cents;
+  }
+  return t;
+}
+
+export const SOURCE_ORDER: ProviderSource[] = ["claude", "codex", "cursor"];
+
+export type Column = {
+  /** Local start of the slot, unix seconds. */
+  start: number;
+  label: string;
+  /** Full label for tooltips. */
+  title: string;
+  bySource: Record<ProviderSource, number>;
+  total: number;
+};
+
+/** Hourly columns for Today, daily columns otherwise, in local time. */
+export function columns(buckets: HourBucket[], range: RangeKey): Column[] {
+  const now = new Date();
+  const cols: Column[] = [];
+  const empty = () => ({ claude: 0, codex: 0, cursor: 0 });
+  if (range === "today") {
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    for (let h = 0; h < 24; h++) {
+      const start = new Date(midnight.getTime() + h * 3_600_000);
+      cols.push({
+        start: Math.floor(start.getTime() / 1000),
+        label: h % 6 === 0 ? `${String(h).padStart(2, "0")}:00` : "",
+        title: `${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00`,
+        bySource: empty(),
+        total: 0,
+      });
+    }
+    for (const b of buckets) {
+      const h = new Date(b.hour * 1000).getHours();
+      const col = cols[h];
+      if (!col || b.hour < col.start - 3600) continue;
+      col.bySource[b.source] += freshTokens(b);
+      col.total += freshTokens(b);
+    }
+    return cols;
+  }
+  const days = range === "7d" ? 7 : 30;
+  const index = new Map<string, Column>();
+  for (let d = days - 1; d >= 0; d--) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d);
+    const key = day.toDateString();
+    const col: Column = {
+      start: Math.floor(day.getTime() / 1000),
+      label:
+        days === 7
+          ? day.toLocaleDateString(undefined, { weekday: "short" })
+          : d % 5 === 0
+            ? day.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+            : "",
+      title: day.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }),
+      bySource: empty(),
+      total: 0,
+    };
+    index.set(key, col);
+    cols.push(col);
+  }
+  for (const b of buckets) {
+    const col = index.get(new Date(b.hour * 1000).toDateString());
+    if (!col) continue;
+    col.bySource[b.source] += freshTokens(b);
+    col.total += freshTokens(b);
+  }
+  return cols;
+}
+
+export type ModelRow = Totals & { source: ProviderSource; model: string };
+
+export function byModel(buckets: HourBucket[]): ModelRow[] {
+  const rows = new Map<string, ModelRow>();
+  for (const b of buckets) {
+    const key = `${b.source}\u0000${b.model}`;
+    let row = rows.get(key);
+    if (!row) {
+      row = { source: b.source, model: b.model, ...sum([]) };
+      rows.set(key, row);
+    }
+    const t = sum([b]);
+    row.tokens += t.tokens;
+    row.input += t.input;
+    row.output += t.output;
+    row.cacheRead += t.cacheRead;
+    row.cacheWrite += t.cacheWrite;
+    row.requests += t.requests;
+    row.cents += t.cents;
+  }
+  return [...rows.values()].sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
+}
+
+/** Fresh tokens by local weekday (0 = Monday) and hour. */
+export function weekGrid(buckets: HourBucket[]): number[][] {
+  const grid = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
+  for (const b of buckets) {
+    const d = new Date(b.hour * 1000);
+    const weekday = (d.getDay() + 6) % 7;
+    grid[weekday][d.getHours()] += freshTokens(b);
+  }
+  return grid;
+}
+
+/** "claude-opus-5-5" -> "Opus 5.5", "gpt-6.1-terra" -> "GPT-6.1 Terra", Cursor "default" -> "Auto". */
+export function modelName(raw: string): string {
+  if (raw === "default") return "Auto";
+  if (raw === "unknown") return "Unknown model";
+  const name = raw.replace(/^claude-/, "");
+  // Claude ids: family-major-minor[-variant]
+  const claude = /^(opus|sonnet|haiku|fable)-(\d+)-(\d+)(?:-(.+))?$/.exec(name);
+  if (claude) {
+    const [, family, major, minor, rest] = claude;
+    const base = `${family[0].toUpperCase()}${family.slice(1)} ${major}.${minor}`;
+    return rest ? `${base} ${rest.replace(/-/g, " ")}` : base;
+  }
+  const cap = (word: string) => (word ? word[0].toUpperCase() + word.slice(1) : word);
+  if (/^gpt-/i.test(name)) {
+    const [, version, ...rest] = name.split("-");
+    return [`GPT-${version}`, ...rest.map(cap)].join(" ");
+  }
+  const [first, ...rest] = name.split("-");
+  return [cap(first), ...rest].join(" ");
+}
+
+/** 1284 -> "1,284", 12_900 -> "12.9K", 4_200_000 -> "4.2M", 1.2e9 -> "1.2B". */
+export function compact(n: number): string {
+  if (n < 10_000) return Math.round(n).toLocaleString();
+  const units: [number, string][] = [
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ];
+  for (const [size, suffix] of units) {
+    if (n >= size) {
+      const v = n / size;
+      return `${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")}${suffix}`;
+    }
+  }
+  return String(n);
+}

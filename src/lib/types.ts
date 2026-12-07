@@ -17,6 +17,44 @@ export type UsageLimit = {
   usedPercent: number;
   resetsIn: string;
   detail?: string | null;
+  /** When the window resets, unix seconds. */
+  resetsAt?: number | null;
+  /** Window length in seconds. With resetsAt it gives the pace. */
+  windowSecs?: number | null;
+};
+
+/** A one-off full limit reset the user can spend, with its expiry. */
+export type ResetGrant = {
+  title: string;
+  grantedAt?: number | null;
+  expiresAt: number;
+  count: number;
+};
+
+/** Tokens one model used in one UTC hour, measured from the tool's own records. */
+export type HourBucket = {
+  source: Exclude<SourceId, "all">;
+  model: string;
+  /** Start of the hour, unix seconds. */
+  hour: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  requests: number;
+  cents: number;
+};
+
+export type HistorySource = {
+  source: Exclude<SourceId, "all">;
+  status: "ok" | "not_set_up" | "error";
+  note: string;
+};
+
+export type UsageHistory = {
+  buckets: HourBucket[];
+  sources: HistorySource[];
+  readAt: number;
 };
 
 export type ProviderUsage = {
@@ -41,6 +79,8 @@ export type ProviderUsage = {
   fetchedAt?: number | null;
   /** not_set_up: not installed or not signed in. error: set up, but this read failed. */
   status?: ProviderStatus;
+  /** Limit resets that can be spent, each with its expiry. */
+  resets?: ResetGrant[];
 };
 
 export type ProviderStatus = "connected" | "not_set_up" | "error";
@@ -134,5 +174,5 @@ export type ThemeTokens = {
 
 export type AppView = "panel" | "analytics";
 export type AnalyticsTab = "analytics" | "sources" | "settings";
-export type AnalyticsSection = "usage" | "models" | "trends";
+export type AnalyticsSection = "usage" | "models" | "limits";
 export type RangeId = "today" | "7d" | "30d";

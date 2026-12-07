@@ -17,7 +17,7 @@ use crate::providers::timefmt::{format_resets_in_unix, parse_iso_to_unix};
 const CREDIT_USD: f64 = 0.04;
 use crate::providers::{
     AccountInfo, AccountMode, Confidence, IndividualTier, InfoRow, PlanMode, ProviderBundle,
-    ProviderUsage, UsageLimit,
+    ProviderUsage, ResetGrant, UsageLimit,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,17 +108,38 @@ pub fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
 /// Soonest expiry in the `wham/rate-limit-reset-credits` list, counting only
 /// available credits. None when the list disagrees with `expected` (it may be
 /// stale against a reset spent or granted since).
+#[cfg(test)]
 pub fn soonest_reset_expiry(list: &Value, expected: u32) -> Option<i64> {
+    reset_grants(list, expected)?.iter().map(|g| g.expires_at).min()
+}
+
+/// The available reset credits in the `wham/rate-limit-reset-credits` list,
+/// each with its expiry. None when the list disagrees with `expected`.
+pub fn reset_grants(list: &Value, expected: u32) -> Option<Vec<ResetGrant>> {
     let count = list.get("available_count").and_then(number)? as u32;
     if count != expected {
         return None;
     }
-    list.get("credits")?
-        .as_array()?
-        .iter()
-        .filter(|c| c.get("status").and_then(|s| s.as_str()).is_none_or(|s| s == "available"))
-        .filter_map(|c| c.get("expires_at").and_then(|v| v.as_str()).and_then(parse_iso_to_unix))
-        .min()
+    let time = |c: &Value, key: &str| c.get(key).and_then(|v| v.as_str()).and_then(parse_iso_to_unix);
+    Some(
+        list.get("credits")?
+            .as_array()?
+            .iter()
+            .filter(|c| c.get("status").and_then(|s| s.as_str()).is_none_or(|s| s == "available"))
+            .filter_map(|c| {
+                Some(ResetGrant {
+                    title: c
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Full reset")
+                        .to_string(),
+                    granted_at: time(c, "granted_at"),
+                    expires_at: time(c, "expires_at")?,
+                    count: 1,
+                })
+            })
+            .collect(),
+    )
 }
 
 /// `payload.rate_limits` from a Codex session log line.
@@ -271,6 +292,8 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
                 .map(format_resets_in_unix)
                 .unwrap_or_else(|| "unknown".into()),
             detail: Some(format!("{} / {} credits", trim_number(used), trim_number(limit))),
+            resets_at,
+            window_secs: None,
         });
     }
     for (name, w) in &usage.additional {
@@ -366,6 +389,7 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
             info,
             fetched_at: None,
             status: crate::providers::ProviderStatus::Connected,
+            resets: Vec::new(),
         },
         models: Vec::new(),
         account: AccountInfo {
@@ -423,6 +447,8 @@ fn limit_row(label: String, w: &CodexWindow) -> UsageLimit {
             .map(format_resets_in_unix)
             .unwrap_or_else(|| "unknown".into()),
         detail: None,
+        resets_at: w.resets_at,
+        window_secs: w.window_secs,
     }
 }
 
