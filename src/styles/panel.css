@@ -883,3 +883,17 @@
   margin: 2px 0;
   background: var(--tokai-border-soft);
 }
+
+/* Age label on figures that are not live. */
+.usage-stale {
+  color: var(--tokai-warn);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.usage-card__account-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

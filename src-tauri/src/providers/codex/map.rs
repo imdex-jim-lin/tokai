@@ -364,6 +364,7 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
             note: note.clone(),
             hero_label,
             info,
+            fetched_at: None,
         },
         models: Vec::new(),
         account: AccountInfo {

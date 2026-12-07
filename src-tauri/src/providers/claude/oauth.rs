@@ -18,9 +18,9 @@ use crate::providers::claude::map::{
     bundle_from_windows, ExtraCredits, LimitRow, UsageWindows, Window,
 };
 use crate::providers::timefmt::{
-    format_resets_in_unix, format_system_now, now_unix_ms, parse_iso_to_unix,
+    format_resets_in_unix, now_unix_ms, parse_iso_to_unix,
 };
-use crate::providers::{InfoRow, ProviderBundle, ProviderError, UsageProvider};
+use crate::providers::{Confidence, InfoRow, ProviderBundle, ProviderError, UsageProvider};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
@@ -61,9 +61,16 @@ impl UsageProvider for ClaudeOauthProvider {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let usage = match fetch_usage(&access) {
-            Ok(usage) => usage,
-            Err(err) if matches!(err, ProviderError::Auth(_)) => {
+        let account = root
+            .pointer("/claudeAiOauth/accountUuid")
+            .or_else(|| root.pointer("/claudeAiOauth/organizationUuid"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        let (raw, fetched_ms) = match live_or_cached(&access, &account)? {
+            Live::Fetched(raw, at) | Live::Cached(raw, at) => (raw, at),
+            Live::Unauthorized => {
                 eprintln!("[tokai] claude oauth usage 401; refreshing token");
                 {
                     let oauth = root.get_mut("claudeAiOauth").ok_or_else(|| {
@@ -73,26 +80,36 @@ impl UsageProvider for ClaudeOauthProvider {
                 }
                 write_credentials_atomic(&cred_path, &root)?;
                 let access = oauth_string(&root, "accessToken")?;
-                fetch_usage(&access)?
+                match live_or_cached(&access, &account)? {
+                    Live::Fetched(raw, at) | Live::Cached(raw, at) => (raw, at),
+                    Live::Unauthorized => {
+                        return Err(ProviderError::Auth("oauth usage unauthorized".into()))
+                    }
+                }
             }
-            Err(err) => return Err(err),
         };
+        let usage: OauthUsage = serde_json::from_value(raw)
+            .map_err(|e| ProviderError::Parse(format!("oauth usage json: {e}")))?;
 
         let access = oauth_string(&root, "accessToken")?;
-        let account = root
-            .pointer("/claudeAiOauth/accountUuid")
-            .or_else(|| root.pointer("/claudeAiOauth/organizationUuid"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let age_secs = now_unix_ms().saturating_sub(fetched_ms) / 1000;
+        let note = if age_secs < MIN_LIVE_INTERVAL_MS / 1000 {
+            "Claude usage via OAuth".to_string()
+        } else {
+            format!("Claude usage via OAuth, last read {} ago", ago(age_secs))
+        };
         let mut bundle = bundle_from_windows(
             usage.into_windows(),
             &subscription,
             rate_tier.as_deref(),
             &load_account_signals(),
-            "Claude usage via OAuth",
-            Some(format_system_now()),
+            &note,
+            Some(format!("{}Z", fetched_ms / 1000)),
         );
+        if age_secs > STALE_AFTER_SECS {
+            bundle.confidence = Confidence::Medium;
+            bundle.provider.confidence = Confidence::Medium;
+        }
         if let Some(row) = reset_grants_row(&access, &account) {
             bundle.provider.info.insert(0, row);
         }
@@ -106,38 +123,25 @@ const RESET_GRANTS_URL: &str = "https://api.anthropic.com/api/oauth/usage?cedar_
 const RESET_GRANTS_USER_AGENT: &str = "claude-cli/2.1.337 (external, cli)";
 const RESET_GRANTS_EVERY_MS: u64 = 60 * 60 * 1000;
 
-struct GrantsCache {
-    account: String,
-    fetched_ms: u64,
-    grants: Option<Value>,
-}
-
-static RESET_GRANTS: std::sync::Mutex<Option<GrantsCache>> = std::sync::Mutex::new(None);
-
-/// "Limit resets · 1 · expires in 92d". None when there are none, or the read failed.
+/// "Limit resets · 1 · expires in 92d". Read at most hourly; between reads,
+/// and when a read fails, the last good list stands (expired grants still drop
+/// out by date). None when there are no resets left.
 fn reset_grants_row(access: &str, account: &str) -> Option<InfoRow> {
     let now = now_unix_ms();
-    let cached = RESET_GRANTS.lock().ok().and_then(|guard| {
-        guard
-            .as_ref()
-            .filter(|c| c.account == account && now < c.fetched_ms + RESET_GRANTS_EVERY_MS)
-            .map(|c| c.grants.clone())
-    });
-    let grants = match cached {
-        Some(grants) => grants,
-        None => {
-            let fetched = fetch_reset_grants(access);
-            if let Ok(mut guard) = RESET_GRANTS.lock() {
-                *guard = Some(GrantsCache {
-                    account: account.to_string(),
-                    fetched_ms: now,
-                    grants: fetched.clone(),
-                });
+    let mut cache = load_live_cache(account);
+    if now >= cache.grants_attempt_ms + RESET_GRANTS_EVERY_MS {
+        cache.grants_attempt_ms = now;
+        match fetch_reset_grants(access) {
+            Some(fresh) => cache.grants = Some(fresh),
+            // Nothing known yet: try again in 10 minutes rather than an hour.
+            None if cache.grants.is_none() => {
+                cache.grants_attempt_ms = now - (RESET_GRANTS_EVERY_MS - 10 * 60 * 1000);
             }
-            fetched
+            None => {}
         }
-    }?;
-    summarize_grants(&grants, (now / 1000) as i64)
+        save_live_cache(&cache);
+    }
+    summarize_grants(cache.grants.as_ref()?, (now / 1000) as i64)
 }
 
 fn fetch_reset_grants(access: &str) -> Option<Value> {
@@ -197,53 +201,134 @@ fn oauth_string(root: &Value, field: &str) -> Result<String, ProviderError> {
         .ok_or_else(|| ProviderError::Missing(format!("{field} missing")))
 }
 
-/// After a 429, Tokai leaves the usage endpoint alone until this time (unix ms)
-/// and serves the local cache, instead of adding to the pressure.
-static BACKOFF_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Claude Code polls the same endpoint, so Tokai reads it at most this often.
+/// Refreshes in between reuse the last live result.
+const MIN_LIVE_INTERVAL_MS: u64 = 3 * 60 * 1000;
+/// A remembered live result older than this is shown with Medium confidence.
+const STALE_AFTER_SECS: u64 = 15 * 60;
+/// Wait after a 429 when the response names no Retry-After.
 const DEFAULT_BACKOFF_SECS: u64 = 300;
 
-fn back_off_until(ms: u64) {
-    BACKOFF_UNTIL_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+enum Live {
+    /// Just read from the endpoint, at this unix ms.
+    Fetched(Value, u64),
+    /// The last live result, read at this unix ms (recent, or the endpoint is
+    /// rate limited or unreachable right now).
+    Cached(Value, u64),
+    /// The token was rejected; refresh it and ask again.
+    Unauthorized,
 }
 
-fn backing_off() -> Option<u64> {
-    let until = BACKOFF_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed);
-    let now = now_unix_ms();
-    (until > now).then(|| (until - now) / 1000)
+/// The last live usage body, kept on disk so a restart or a 429 shows that
+/// instead of Claude Code's older cache. Percentages only; no tokens.
+#[derive(serde::Serialize, Deserialize, Default)]
+struct LiveCache {
+    account: String,
+    fetched_ms: u64,
+    backoff_until_ms: u64,
+    usage: Option<Value>,
+    /// Last good `cedar_ember` (reset grants) object, and when it was last asked for.
+    #[serde(default)]
+    grants: Option<Value>,
+    #[serde(default)]
+    grants_attempt_ms: u64,
 }
 
-fn fetch_usage(access_token: &str) -> Result<OauthUsage, ProviderError> {
-    if let Some(secs) = backing_off() {
-        return Err(ProviderError::Io(format!(
-            "oauth usage rate limited; retrying in {secs}s"
-        )));
+fn live_cache_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    Some(base.join("tokai").join("claude-usage.json"))
+}
+
+fn load_live_cache(account: &str) -> LiveCache {
+    live_cache_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<LiveCache>(&raw).ok())
+        .filter(|c| c.account == account)
+        .unwrap_or_else(|| LiveCache {
+            account: account.to_string(),
+            ..Default::default()
+        })
+}
+
+fn save_live_cache(cache: &LiveCache) {
+    let Some(path) = live_cache_path() else { return };
+    let Some(dir) = path.parent() else { return };
+    if fs::create_dir_all(dir).is_err() {
+        return;
     }
-    let response = ureq::get(USAGE_URL)
+    let tmp = dir.join(".claude-usage.json.tmp");
+    let Ok(body) = serde_json::to_vec(cache) else { return };
+    if fs::write(&tmp, body).is_ok() {
+        let _ = fs::rename(&tmp, &path);
+    }
+}
+
+fn live_or_cached(access: &str, account: &str) -> Result<Live, ProviderError> {
+    let now = now_unix_ms();
+    let mut cache = load_live_cache(account);
+    let remembered = |cache: &LiveCache| cache.usage.clone().map(|u| Live::Cached(u, cache.fetched_ms));
+
+    if now < cache.fetched_ms + MIN_LIVE_INTERVAL_MS {
+        if let Some(live) = remembered(&cache) {
+            return Ok(live);
+        }
+    }
+    if now < cache.backoff_until_ms {
+        let secs = (cache.backoff_until_ms - now) / 1000;
+        return remembered(&cache).ok_or_else(|| {
+            ProviderError::Io(format!("oauth usage rate limited; retrying in {secs}s"))
+        });
+    }
+
+    let result = ureq::get(USAGE_URL)
         .timeout(std::time::Duration::from_secs(10))
-        .set("Authorization", &format!("Bearer {access_token}"))
+        .set("Authorization", &format!("Bearer {access}"))
         .set("anthropic-beta", OAUTH_BETA)
         .set("User-Agent", USER_AGENT)
         .set("Content-Type", "application/json")
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(401, _) | ureq::Error::Status(403, _) => {
-                ProviderError::Auth("oauth usage unauthorized".into())
-            }
-            ureq::Error::Status(429, response) => {
-                let wait_secs = response
-                    .header("retry-after")
-                    .and_then(|v| v.trim().parse::<u64>().ok())
-                    .unwrap_or(DEFAULT_BACKOFF_SECS)
-                    .clamp(30, 3600);
-                back_off_until(now_unix_ms() + wait_secs * 1000);
+        .call();
+    match result {
+        Ok(response) => {
+            let raw: Value = response
+                .into_json()
+                .map_err(|e| ProviderError::Parse(format!("oauth usage json: {e}")))?;
+            cache.fetched_ms = now;
+            cache.backoff_until_ms = 0;
+            cache.usage = Some(raw.clone());
+            save_live_cache(&cache);
+            Ok(Live::Fetched(raw, now))
+        }
+        Err(ureq::Error::Status(401 | 403, _)) => Ok(Live::Unauthorized),
+        Err(ureq::Error::Status(429, response)) => {
+            let wait_secs = response
+                .header("retry-after")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(DEFAULT_BACKOFF_SECS)
+                .clamp(30, 3600);
+            cache.backoff_until_ms = now + wait_secs * 1000;
+            save_live_cache(&cache);
+            eprintln!("[tokai] claude oauth usage 429; backing off {wait_secs}s");
+            remembered(&cache).ok_or_else(|| {
                 ProviderError::Io(format!("oauth usage rate limited; retrying in {wait_secs}s"))
-            }
-            other => ProviderError::Io(format!("oauth usage request failed: {other}")),
-        })?;
+            })
+        }
+        Err(other) => {
+            eprintln!("[tokai] claude oauth usage failed: {other}");
+            remembered(&cache)
+                .ok_or_else(|| ProviderError::Io(format!("oauth usage request failed: {other}")))
+        }
+    }
+}
 
-    response
-        .into_json::<OauthUsage>()
-        .map_err(|e| ProviderError::Parse(format!("oauth usage json: {e}")))
+fn ago(secs: u64) -> String {
+    match secs {
+        s if s < 3_600 => format!("{}m", (s / 60).max(1)),
+        s if s < 86_400 => format!("{}h", s / 3_600),
+        s => format!("{}d", s / 86_400),
+    }
 }
 
 /// Returns true when the token object was rotated and should be persisted.

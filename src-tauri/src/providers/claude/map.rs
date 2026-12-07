@@ -242,6 +242,7 @@ pub fn bundle_from_windows(
             note: String::new(),
             hero_label: None,
             info,
+            fetched_at: None,
             confidence: Confidence::High,
         },
         models,

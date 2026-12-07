@@ -76,7 +76,12 @@ GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1
 
 ## Rate limits on the usage endpoint
 
-When `/api/oauth/usage` answers 429, Tokai stops calling it until `Retry-After` (5 minutes when absent) and serves the local cache meanwhile.
+Claude Code polls `/api/oauth/usage` too, and the endpoint rate-limits hard. Tokai keeps its own load low:
+
+- It reads the endpoint at most every **3 minutes**; refreshes in between reuse the last live result.
+- The last live result (and the last good reset grants) are kept in `~/.cache/tokai/claude-usage.json`: percentages only, no tokens. A restart or a 429 shows that, not Claude Code's older `~/.claude.json` cache.
+- After a 429 it waits for `Retry-After` (5 minutes when absent), across restarts.
+- Figures older than 10 minutes get an **"as of 12h ago"** label on the card and the tab, so stale numbers never pass as live.
 
 ## API-only (Console login)
 

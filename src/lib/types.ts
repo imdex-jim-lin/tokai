@@ -37,6 +37,8 @@ export type ProviderUsage = {
   heroLabel?: string | null;
   /** Counts and balances with no cap (credits, limit resets). Drawn without a bar. */
   info?: { label: string; detail: string }[];
+  /** When these figures were read, unix seconds. */
+  fetchedAt?: number | null;
 };
 
 export type ModelUsage = {

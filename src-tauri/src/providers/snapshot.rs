@@ -87,6 +87,9 @@ pub struct ProviderUsage {
     /// percent, so they are never drawn as a bar.
     #[serde(default)]
     pub info: Vec<InfoRow>,
+    /// When these figures were read (unix seconds). Old figures get an age label.
+    #[serde(default)]
+    pub fetched_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

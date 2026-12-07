@@ -123,6 +123,7 @@ pub fn bundle_from_cursor(
             note: String::new(),
             hero_label,
             info,
+            fetched_at: None,
             confidence: confidence.clone(),
         },
         models: Vec::new(),

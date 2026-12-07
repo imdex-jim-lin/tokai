@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import type { ProviderUsage, SourceId, UsageLimit, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
-import { API_SEPARATE, bottomRows } from "../lib/usageRows";
+import { API_SEPARATE, bottomRows, staleLabel } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import { ModelMark } from "./icons";
 
@@ -19,6 +19,8 @@ type Card = {
   info: { label: string; detail: string }[];
   /** Why the card has no rows. */
   note: string | null;
+  /** "as of 12h ago" when the figures are old. */
+  stale: string | null;
 };
 
 const ORDER: { source: ProviderSource; name: string }[] = [
@@ -91,7 +93,7 @@ export default function UsageCards(props: {
           : source === "claude" && !provider
             ? props.claudeNote
             : provider?.note?.trim() || `${name} is not signed in on this machine.`;
-      return { source, name, identity, limits, api, info, note };
+      return { source, name, identity, limits, api, info, note, stale: staleLabel(provider?.fetchedAt) };
     });
 
   return (
@@ -110,12 +112,19 @@ export default function UsageCards(props: {
                 <ModelMark source={card.source} />
               </button>
               <div class="usage-card__body">
-                <Show when={card.identity.type || card.identity.option}>
+                <Show when={card.identity.type || card.identity.option || card.stale}>
                   <div class="usage-card__account">
                     <span class="usage-card__type">{card.identity.type}</span>
-                    <Show when={card.identity.option}>
-                      <span class="usage-card__plan">{card.identity.option}</span>
-                    </Show>
+                    <span class="usage-card__account-end">
+                      <Show when={card.stale}>
+                        <span class="usage-stale" title="Live data could not be read; these are the last figures">
+                          {card.stale}
+                        </span>
+                      </Show>
+                      <Show when={card.identity.option}>
+                        <span class="usage-card__plan">{card.identity.option}</span>
+                      </Show>
+                    </span>
                   </div>
                 </Show>
                 <Show when={card.note}>

@@ -10,3 +10,16 @@ export function bottomRows<T extends { label: string }>(rows: readonly T[]): T[]
 
 /** What the API row says for providers whose API spend Tokai cannot read yet. */
 export const API_SEPARATE = "Separate from the plan";
+
+/** Figures older than this get an age label so stale data never passes as live. */
+const STALE_AFTER_SECS = 10 * 60;
+
+/** "as of 12h ago" for old figures; null while they are fresh or undated. */
+export function staleLabel(fetchedAt: number | null | undefined, nowMs = Date.now()): string | null {
+  if (!fetchedAt) return null;
+  const age = Math.floor(nowMs / 1000) - fetchedAt;
+  if (age < STALE_AFTER_SECS) return null;
+  if (age < 3600) return `as of ${Math.floor(age / 60)}m ago`;
+  if (age < 86_400) return `as of ${Math.floor(age / 3600)}h ago`;
+  return `as of ${Math.floor(age / 86_400)}d ago`;
+}

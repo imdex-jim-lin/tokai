@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import type { SourceId, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
 import { fitPanelHeight, setPanelPinned, startWindowDrag } from "../lib/windowMode";
-import { API_SEPARATE, bottomRows } from "../lib/usageRows";
+import { API_SEPARATE, bottomRows, staleLabel } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import UsageCards from "./UsageCards";
 import {
@@ -552,7 +552,14 @@ export default function QuickPanel(props: QuickPanelProps) {
                   <span class="panel__badge panel__badge--api">API</span>
                 </Show>
               </div>
-              <span class="panel__app-version">v0.0.1</span>
+              <Show when={staleLabel(tabProvider()?.fetchedAt)}>
+              {(label) => (
+                <span class="usage-stale" title="Live data could not be read; these are the last figures">
+                  {label()}
+                </span>
+              )}
+            </Show>
+            <span class="panel__app-version">v0.0.1</span>
             </div>
           </div>
 

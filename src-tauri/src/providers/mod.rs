@@ -176,6 +176,7 @@ fn unavailable_bundle(id: &str, name: &str, symbol: &str, reason: String) -> Pro
             note: reason.clone(),
             hero_label: None,
             info: Vec::new(),
+            fetched_at: None,
         },
         models: Vec::new(),
         account: AccountInfo {
@@ -251,6 +252,11 @@ fn merge_bundles(
         if bundle.provider.note.is_empty() {
             bundle.provider.note = bundle.note.clone();
         }
+        // updated_at is "<unix secs>Z" from every adapter.
+        bundle.provider.fetched_at = bundle
+            .updated_at
+            .as_deref()
+            .and_then(|at| at.trim_end_matches('Z').parse::<i64>().ok());
         // Claude owns the shared hero. Codex and Cursor stay on their
         // own provider limits so a second plan cannot overwrite those percents.
         let drives_hero = bundle.provider.source == "claude";
