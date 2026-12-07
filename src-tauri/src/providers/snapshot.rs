@@ -1,0 +1,140 @@
+//! Shared usage contract mirrored by `src/lib/types.ts`.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    High,
+    Medium,
+    Low,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountMode {
+    Individual,
+    Team,
+    Enterprise,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IndividualTier {
+    Free,
+    Pro,
+    Max,
+    Ultra,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanMode {
+    OnPlan,
+    LimitHit,
+    OnCredits,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageLimit {
+    pub label: String,
+    pub used_percent: u32,
+    pub resets_in: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUsage {
+    pub id: String,
+    pub name: String,
+    pub symbol: String,
+    pub plan: String,
+    pub source: String,
+    pub limits: Vec<UsageLimit>,
+    pub confidence: Confidence,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsage {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub used_percent: u32,
+    pub tokens_label: String,
+    pub remaining_percent: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInfo {
+    pub mode: AccountMode,
+    pub tier: IndividualTier,
+    pub plan_label: String,
+    pub plan_mode: PlanMode,
+    pub plan_mode_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelKpis {
+    pub primary_label: String,
+    pub primary_used_percent: u32,
+    pub primary_resets_in: String,
+    pub session_used_percent: Option<u32>,
+    pub session_resets_in: Option<String>,
+    pub weekly_used_percent: u32,
+    pub weekly_resets_in: String,
+    pub extra_used_percent: Option<u32>,
+    pub extra_detail: Option<String>,
+    pub resets_in: String,
+    pub reset_detail: String,
+    pub burn_rate_label: String,
+    pub burn_rate_detail: String,
+    /// Legacy alias of primary when primary is session; else 0.
+    pub daily_used_percent: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceSlice {
+    pub id: String,
+    pub name: String,
+    pub percent: u32,
+    pub color_var: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrendDay {
+    pub label: String,
+    pub value: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeatDay {
+    pub label: String,
+    pub intensity: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSnapshot {
+    pub updated_at: String,
+    pub account: AccountInfo,
+    pub kpis: PanelKpis,
+    pub models: Vec<ModelUsage>,
+    pub providers: Vec<ProviderUsage>,
+    pub sources: Vec<SourceSlice>,
+    pub trend: Vec<TrendDay>,
+    pub heatmap: Vec<HeatDay>,
+    pub confidence: Confidence,
+    pub confidence_note: String,
+    pub trend_delta_label: String,
+}

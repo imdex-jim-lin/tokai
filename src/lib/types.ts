@@ -2,6 +2,14 @@ export type Confidence = "high" | "medium" | "low" | "unavailable";
 
 export type SourceId = "all" | "claude" | "codex" | "cursor";
 
+/** Claude (and later other) org shapes. Individual is Free/Pro/Max/Ultra. */
+export type AccountMode = "individual" | "team" | "enterprise" | "unknown";
+
+export type IndividualTier = "free" | "pro" | "max" | "ultra" | "unknown";
+
+/** How the user is consuming right now. */
+export type PlanMode = "on_plan" | "limit_hit" | "on_credits" | "unknown";
+
 export type UsageLimit = {
   label: string;
   usedPercent: number;
@@ -27,13 +35,32 @@ export type ModelUsage = {
   remainingPercent: number;
 };
 
+export type AccountInfo = {
+  mode: AccountMode;
+  tier: IndividualTier;
+  planLabel: string;
+  planMode: PlanMode;
+  planModeNote: string;
+};
+
 export type PanelKpis = {
-  dailyUsedPercent: number;
+  /** Hero ring: 5-hour when present, otherwise weekly. */
+  primaryLabel: string;
+  primaryUsedPercent: number;
+  primaryResetsIn: string;
+  /** null when the tier has no session window (common on Ultra). */
+  sessionUsedPercent: number | null;
+  sessionResetsIn: string | null;
   weeklyUsedPercent: number;
+  weeklyResetsIn: string;
+  extraUsedPercent: number | null;
+  extraDetail: string | null;
   resetsIn: string;
   resetDetail: string;
   burnRateLabel: string;
   burnRateDetail: string;
+  /** @deprecated use primaryUsedPercent; kept for older UI paths */
+  dailyUsedPercent: number;
 };
 
 export type SourceSlice = {
@@ -55,6 +82,7 @@ export type HeatDay = {
 
 export type UsageSnapshot = {
   updatedAt: string;
+  account: AccountInfo;
   kpis: PanelKpis;
   models: ModelUsage[];
   providers: ProviderUsage[];

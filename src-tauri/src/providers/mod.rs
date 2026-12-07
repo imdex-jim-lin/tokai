@@ -1,0 +1,268 @@
+//! Provider adapters normalize into [`snapshot::UsageSnapshot`].
+//!
+//! Each provider can expose multiple sources (live API, local cache, measured
+//! reconstruction). Prefer live reported data; fall back without inventing numbers.
+
+mod claude;
+mod snapshot;
+mod timefmt;
+
+pub use snapshot::*;
+
+use std::fmt;
+
+/// One provider's contribution before merge.
+#[derive(Debug, Clone)]
+pub struct ProviderBundle {
+    pub provider: ProviderUsage,
+    pub models: Vec<ModelUsage>,
+    pub account: AccountInfo,
+    pub session_used_percent: Option<u32>,
+    pub session_resets_in: Option<String>,
+    pub weekly_used_percent: Option<u32>,
+    pub weekly_resets_in: Option<String>,
+    pub extra_used_percent: Option<u32>,
+    pub extra_detail: Option<String>,
+    pub resets_in: Option<String>,
+    pub reset_detail: Option<String>,
+    pub confidence: Confidence,
+    pub note: String,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum ProviderError {
+    Io(String),
+    Parse(String),
+    Missing(String),
+    Auth(String),
+}
+
+impl fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(m) | Self::Parse(m) | Self::Missing(m) | Self::Auth(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+pub trait UsageProvider: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn collect(&self) -> Result<ProviderBundle, ProviderError>;
+}
+
+/// Collect from every registered adapter and merge into one snapshot.
+pub fn collect_usage_snapshot() -> UsageSnapshot {
+    let mut bundles = Vec::new();
+    let mut notes = Vec::new();
+    let mut worst = Confidence::High;
+    let mut updated_at: Option<String> = None;
+
+    match claude::collect_claude() {
+        Ok(bundle) => {
+            eprintln!(
+                "[tokai] provider {} ok tier={:?} mode={:?} session={:?} weekly={:?} models={}",
+                bundle.provider.id,
+                bundle.account.tier,
+                bundle.account.plan_mode,
+                bundle.session_used_percent,
+                bundle.weekly_used_percent,
+                bundle.models.len()
+            );
+            worst = worse_confidence(worst, bundle.confidence.clone());
+            if bundle.updated_at.is_some() {
+                updated_at = bundle.updated_at.clone();
+            }
+            notes.push(bundle.note.clone());
+            bundles.push(bundle);
+        }
+        Err(err) => {
+            eprintln!("[tokai] provider claude failed: {err}");
+            notes.push(format!("claude unavailable ({err})"));
+            worst = worse_confidence(worst, Confidence::Unavailable);
+        }
+    }
+
+    merge_bundles(bundles, notes, worst, updated_at)
+}
+
+fn worse_confidence(a: Confidence, b: Confidence) -> Confidence {
+    use Confidence::*;
+    let rank = |c: &Confidence| match c {
+        High => 0,
+        Medium => 1,
+        Low => 2,
+        Unavailable => 3,
+    };
+    if rank(&b) > rank(&a) {
+        b
+    } else {
+        a
+    }
+}
+
+fn merge_bundles(
+    bundles: Vec<ProviderBundle>,
+    notes: Vec<String>,
+    confidence: Confidence,
+    updated_at: Option<String>,
+) -> UsageSnapshot {
+    let mut providers = Vec::new();
+    let mut models = Vec::new();
+    let mut sources = Vec::new();
+
+    let mut account = AccountInfo {
+        mode: AccountMode::Unknown,
+        tier: IndividualTier::Unknown,
+        plan_label: "Unknown".into(),
+        plan_mode: PlanMode::Unknown,
+        plan_mode_note: "No account data yet".into(),
+    };
+    let mut session: Option<u32> = None;
+    let mut session_resets: Option<String> = None;
+    let mut weekly = 0_u32;
+    let mut weekly_resets = "n/a".to_string();
+    let mut have_weekly = false;
+    let mut extra: Option<u32> = None;
+    let mut extra_detail: Option<String> = None;
+    let mut resets_in = "n/a".to_string();
+    let mut reset_detail = "No provider windows yet".to_string();
+
+    for bundle in bundles {
+        account = bundle.account.clone();
+        if bundle.session_used_percent.is_some() {
+            session = bundle.session_used_percent;
+            session_resets = bundle.session_resets_in.clone();
+        }
+        if let Some(v) = bundle.weekly_used_percent {
+            weekly = v;
+            have_weekly = true;
+        }
+        if let Some(r) = bundle.weekly_resets_in {
+            weekly_resets = r;
+        }
+        if bundle.extra_used_percent.is_some() {
+            extra = bundle.extra_used_percent;
+            extra_detail = bundle.extra_detail.clone();
+        }
+        if let Some(r) = bundle.resets_in {
+            resets_in = r;
+        }
+        if let Some(d) = bundle.reset_detail {
+            reset_detail = d;
+        }
+
+        let source_id = bundle.provider.source.clone();
+        let name = bundle.provider.name.clone();
+        providers.push(bundle.provider);
+        models.extend(bundle.models);
+        sources.push(SourceSlice {
+            id: source_id,
+            name,
+            percent: 0,
+            color_var: "--tokai-warn".into(),
+        });
+    }
+
+    let model_total: u32 = models.iter().map(|m| m.used_percent).sum::<u32>().max(1);
+    for source in &mut sources {
+        let share: u32 = models
+            .iter()
+            .filter(|m| m.source == source.id)
+            .map(|m| m.used_percent)
+            .sum();
+        source.percent = ((share as u64 * 100) / model_total as u64) as u32;
+    }
+
+    if !have_weekly {
+        weekly = 0;
+    }
+
+    // Hero shows the live constraint, never a blended total of separate wallets.
+    // On credits: Extra Credits. Else: session if the tier has one. Else: the
+    // fuller of weekly vs the hottest per-model weekly cap (usually Fable).
+    let hottest_model = models.iter().max_by_key(|m| m.used_percent);
+    let (primary_label, primary_used, primary_resets, daily_alias) =
+        if matches!(account.plan_mode, PlanMode::OnCredits) {
+            if let Some(p) = extra {
+                (
+                    "Extra Credits".to_string(),
+                    p.min(100),
+                    "monthly".to_string(),
+                    0,
+                )
+            } else {
+                (
+                    "Weekly · all models".to_string(),
+                    weekly,
+                    weekly_resets.clone(),
+                    0,
+                )
+            }
+        } else if let Some(s) = session {
+            (
+                "Current Session".to_string(),
+                s,
+                session_resets
+                    .clone()
+                    .unwrap_or_else(|| resets_in.clone()),
+                s,
+            )
+        } else if let Some(model) = hottest_model.filter(|m| m.used_percent > weekly) {
+            (
+                format!("{} weekly", model.name),
+                model.used_percent,
+                weekly_resets.clone(),
+                0,
+            )
+        } else {
+            (
+                "Weekly · all models".to_string(),
+                weekly,
+                weekly_resets.clone(),
+                0,
+            )
+        };
+
+    UsageSnapshot {
+        updated_at: updated_at.unwrap_or_else(|| chrono_now_iso()),
+        account,
+        kpis: PanelKpis {
+            primary_label,
+            primary_used_percent: primary_used,
+            primary_resets_in: primary_resets,
+            session_used_percent: session,
+            session_resets_in: session_resets,
+            weekly_used_percent: weekly,
+            weekly_resets_in: weekly_resets,
+            extra_used_percent: extra,
+            extra_detail,
+            resets_in,
+            reset_detail,
+            burn_rate_label: "n/a".into(),
+            burn_rate_detail: "Burn rate needs history".into(),
+            daily_used_percent: daily_alias,
+        },
+        models,
+        providers,
+        sources,
+        trend: Vec::new(),
+        heatmap: Vec::new(),
+        confidence,
+        confidence_note: if notes.is_empty() {
+            "No providers collected".into()
+        } else {
+            notes.join(" · ")
+        },
+        trend_delta_label: "n/a".into(),
+    }
+}
+
+fn chrono_now_iso() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{secs}")
+}

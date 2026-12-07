@@ -11,13 +11,20 @@ import {
   ExternalIcon,
   ModelMark,
   PinIcon,
-  ShiftArrowIcon,
+  RefreshIcon,
 } from "./icons";
 
 const PIN_STORAGE_KEY = "tokai.panel.pinned";
 
+type RefreshOption = { ms: number; label: string };
+
 type QuickPanelProps = {
   snapshot: UsageSnapshot;
+  refreshing?: boolean;
+  refreshMs: number;
+  refreshOptions: readonly RefreshOption[];
+  onRefreshInterval: (ms: number) => void;
+  onRefresh: () => void;
   onOpenAnalytics: () => void;
   onClose: () => void;
 };
@@ -48,11 +55,82 @@ export default function QuickPanel(props: QuickPanelProps) {
     return props.snapshot.models.filter((m) => m.source === selected);
   });
 
-  const dailyLeft = () => Math.max(0, 100 - props.snapshot.kpis.dailyUsedPercent);
-  const daily = () => props.snapshot.kpis.dailyUsedPercent;
+  /** Claude Monitor-shaped meter list, in Tokai row layout. */
+  const meters = createMemo(() => {
+    const k = props.snapshot.kpis;
+    const selected = source();
+    const rows: {
+      id: string;
+      label: string;
+      usedPercent: number;
+      detail: string | null;
+      source: "claude" | "codex" | "cursor";
+    }[] = [];
+
+    if (selected === "all" || selected === "claude") {
+      if (k.extraUsedPercent != null) {
+        rows.push({
+          id: "extra",
+          label: "Extra Credits",
+          usedPercent: Math.min(100, k.extraUsedPercent),
+          detail: k.extraDetail,
+          source: "claude",
+        });
+      }
+      if (k.sessionUsedPercent != null) {
+        rows.push({
+          id: "session",
+          label: "Current Session",
+          usedPercent: k.sessionUsedPercent,
+          detail: k.sessionResetsIn ? `Resets in ${k.sessionResetsIn}` : null,
+          source: "claude",
+        });
+      }
+      // Weekly · all models lives in the hero ring; skip the duplicate meter row.
+    }
+
+    for (const model of models()) {
+      const isClaude = model.source === "claude";
+      rows.push({
+        id: model.id,
+        label: isClaude ? `${model.name} weekly` : model.name,
+        usedPercent: model.usedPercent,
+        detail: null,
+        source: model.source,
+      });
+    }
+
+    return rows;
+  });
+
+  const heroTitle = createMemo(() => {
+    const label = props.snapshot.kpis.primaryLabel;
+    const split = label.split(" · ");
+    if (split.length === 2) {
+      return { title: split[0], qualifier: split[1] };
+    }
+    return { title: label, qualifier: null as string | null };
+  });
+
+  const primary = () => props.snapshot.kpis.primaryUsedPercent;
+  const primaryLeft = () => Math.max(0, 100 - Math.min(100, primary()));
+  const primarySub = () => {
+    const k = props.snapshot.kpis;
+    if (k.primaryLabel === "Extra Credits" && k.extraDetail) {
+      return k.extraDetail;
+    }
+    return `${primaryLeft()}% remaining`;
+  };
   const radius = 29;
   const circumference = 2 * Math.PI * radius;
-  const offset = () => circumference * (1 - daily() / 100);
+  const offset = () => circumference * (1 - Math.min(100, primary()) / 100);
+
+  const planModeClass = () => {
+    const mode = props.snapshot.account.planMode;
+    if (mode === "on_credits") return " is-credits";
+    if (mode === "limit_hit") return " is-limit";
+    return "";
+  };
 
   let lastFitHeight = 0;
 
@@ -107,8 +185,8 @@ export default function QuickPanel(props: QuickPanelProps) {
   }
 
   createEffect(() => {
-    // Re-fit when the visible model list changes (tabs / new rows).
-    const count = models().length;
+    // Re-fit when the visible meter list changes (tabs / new rows).
+    const count = meters().length;
     void count;
     let cancelled = false;
     const run = () => {
@@ -139,21 +217,31 @@ export default function QuickPanel(props: QuickPanelProps) {
           <span class="panel__brand-name">tokai</span>
         </div>
         <div class="panel__actions" data-no-drag>
-          <span class="panel__shortcut" title="Ctrl + Shift + U" aria-label="Shortcut Ctrl Shift U">
-            <kbd class="panel__key">Ctrl</kbd>
-            <span class="panel__shortcut-plus" aria-hidden="true">
-              +
-            </span>
-            <kbd class="panel__key panel__key--icon" aria-hidden="true">
-              <ShiftArrowIcon />
-            </kbd>
-            <span class="panel__shortcut-plus" aria-hidden="true">
-              +
-            </span>
-            <kbd class="panel__key">U</kbd>
-          </span>
+          <label class="panel__interval" title="How often usage refreshes">
+            <span class="sr-only">Refresh every</span>
+            <select
+              class="panel__interval-select"
+              aria-label="Refresh every"
+              value={String(props.refreshMs)}
+              onChange={(event) => props.onRefreshInterval(Number(event.currentTarget.value))}
+            >
+              <For each={props.refreshOptions}>
+                {(option) => <option value={option.ms}>{option.label}</option>}
+              </For>
+            </select>
+          </label>
           <button
-            class={`panel__icon-btn${pinned() ? " is-active" : ""}`}
+            class={`panel__icon-btn panel__icon-btn--solid${props.refreshing ? " is-refreshing" : ""}`}
+            type="button"
+            aria-label="Refresh usage"
+            title="Refresh usage now"
+            disabled={props.refreshing}
+            onClick={() => props.onRefresh()}
+          >
+            <RefreshIcon />
+          </button>
+          <button
+            class={`panel__icon-btn panel__icon-btn--solid${pinned() ? " is-active" : ""}`}
             type="button"
             aria-label={pinned() ? "Unpin panel" : "Pin panel"}
             aria-pressed={pinned()}
@@ -162,7 +250,13 @@ export default function QuickPanel(props: QuickPanelProps) {
           >
             <PinIcon />
           </button>
-          <button class="panel__icon-btn" type="button" aria-label="Close panel" onClick={props.onClose}>
+          <button
+            class="panel__icon-btn panel__icon-btn--solid"
+            type="button"
+            aria-label="Close panel"
+            title="Close panel"
+            onClick={props.onClose}
+          >
             <CloseIcon />
           </button>
         </div>
@@ -200,6 +294,13 @@ export default function QuickPanel(props: QuickPanelProps) {
       </div>
 
       <section class="panel__hero">
+        <div class={`panel__account${planModeClass()}`}>
+          <div class="panel__account-row">
+            <span class="panel__plan-pill">{props.snapshot.account.planLabel}</span>
+            <span class="panel__app-version">v0.0.1</span>
+          </div>
+        </div>
+
         <div class="panel__hero-top">
           <div class="ring-mini" aria-hidden="true">
             <svg class="ring-mini__svg" viewBox="0 0 74 74">
@@ -214,42 +315,35 @@ export default function QuickPanel(props: QuickPanelProps) {
                 stroke-dashoffset={`${offset()}`}
               />
             </svg>
-            <div class="ring-mini__center">{daily()}%</div>
+            <div class="ring-mini__center">{primary()}%</div>
           </div>
           <div class="panel__hero-copy">
-            <div class="panel__hero-title">Daily Allowance</div>
-            <div class="panel__hero-sub">{dailyLeft()}% remaining</div>
+            <div class="panel__hero-title">{heroTitle().title}</div>
+            <Show when={heroTitle().qualifier}>
+              <div class="panel__hero-qualifier">{heroTitle().qualifier}</div>
+            </Show>
+            <div class="panel__hero-sub">{primarySub()}</div>
           </div>
-          <div class="panel__hero-reset">Reset in {props.snapshot.kpis.resetsIn}</div>
+          <div class="panel__hero-reset">
+            Reset in {props.snapshot.kpis.primaryResetsIn}
+          </div>
         </div>
 
-        <div class="panel__hero-metrics">
-          <div>
-            <span class="panel__metric-label">Weekly</span>
-            <span class="panel__metric-value">{props.snapshot.kpis.weeklyUsedPercent}% used</span>
-          </div>
-          <div>
-            <span class="panel__metric-label">Burn Rate</span>
-            <span class="panel__metric-value">{props.snapshot.kpis.burnRateLabel}</span>
-          </div>
-          <div>
-            <span class="panel__metric-label">Confidence</span>
-            <span class="panel__metric-value panel__confidence">
-              <span class="panel__dot" />
-              High
-            </span>
-          </div>
-        </div>
       </section>
 
       <div class="panel__models" data-no-drag>
-        <For each={models()}>
-          {(model) => (
-            <div class="model-row">
-              <ModelMark source={model.source} />
-              <span class="model-row__name">{model.name}</span>
-              <ProgressBar usedPercent={model.usedPercent} tone="accent" />
-              <span class="model-row__pct">{model.usedPercent}%</span>
+        <For each={meters()}>
+          {(meter) => (
+            <div class="model-row model-row--meter">
+              <ModelMark source={meter.source} />
+              <div class="model-row__copy">
+                <span class="model-row__name">{meter.label}</span>
+                <Show when={meter.detail}>
+                  <span class="model-row__detail">{meter.detail}</span>
+                </Show>
+              </div>
+              <ProgressBar usedPercent={meter.usedPercent} tone="semantic" />
+              <span class="model-row__pct">{meter.usedPercent}%</span>
             </div>
           )}
         </For>

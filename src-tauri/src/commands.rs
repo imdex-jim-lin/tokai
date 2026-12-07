@@ -1,5 +1,6 @@
 use tauri::AppHandle;
 
+use crate::providers::{self, UsageSnapshot};
 use crate::window;
 
 #[tauri::command]
@@ -45,4 +46,9 @@ pub fn fit_panel_height(app: AppHandle, height: f64) -> Result<(), String> {
 #[tauri::command]
 pub fn set_panel_pinned(app: AppHandle, pinned: bool) -> Result<(), String> {
     window::set_panel_pinned(&app, pinned).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_usage_snapshot() -> Result<UsageSnapshot, String> {
+    Ok(providers::collect_usage_snapshot())
 }

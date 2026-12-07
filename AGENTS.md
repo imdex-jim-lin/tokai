@@ -6,20 +6,23 @@ Guidance for coding agents working on Tokai.
 
 - **Rust (`src-tauri`)** owns tray, global shortcut, window show/hide/position, and (later) provider collection.
 - **SolidJS (`src`)** owns panel UI, theme application, and presentation of a `UsageSnapshot`.
-- Milestone A uses TypeScript mock data in `src/mocks/usage.ts`. Do not invent fake backend APIs.
+- Mock data in `src/mocks/usage.ts` is the browser/fallback snapshot only. Live data comes from Rust `get_usage_snapshot`.
 
-## Future provider adapters
+## Provider adapters
 
-When real collectors are added, place them under:
+Place collectors under:
 
 ```text
 src-tauri/src/providers/
-  claude/
-  codex/
-  cursor/
+  snapshot.rs          # UsageSnapshot IPC contract
+  mod.rs               # UsageProvider trait + merge
+  claude/oauth.rs      # live GET /api/oauth/usage (preferred)
+  claude/local.rs      # ~/.claude.json cache (fallback)
+  codex/               # next
+  cursor/              # later
 ```
 
-Each adapter should normalize into the shared usage contract used by the panel (`ProviderUsage` / `UsageSnapshot` in `src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage.
+Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
 
 ## Accounting rules
 

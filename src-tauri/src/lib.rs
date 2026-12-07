@@ -1,4 +1,5 @@
 mod commands;
+mod providers;
 mod window;
 
 use tauri::{
@@ -40,7 +41,8 @@ pub fn run() {
             commands::cancel_panel_snap,
             commands::reposition_panel,
             commands::fit_panel_height,
-            commands::set_panel_pinned
+            commands::set_panel_pinned,
+            commands::get_usage_snapshot
         ])
         .setup(|app| {
             let show_i = MenuItem::with_id(app, "show", "Show / Hide", true, None::<&str>)?;

@@ -13,10 +13,10 @@ export function ChartIcon() {
 export function PinIcon() {
   return (
     <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-      {/* Classic pushpin silhouette, modern flat cut, tipped diagonally */}
-      <g transform="rotate(-38 8 8.2)">
-        <path d="M5.55 2.05h4.9a.7.7 0 0 1 .7.7v.2c0 .9-.35 1.75-.95 2.4L9.3 6.35a2.65 2.65 0 1 1-2.6 0L5.8 5.35a3.55 3.55 0 0 1-.95-2.4v-.2a.7.7 0 0 1 .7-.7Z" />
-        <path d="M7.35 10.45h1.3v3.55a.65.65 0 0 1-1.3 0Z" />
+      <g transform="rotate(-32 8 8.3)">
+        <rect x="2.7" y="2.05" width="10.6" height="3.05" rx="1.52" />
+        <path d="M5.35 4.95h5.3l-.85 2.15c-.12.3-.4.5-.72.5H6.92c-.32 0-.6-.2-.72-.5L5.35 4.95Z" />
+        <path d="M7.28 7.5h1.44l-.28 6.15a.44.44 0 0 1-.88 0L7.28 7.5Z" />
       </g>
     </svg>
   );
@@ -39,6 +39,26 @@ export function CloseIcon() {
     <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M4.2 4.2 11.8 11.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
       <path d="M11.8 4.2 4.2 11.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+    </svg>
+  );
+}
+
+export function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M13.2 8a5.2 5.2 0 1 1-1.45-3.55"
+        stroke="currentColor"
+        stroke-width="1.55"
+        stroke-linecap="round"
+      />
+      <path
+        d="M13.35 3.4v3.1h-3.1"
+        stroke="currentColor"
+        stroke-width="1.55"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
     </svg>
   );
 }

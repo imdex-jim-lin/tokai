@@ -35,7 +35,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
     return props.snapshot.models.filter((m) => m.source === selected);
   });
 
-  const daily = () => props.snapshot.kpis.dailyUsedPercent;
+  const primary = () => props.snapshot.kpis.primaryUsedPercent;
   const weekly = () => props.snapshot.kpis.weeklyUsedPercent;
 
   return (
@@ -167,23 +167,23 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
 
             <div class="kpi-grid">
               <KpiRing
-                label="Daily Allowance"
-                used={daily()}
-                detail={`${Math.max(0, 100 - daily())}% remaining`}
+                label={props.snapshot.kpis.primaryLabel}
+                used={primary()}
+                detail={`${Math.max(0, 100 - primary())}% remaining`}
               />
               <KpiRing
-                label="Weekly Allowance"
+                label="Weekly"
                 used={weekly()}
                 detail={`${Math.max(0, 100 - weekly())}% remaining`}
               />
               <div class="kpi-card">
-                <div class="kpi-card__label">Burn Rate</div>
-                <div class="kpi-card__value">{props.snapshot.kpis.burnRateLabel}</div>
-                <div class="kpi-card__detail">{props.snapshot.kpis.burnRateDetail}</div>
+                <div class="kpi-card__label">Account</div>
+                <div class="kpi-card__value">{props.snapshot.account.planLabel}</div>
+                <div class="kpi-card__detail">{props.snapshot.account.planModeNote}</div>
               </div>
               <div class="kpi-card">
-                <div class="kpi-card__label">Reset (Daily)</div>
-                <div class="kpi-card__value">in {props.snapshot.kpis.resetsIn}</div>
+                <div class="kpi-card__label">Reset</div>
+                <div class="kpi-card__value">in {props.snapshot.kpis.primaryResetsIn}</div>
                 <div class="kpi-card__detail">{props.snapshot.kpis.resetDetail}</div>
               </div>
             </div>
