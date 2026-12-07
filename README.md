@@ -10,6 +10,26 @@ A small desktop panel that shows how much of your **Claude Code**, **Codex** and
 
 <sub>Screenshots use sample data.</sub>
 
+## Install
+
+**macOS and Linux**
+
+```bash
+curl -fsSL https://rsaz.github.io/tokai/install.sh | sh
+```
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://rsaz.github.io/tokai/install.ps1 | iex
+```
+
+Or download an installer from the [latest release](https://github.com/rsaz/tokai/releases/latest): `.dmg` (macOS, Apple Silicon and Intel), `-setup.exe` or `.msi` (Windows), `.deb`, `.rpm` or `.AppImage` (Linux, x64). The download page is at **[rsaz.github.io/tokai](https://rsaz.github.io/tokai/)**.
+
+The install scripts are in [`site/`](site/); read them before you pipe them to a shell. `TOKAI_DRY_RUN=1` prints what they would do.
+
+**Not code-signed yet.** macOS may say the app is from an unidentified developer and Windows may show a SmartScreen notice on first launch. The install scripts avoid the macOS prompt; with a downloaded `.dmg`, right-click Tokai and choose Open the first time.
+
 ## What it shows
 
 - **Every limit, per tool:** Claude's session, weekly and per-model caps, Extra Credits; Codex's 5-hour and weekly windows; Cursor's included pools, on-demand spend and Grok Bot. Each with its reset time.
@@ -79,6 +99,19 @@ TOKAI_LIVE_TESTS=1 cargo test       # also reads this machine's sign-ins and cal
 ```
 
 The browser preview (`npm run dev`, then open `http://localhost:5199`) renders the UI with sample data. Add `?view=analytics`, `&tab=sources|settings`, `&section=models|limits`, or `?mock=none|codex|error` for other states.
+
+## Releasing
+
+The version comes from the tag. To publish 1.2.3:
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+The [Release workflow](.github/workflows/release.yml) writes `1.2.3` into `package.json`, `Cargo.toml` and `tauri.conf.json`, builds macOS (universal), Linux and Windows, attaches the installers to a draft release and publishes it once every platform succeeded. A tag with a hyphen (`v1.3.0-rc.1`) becomes a pre-release. `npm run version:set 1.2.3` writes the same version locally; run it on `main` after a release so the repository matches.
+
+Run the workflow by hand (Actions, Release, Run workflow) to build every platform without publishing.
 
 ## Docs
 

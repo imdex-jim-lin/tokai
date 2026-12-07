@@ -10,7 +10,8 @@
     "serve": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 npm run tauri -- dev",
-    "toggle": "scripts/tokai-toggle.sh"
+    "toggle": "scripts/tokai-toggle.sh",
+    "version:set": "node scripts/set-version.mjs"
   },
   "license": "MIT",
   "dependencies": {
@@ -28,6 +29,6 @@
     "type": "git",
     "url": "https://github.com/rsaz/tokai.git"
   },
-  "homepage": "https://github.com/rsaz/tokai",
+  "homepage": "https://rsaz.github.io/tokai/",
   "author": "Richard Zampieri"
 }

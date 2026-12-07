@@ -37,6 +37,17 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Install scripts
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            pwsh -NoProfile -Command '$errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("site/install.ps1", [ref]$null, [ref]$errors) | Out-Null; if ($errors) { $errors; exit 1 }; "install.ps1 parses"'
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            shellcheck -s sh site/install.sh && echo "install.sh passes shellcheck"
+          else
+            sh -n site/install.sh && echo "install.sh parses"
+          fi
+
       - name: Frontend install
         run: npm ci
 

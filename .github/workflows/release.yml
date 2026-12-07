@@ -1,0 +1,124 @@
+name: Release
+
+# Push a tag to publish a release:
+#
+#   git tag v1.0.0 && git push origin v1.0.0
+#
+# The tag is the version: it is written into package.json, Cargo.toml and
+# tauri.conf.json before building, so the app, the installers and the panel's
+# version line all say the same thing. Builds land in a draft release that is
+# published only when every platform succeeded.
+#
+# Run it by hand (Actions > Release > Run workflow) to build every platform as
+# workflow artifacts without publishing anything.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (universal)
+            os: macos-latest
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin
+          # 22.04 keeps the Linux builds on an older glibc, so they run on more distributions.
+          - name: Linux (x64)
+            os: ubuntu-22.04
+            rust_targets: ""
+            args: ""
+          - name: Windows (x64)
+            os: windows-latest
+            rust_targets: ""
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libsoup-3.0-dev libdbus-1-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: node scripts/set-version.mjs "${GITHUB_REF_NAME}"
+
+      - run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build and attach to the draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Tokai ${{ github.ref_name }}
+          releaseBody: |
+            Install with one command: https://rsaz.github.io/tokai/#install
+
+            Or download the installer for your system below:
+            - macOS (Apple Silicon and Intel): `.dmg`
+            - Windows: `-setup.exe` (or `.msi`)
+            - Linux: `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE), `.AppImage` (any distribution)
+
+            The macOS and Windows builds are not code-signed yet. See the README for what that means.
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          args: ${{ matrix.args }}
+
+      - name: Build only (manual run)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        id: dry
+        uses: tauri-apps/tauri-action@v0
+        with:
+          args: ${{ matrix.args }}
+
+      - name: Keep the installers (manual run)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: tokai-${{ matrix.os }}
+          path: ${{ join(fromJSON(steps.dry.outputs.artifactPaths), '\n') }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Undraft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false

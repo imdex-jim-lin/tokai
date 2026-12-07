@@ -50,6 +50,12 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Token history is read from the tools' own records, never stored by Tokai as its own history. Logs are large (gigabytes): readers resume from a per-file offset kept in `~/.cache/tokai/history-*.json` and read only appended lines
 - A provider that is not installed or not signed in returns `ProviderError::Missing` with a setup step the user can follow ("Install Codex, then run codex login."). Any other error means it is set up but failing. The UI keys off that difference (`ProviderStatus`)
 
+## Releases and the site
+
+- The git tag is the version. `.github/workflows/release.yml` stamps it into every file with `scripts/set-version.mjs`, builds all three platforms into a draft release and undrafts it when all succeed. Never hand-edit versions in one file only.
+- The download page and the install scripts live in `site/` and deploy to GitHub Pages (`.github/workflows/pages.yml`, assembled by `scripts/build-site.mjs`). The install scripts pick assets by name (`_universal.dmg`, `_x64-setup.exe`, `_amd64.deb`, `.x86_64.rpm`, `_amd64.AppImage`); change them together with the bundle targets.
+- The app identifier is `io.github.rsaz.tokai`. Changing it moves every user's settings and data.
+
 ## Editing norms
 
 - Keep the quick panel compact; do not turn Milestone A into a dashboard

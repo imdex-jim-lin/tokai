@@ -1,0 +1,429 @@
+/* Hallmark · shape: Install-led product page · genre: modern-minimal · theme: custom (DESIGN.md, Tokyo Night) · job: try · idea: "Your AI coding limits, one glance away: download it or install it with one line" · vibe: "quiet dark utility, technical, exact"
+ * paper: oklch(20% 0.022 280) · accent: oklch(78% 0.14 50) · display: Fraunces · body: Inter · hero: Counter, the download beside the real panel at full height · nav: edge-aligned, wordmark and two links · footer: a mast, the wordmark over the links · imagery: the product, screenshots 4 (browser preview, sample data) · signature: the real quick panel standing beside the download, and the one-line installer for your system
+ * axes: dark-navy/soft-serif/orange · posture: Restrained · contrast: pass · fold: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V4 · weakest: P, a download page argues little; it leads with the one claim the app proves on screen (read-only, nothing to set up) instead of a feature list */
+@import url("./tokens.css");
+@import url("./base.css");
+
+/* ---------- Chrome ---------- */
+
+.skip {
+  position: absolute;
+  left: var(--space-md);
+  top: var(--space-md);
+  z-index: var(--z-tooltip);
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-inner);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  transform: translateY(-200%);
+}
+.skip:focus-visible { transform: none; }
+
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky-nav);
+  background: var(--color-paper);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.nav__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 72px;
+}
+.nav__links {
+  display: flex;
+  gap: var(--space-xl);
+}
+.nav__links a {
+  color: var(--color-ink-2);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--dur-short) var(--ease-out);
+}
+.nav__links a:hover { color: var(--color-ink); }
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--color-ink);
+  font-weight: 600;
+  font-size: var(--text-lg);
+  text-decoration: none;
+  letter-spacing: -0.01em;
+}
+.wordmark__mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-inner);
+  background: linear-gradient(160deg, var(--color-mark-from), var(--color-mark-to));
+  color: var(--color-mark-ink);
+}
+.wordmark__mark svg { fill: currentColor; }
+.wordmark--large {
+  font-family: var(--font-display);
+  font-weight: 550;
+  font-size: var(--text-section);
+  letter-spacing: var(--tracking-display);
+}
+
+/* ---------- Controls ---------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding-inline: var(--space-lg);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform var(--dur-micro) var(--ease-out), background-color var(--dur-short) var(--ease-out);
+}
+.button:hover { background: var(--color-focus); }
+.button:active { transform: translateY(1px); }
+.button[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+
+.text-link {
+  color: var(--color-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--color-rule);
+  text-underline-offset: 0.3em;
+  white-space: nowrap;
+  transition: text-decoration-color var(--dur-short) var(--ease-out);
+}
+.text-link:hover { text-decoration-color: var(--color-accent); }
+
+.copy {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding-inline: var(--space-md);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--dur-short) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.copy:hover { border-color: var(--color-muted); }
+.copy:active { transform: translateY(1px); }
+.copy:disabled { opacity: 0.55; cursor: not-allowed; }
+.copy.is-done { border-color: var(--color-accent); }
+
+/* ---------- Hero: the download beside the real panel ---------- */
+
+.hero {
+  min-height: calc(100dvh - 73px);
+  display: grid;
+  align-items: center;
+  padding-block: var(--space-2xl);
+}
+.hero__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: var(--space-3xl);
+  align-items: center;
+}
+.hero__text {
+  display: grid;
+  gap: var(--space-lg);
+  justify-items: start;
+}
+.hero h1 {
+  font-size: var(--text-display);
+  font-weight: 550;
+  line-height: 1.02;
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+  max-width: 13ch;
+}
+.lead {
+  font-size: var(--text-lead);
+  color: var(--color-ink-2);
+  max-width: 40ch;
+}
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-lg);
+  margin-top: var(--space-xs);
+}
+.hero__meta {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+.hero__shot {
+  margin: 0;
+  justify-self: center;
+  height: min(76dvh, 720px);
+  aspect-ratio: 392 / 731;
+  border-radius: var(--radius-card);
+}
+
+/* Product screenshots: the theme's radius and an inset outline, never a drawn window. */
+[data-kind="product"] {
+  box-shadow: 0 0 0 var(--rule-hair) var(--color-rule);
+}
+[data-kind="product"] > img { object-position: top center; }
+
+/* ---------- Install: the command for your system ---------- */
+
+.install {
+  padding-block: var(--section-gap-s);
+  background: var(--color-paper-2);
+  border-block: var(--rule-hair) solid var(--color-rule);
+}
+.install__grid,
+.limits__grid,
+.trust__grid,
+.close__grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--gap-columns);
+}
+.install__head {
+  grid-column: 1 / span 5;
+  display: grid;
+  gap: var(--space-md);
+  align-content: start;
+}
+.install h2,
+.showcase h2,
+.limits h2,
+.trust h2,
+.close h2 {
+  font-size: var(--text-section);
+  font-weight: 550;
+  line-height: 1.06;
+  letter-spacing: var(--tracking-display);
+  color: var(--color-ink);
+}
+.install__body {
+  grid-column: 6 / span 7;
+  display: grid;
+  /* minmax(0, 1fr): a long command scrolls inside its box, never past the screen. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-lg);
+  min-width: 0;
+}
+.tabs {
+  display: inline-flex;
+  justify-self: start;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+}
+.tabs [role="tab"] {
+  min-height: 44px;
+  padding-inline: var(--space-lg);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink-2);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+}
+.tabs [role="tab"]:hover { color: var(--color-ink); }
+.tabs [role="tab"][aria-selected="true"] {
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+.tabs [role="tab"]:active { background: var(--color-paper-3); }
+.tabs [role="tab"]:disabled { opacity: 0.55; cursor: not-allowed; }
+/* Without script every system shows; the tabs only filter. */
+.js .tabpanel:not(.is-active) { display: none; }
+.tabpanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  color: var(--color-ink-2);
+}
+.tabpanel::before {
+  content: attr(data-label);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.js .tabpanel::before { content: none; }
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-card);
+  background: var(--color-paper);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+.command code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: var(--font-outlier);
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+  user-select: all;
+}
+.install__note {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  max-width: 60ch;
+}
+.install__note a { color: var(--color-ink-2); }
+
+/* ---------- Showcase: the Analytics window ---------- */
+
+.showcase { padding-block: var(--section-gap) 0; }
+.showcase__head {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 44rem;
+  margin-bottom: var(--space-2xl);
+}
+.showcase__shot {
+  margin: 0;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-card);
+}
+
+/* ---------- Limits: a split, text beside the Limits view ---------- */
+
+.limits { padding-block: var(--section-gap-l) var(--section-gap); }
+.limits__grid { align-items: center; }
+.limits__text {
+  grid-column: 1 / span 5;
+  display: grid;
+  gap: var(--space-xl);
+}
+.facts {
+  margin: 0;
+  display: grid;
+  gap: var(--space-lg);
+}
+.facts dt {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.facts dd {
+  margin: var(--space-2xs) 0 0;
+  color: var(--color-ink-2);
+}
+.limits__shot {
+  grid-column: 6 / span 7;
+  margin: 0;
+  aspect-ratio: 1120 / 860;
+  border-radius: var(--radius-card);
+}
+
+/* ---------- Trust: rows ---------- */
+
+.trust {
+  padding-block: var(--section-gap-s);
+  background: var(--color-paper-2);
+  border-block: var(--rule-hair) solid var(--color-rule);
+}
+.trust h2 {
+  grid-column: 1 / span 4;
+  align-self: start;
+}
+.rows {
+  grid-column: 6 / span 7;
+  margin: 0;
+}
+.rows > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--gap-columns);
+  padding-block: var(--space-lg);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+.rows > div:first-child { border-top: 0; padding-top: 0; }
+.rows dt {
+  color: var(--color-ink);
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.rows dd {
+  margin: 0;
+  color: var(--color-ink-2);
+  align-self: center;
+}
+.rows a { color: var(--color-ink); }
+
+/* ---------- Close: the download again beside one last screen ---------- */
+
+.close { padding-block: var(--section-gap); }
+.close__grid { align-items: center; }
+.close__text {
+  grid-column: 1 / span 5;
+  display: grid;
+  gap: var(--space-xl);
+  justify-items: start;
+}
+.close__shot {
+  grid-column: 6 / span 7;
+  margin: 0;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-card);
+}
+
+/* ---------- Footer: a mast ---------- */
+
+.footer {
+  padding-block: var(--space-3xl) var(--space-2xl);
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+.footer__grid {
+  display: grid;
+  gap: var(--space-xl);
+}
+.footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-xl);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.footer__links a {
+  color: var(--color-ink-2);
+  text-decoration: none;
+  transition: color var(--dur-short) var(--ease-out);
+}
+.footer__links a:hover { color: var(--color-ink); }
+.footer__legal {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  max-width: 70ch;
+}
+
+/* ---------- Narrow screens ---------- */
+
+@media (max-width: 60rem) {
+  .hero { min-height: auto; }
+  .hero__grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-xl); }
+  .hero__shot { height: auto; width: min(100%, 360px); }
+  .install__head,
+  .install__body,
+  .limits__text,
+  .limits__shot,
+  .trust h2,
+  .rows,
+  .close__text,
+  .close__shot { grid-column: 1 / -1; }
+  .rows > div { grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); }
+  .nav__links { gap: var(--space-lg); }
+}

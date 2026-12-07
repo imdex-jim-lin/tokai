@@ -1,0 +1,151 @@
+#!/bin/sh
+# Install Tokai on macOS or Linux:
+#
+#   curl -fsSL https://rsaz.github.io/tokai/install.sh | sh
+#
+# macOS: copies Tokai.app into /Applications (or ~/Applications).
+# Linux: the .deb through apt, the .rpm through dnf or zypper, otherwise the
+# AppImage into ~/.local/bin with a menu entry.
+#
+# Options (environment variables):
+#   TOKAI_VERSION=v1.2.3   install that release instead of the latest
+#   TOKAI_DRY_RUN=1        print what would happen, change nothing
+#   TOKAI_REPO=owner/name  install from a fork
+#
+# Source: https://github.com/rsaz/tokai/blob/main/site/install.sh
+
+set -eu
+
+REPO="${TOKAI_REPO:-rsaz/tokai}"
+VERSION="${TOKAI_VERSION:-latest}"
+DRY_RUN="${TOKAI_DRY_RUN:-}"
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'tokai: %s\n' "$*" >&2; exit 1; }
+run() {
+  if [ -n "$DRY_RUN" ]; then say "would run: $*"; else "$@"; fi
+}
+
+command -v curl >/dev/null 2>&1 || fail "curl is required."
+
+if [ "$VERSION" = "latest" ]; then
+  api="https://api.github.com/repos/$REPO/releases/latest"
+else
+  api="https://api.github.com/repos/$REPO/releases/tags/$VERSION"
+fi
+
+release="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api" 2>/dev/null)" ||
+  fail "no release found at $api. See https://github.com/$REPO/releases"
+
+tag="$(printf '%s' "$release" | grep -m1 '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')"
+assets="$(printf '%s' "$release" | grep '"browser_download_url"' | sed 's/.*"\(https[^"]*\)".*/\1/')"
+
+# The first asset URL ending in $1.
+pick() { printf '%s\n' "$assets" | grep -m1 -- "$1\$" || true; }
+
+need_sudo() {
+  if [ "$(id -u)" -eq 0 ]; then
+    SUDO=""
+  elif command -v sudo >/dev/null 2>&1; then
+    SUDO="sudo"
+  else
+    fail "this step needs root and sudo is not available."
+  fi
+}
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+download() {
+  say "Downloading $(basename "$1")"
+  run curl -fL --progress-bar -o "$2" "$1"
+}
+
+install_macos() {
+  url="$(pick '_universal.dmg')"
+  [ -n "$url" ] || url="$(pick '.dmg')"
+  [ -n "$url" ] || fail "release $tag has no macOS build."
+  dmg="$tmp/tokai.dmg"
+  download "$url" "$dmg"
+
+  dest="/Applications"
+  [ -w "$dest" ] || dest="$HOME/Applications"
+  run mkdir -p "$dest"
+
+  mount="$tmp/mount"
+  run mkdir -p "$mount"
+  run hdiutil attach -nobrowse -quiet -mountpoint "$mount" "$dmg"
+  run rm -rf "$dest/Tokai.app"
+  run cp -R "$mount/Tokai.app" "$dest/"
+  run hdiutil detach -quiet "$mount"
+  # The build is not notarised yet. Files fetched with curl carry no quarantine
+  # flag, but clear it in case the copy picked one up.
+  run xattr -dr com.apple.quarantine "$dest/Tokai.app" 2>/dev/null || true
+  say "Tokai $tag is in $dest. Open it from Launchpad or Spotlight."
+}
+
+install_linux() {
+  case "$(uname -m)" in
+    x86_64 | amd64) ;;
+    *) fail "Linux builds are x86_64 only for now (this machine is $(uname -m))." ;;
+  esac
+
+  if command -v apt-get >/dev/null 2>&1 && [ -n "$(pick '_amd64.deb')" ]; then
+    need_sudo
+    file="$tmp/tokai.deb"
+    download "$(pick '_amd64.deb')" "$file"
+    run $SUDO apt-get install -y "$file"
+    say "Tokai $tag installed. Find it in your applications menu."
+    return
+  fi
+
+  if { command -v dnf >/dev/null 2>&1 || command -v zypper >/dev/null 2>&1; } && [ -n "$(pick '.x86_64.rpm')" ]; then
+    need_sudo
+    file="$tmp/tokai.rpm"
+    download "$(pick '.x86_64.rpm')" "$file"
+    if command -v dnf >/dev/null 2>&1; then
+      run $SUDO dnf install -y "$file"
+    else
+      run $SUDO zypper --non-interactive install --allow-unsigned-rpm "$file"
+    fi
+    say "Tokai $tag installed. Find it in your applications menu."
+    return
+  fi
+
+  # Everything else (Arch, NixOS, Void, ...): the AppImage, per user, no root.
+  url="$(pick '_amd64.AppImage')"
+  [ -n "$url" ] || fail "release $tag has no Linux build."
+  bin="$HOME/.local/bin"
+  apps="$HOME/.local/share/applications"
+  icons="$HOME/.local/share/icons/hicolor/128x128/apps"
+  run mkdir -p "$bin" "$apps" "$icons"
+  download "$url" "$bin/tokai"
+  run chmod +x "$bin/tokai"
+  run curl -fsSL -o "$icons/tokai.png" "https://rsaz.github.io/tokai/icon.png" || true
+  if [ -n "$DRY_RUN" ]; then
+    say "would write: $apps/tokai.desktop"
+  else
+    cat >"$apps/tokai.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Tokai
+Comment=Claude Code, Codex and Cursor usage limits
+Exec=$bin/tokai
+Icon=tokai
+Categories=Development;Utility;
+Terminal=false
+DESKTOP
+  fi
+  say "Tokai $tag installed to $bin/tokai and added to your applications menu."
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) say "Add $bin to your PATH to start it as 'tokai' from a terminal." ;;
+  esac
+  say "AppImages need FUSE 2. If it does not start, install libfuse2 (or fuse2)."
+}
+
+case "$(uname -s)" in
+  Darwin) install_macos ;;
+  Linux) install_linux ;;
+  *) fail "unsupported system $(uname -s). On Windows use: irm https://rsaz.github.io/tokai/install.ps1 | iex" ;;
+esac

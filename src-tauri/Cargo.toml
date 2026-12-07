@@ -5,7 +5,7 @@ description = "Local-first monitor for Claude Code, Codex and Cursor usage limit
 authors = ["Richard Zampieri"]
 license = "MIT"
 repository = "https://github.com/rsaz/tokai"
-homepage = "https://github.com/rsaz/tokai"
+homepage = "https://rsaz.github.io/tokai/"
 readme = "../README.md"
 edition = "2021"
 
