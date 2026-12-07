@@ -117,7 +117,7 @@ install_linux() {
   [ -n "$url" ] || fail "release $tag has no Linux build."
   bin="$HOME/.local/bin"
   apps="$HOME/.local/share/applications"
-  icons="$HOME/.local/share/icons/hicolor/128x128/apps"
+  icons="$HOME/.local/share/icons/hicolor/256x256/apps"
   run mkdir -p "$bin" "$apps" "$icons"
   download "$url" "$bin/tokai"
   run chmod +x "$bin/tokai"
@@ -132,6 +132,8 @@ Name=Tokai
 Comment=Claude Code, Codex and Cursor usage limits
 Exec=$bin/tokai
 Icon=tokai
+# GNOME finds a window's icon through this launcher, by window class.
+StartupWMClass=tokai
 Categories=Development;Utility;
 Terminal=false
 DESKTOP

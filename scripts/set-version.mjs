@@ -12,8 +12,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const raw = process.argv[2] ?? "";
 const version = raw.replace(/^v/, "");
-// Semantic version, with an optional pre-release (1.0.0-rc.1). MSI installers
-// only accept numeric pre-releases, so keep those to digits and dots.
+// Semantic version, with an optional pre-release (1.0.0-rc.1).
 if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version)) {
   console.error(`Not a version: "${raw}". Use 1.2.3 or v1.2.3.`);
   process.exit(1);
@@ -32,8 +31,27 @@ editJson("package-lock.json", (lock) => {
   lock.version = version;
   if (lock.packages?.[""]) lock.packages[""].version = version;
 });
+// Windows MSI versions are numbers only (major.minor.patch.build), so a
+// pre-release such as 1.0.0-rc.2 gets its own MSI version, 1.0.0.2. A release
+// drops the override and the MSI follows the app version.
+const [, core, pre] = version.match(/^(\d+\.\d+\.\d+)(?:-(.+))?$/);
+const preNumber = pre ? Number((pre.match(/(\d+)(?!.*\d)/) ?? ["0"])[0]) : null;
+if (preNumber !== null && preNumber > 65535) {
+  console.error(`The pre-release number in ${version} is over 65535, too big for an MSI version.`);
+  process.exit(1);
+}
+
 editJson("src-tauri/tauri.conf.json", (conf) => {
   conf.version = version;
+  conf.bundle ??= {};
+  conf.bundle.windows ??= {};
+  if (preNumber !== null) {
+    conf.bundle.windows.wix = { ...conf.bundle.windows.wix, version: `${core}.${preNumber}` };
+  } else if (conf.bundle.windows.wix) {
+    delete conf.bundle.windows.wix.version;
+    if (Object.keys(conf.bundle.windows.wix).length === 0) delete conf.bundle.windows.wix;
+  }
+  if (Object.keys(conf.bundle.windows).length === 0) delete conf.bundle.windows;
 });
 
 const cargoPath = "src-tauri/Cargo.toml";
@@ -49,4 +67,4 @@ if (updated === cargo && !cargo.includes(`version = "${version}"`)) {
 }
 writeFileSync(cargoPath, updated);
 
-console.log(`Version set to ${version}.`);
+console.log(`Version set to ${version}${preNumber !== null ? ` (MSI ${core}.${preNumber})` : ""}.`);
