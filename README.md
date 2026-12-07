@@ -38,7 +38,7 @@ Where each sign-in is read on Linux, macOS and Windows: [docs/platforms.md](docs
 
 | Platform | Status |
 | --- | --- |
-| Linux | Verified (KDE and GNOME, X11 and XWayland) |
+| Linux | Verified on GNOME (Wayland session, running through XWayland). Other desktops should work but are untested |
 | macOS | Builds in CI; not yet tried on real hardware |
 | Windows | Builds in CI; not yet tried on real hardware |
 

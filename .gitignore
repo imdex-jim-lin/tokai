@@ -4,3 +4,6 @@ dist
 *.local
 .vscode/*
 !.vscode/extensions.json
+
+# TypeScript incremental build info
+*.tsbuildinfo
