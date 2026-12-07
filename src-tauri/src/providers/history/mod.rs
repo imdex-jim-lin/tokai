@@ -322,10 +322,12 @@ fn index_path(name: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// Reads this machine's real logs: `cargo test live_history -- --ignored --nocapture`.
+    /// Reads this machine's real logs: `TOKAI_LIVE_TESTS=1 cargo test --release live_history -- --nocapture`.
     #[test]
-    #[ignore]
     fn live_history_summary() {
+        if !crate::providers::live_tests_enabled() {
+            return;
+        }
         for run in ["first", "second"] {
             let started = std::time::Instant::now();
             let history = collect(30);

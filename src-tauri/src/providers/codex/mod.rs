@@ -439,6 +439,9 @@ mod tests {
 
     #[test]
     fn reads_live_codex_when_signed_in() {
+        if !crate::providers::live_tests_enabled() {
+            return;
+        }
         let Ok(home) = codex_home() else { return };
         if !home.join("auth.json").exists() {
             return;

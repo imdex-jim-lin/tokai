@@ -431,6 +431,13 @@ fn chrono_now_iso() -> String {
     format!("{secs}")
 }
 
+/// Tests that read this machine's real sign-ins and call the providers run only
+/// with `TOKAI_LIVE_TESTS=1`, so a plain `cargo test` never touches anyone's accounts.
+#[cfg(test)]
+pub(crate) fn live_tests_enabled() -> bool {
+    std::env::var("TOKAI_LIVE_TESTS").is_ok_and(|v| v == "1")
+}
+
 #[cfg(test)]
 mod read_only_tests {
     /// Tokai must never write another tool's sign-in: rotating or rewriting a
@@ -494,6 +501,9 @@ mod status_tests {
 mod snapshot_ipc_tests {
     #[test]
     fn live_snapshot_serializes_for_ipc() {
+        if !crate::providers::live_tests_enabled() {
+            return;
+        }
         let snap = super::collect_usage_snapshot();
         let json = serde_json::to_string(&snap).expect("snapshot serializes");
         eprintln!("snapshot json bytes={} providers={}", json.len(), snap.providers.len());

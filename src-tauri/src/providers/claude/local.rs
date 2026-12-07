@@ -387,6 +387,9 @@ mod tests {
 
     #[test]
     fn reads_local_claude_json_when_present() {
+        if !crate::providers::live_tests_enabled() {
+            return;
+        }
         let path = match claude_json_path() {
             Ok(p) if p.exists() => p,
             _ => return,

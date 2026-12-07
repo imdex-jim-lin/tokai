@@ -232,6 +232,9 @@ mod tests {
 
     #[test]
     fn reads_live_cursor_period_when_signed_in() {
+        if !crate::providers::live_tests_enabled() {
+            return;
+        }
         let Ok(path) = db_path() else {
             return;
         };

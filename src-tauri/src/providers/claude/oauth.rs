@@ -544,6 +544,9 @@ mod tests {
 
     #[test]
     fn reads_live_oauth_usage_when_creds_present() {
+        if !crate::providers::live_tests_enabled() {
+            return;
+        }
         if load_credentials().is_err() {
             return;
         }
