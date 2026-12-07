@@ -2,8 +2,10 @@
 name = "tokai"
 version = "0.1.0"
 description = "Local-first monitor for Claude Code, Codex and Cursor usage limits"
-authors = ["The Tokai contributors"]
+authors = ["Richard Zampieri"]
 license = "MIT"
+repository = "https://github.com/rsaz/tokai"
+homepage = "https://github.com/rsaz/tokai"
 readme = "../README.md"
 edition = "2021"
 
