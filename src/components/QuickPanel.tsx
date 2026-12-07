@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { SourceId, UsageSnapshot } from "../lib/types";
+import { usageTone } from "../lib/usageTone";
 import { fitPanelHeight, setPanelPinned, startWindowDrag } from "../lib/windowMode";
 import ProgressBar from "./ProgressBar";
 import {
@@ -310,12 +311,14 @@ export default function QuickPanel(props: QuickPanelProps) {
                 cx="37"
                 cy="37"
                 r={radius}
-                stroke="var(--tokai-fill)"
+                stroke={usageTone(primary())}
                 stroke-dasharray={`${circumference}`}
                 stroke-dashoffset={`${offset()}`}
               />
             </svg>
-            <div class="ring-mini__center">{primary()}%</div>
+            <div class="ring-mini__center" style={{ color: usageTone(primary()) }}>
+              {primary()}%
+            </div>
           </div>
           <div class="panel__hero-copy">
             <div class="panel__hero-title">{heroTitle().title}</div>

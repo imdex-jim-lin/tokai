@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import ThemePicker from "../settings/ThemePicker";
 import ProgressBar from "../../components/ProgressBar";
+import { usageTone } from "../../lib/usageTone";
 import { ChartIcon, ModelMark } from "../../components/icons";
 import type {
   AnalyticsSection,
@@ -215,7 +216,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                           <td>{model.tokensLabel} tok</td>
                           <td>
                             <div class="model-table__bar-wrap">
-                              <ProgressBar usedPercent={model.usedPercent} tone="accent" />
+                              <ProgressBar usedPercent={model.usedPercent} tone="semantic" />
                               <span class="model-table__bar-label">{model.usedPercent}%</span>
                             </div>
                           </td>
@@ -260,7 +261,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                           <div class="panel__hero-sub">
                             {limit.label} · {100 - limit.usedPercent}% left · resets in {limit.resetsIn}
                           </div>
-                          <ProgressBar usedPercent={limit.usedPercent} />
+                          <ProgressBar usedPercent={limit.usedPercent} tone="semantic" />
                         </div>
                       )}
                     </For>
@@ -305,12 +306,12 @@ function KpiRing(props: { label: string; used: number; detail: string }) {
               cx="36"
               cy="36"
               r={radius}
-              stroke="var(--tokai-fill)"
+              stroke={usageTone(props.used)}
               stroke-dasharray={`${circumference}`}
               stroke-dashoffset={`${offset}`}
             />
           </svg>
-          <div class="ring-mini__center" style={{ "font-size": "14px" }}>
+          <div class="ring-mini__center" style={{ "font-size": "14px", color: usageTone(props.used) }}>
             {props.used}%
           </div>
         </div>

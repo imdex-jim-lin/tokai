@@ -1,3 +1,5 @@
+import { usageTone } from "../lib/usageTone";
+
 type ProgressBarProps = {
   usedPercent: number;
   tone?: "accent" | "semantic";
@@ -5,9 +7,7 @@ type ProgressBarProps = {
 
 function toneFor(usedPercent: number, mode: "accent" | "semantic"): string {
   if (mode === "accent") return "var(--tokai-fill)";
-  if (usedPercent >= 85) return "var(--tokai-bad)";
-  if (usedPercent >= 65) return "var(--tokai-fill)";
-  return "var(--tokai-good)";
+  return usageTone(usedPercent);
 }
 
 export default function ProgressBar(props: ProgressBarProps) {
