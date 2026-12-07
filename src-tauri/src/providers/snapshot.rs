@@ -61,6 +61,18 @@ pub struct UsageLimit {
     pub detail: Option<String>,
 }
 
+/// Whether a provider is set up on this machine, as opposed to failing.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderStatus {
+    #[default]
+    Connected,
+    /// Not installed or not signed in. Nothing is wrong; there is nothing to read.
+    NotSetUp,
+    /// Set up, but this read failed (expired sign-in, network, rate limit).
+    Error,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUsage {
@@ -90,6 +102,8 @@ pub struct ProviderUsage {
     /// When these figures were read (unix seconds). Old figures get an age label.
     #[serde(default)]
     pub fetched_at: Option<i64>,
+    #[serde(default)]
+    pub status: ProviderStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

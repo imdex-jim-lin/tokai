@@ -39,6 +39,7 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Show last successful sync time when live data arrives
 - Every request has a timeout, and providers collect in parallel: one slow provider must not stall the others
 - Counts and balances with no cap (credits, limit resets, uncapped spend) are values, never bars
+- A provider that is not installed or not signed in returns `ProviderError::Missing` with a setup step the user can follow ("Install Codex, then run codex login."). Any other error means it is set up but failing. The UI keys off that difference (`ProviderStatus`)
 
 ## Editing norms
 

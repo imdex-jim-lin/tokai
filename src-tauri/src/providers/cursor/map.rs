@@ -124,6 +124,7 @@ pub fn bundle_from_cursor(
             hero_label,
             info,
             fetched_at: None,
+            status: crate::providers::ProviderStatus::Connected,
             confidence: confidence.clone(),
         },
         models: Vec::new(),

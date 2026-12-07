@@ -101,7 +101,8 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
             eprintln!("[tokai] provider claude failed: {err}");
             notes.push(format!("claude unavailable ({err})"));
             claude_error = Some(err.to_string());
-            worst = worse_confidence(worst, Confidence::Unavailable);
+            worst = worse_for(worst, &err);
+            bundles.push(unavailable_bundle("claude", "Claude Code", "*", &err));
         }
     }
 
@@ -125,8 +126,8 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
         Err(err) => {
             eprintln!("[tokai] provider codex failed: {err}");
             notes.push(format!("codex unavailable ({err})"));
-            worst = worse_confidence(worst, Confidence::Unavailable);
-            bundles.push(unavailable_bundle("codex", "Codex", "Cx", err.to_string()));
+            worst = worse_for(worst, &err);
+            bundles.push(unavailable_bundle("codex", "Codex", "Cx", &err));
         }
     }
 
@@ -148,8 +149,8 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
         Err(err) => {
             eprintln!("[tokai] provider cursor failed: {err}");
             notes.push(format!("cursor unavailable ({err})"));
-            worst = worse_confidence(worst, Confidence::Unavailable);
-            bundles.push(unavailable_bundle("cursor", "Cursor", "Cu", err.to_string()));
+            worst = worse_for(worst, &err);
+            bundles.push(unavailable_bundle("cursor", "Cursor", "Cu", &err));
         }
     }
 
@@ -160,8 +161,23 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
     snapshot
 }
 
-/// Keeps a failed provider visible with its reason instead of dropping it.
-fn unavailable_bundle(id: &str, name: &str, symbol: &str, reason: String) -> ProviderBundle {
+/// A provider that is not set up says nothing about data quality; only a real
+/// failure lowers the snapshot's confidence.
+fn worse_for(worst: Confidence, err: &ProviderError) -> Confidence {
+    match err {
+        ProviderError::Missing(_) => worst,
+        _ => worse_confidence(worst, Confidence::Unavailable),
+    }
+}
+
+/// Keeps a failed or missing provider visible with its reason instead of
+/// dropping it. `Missing` means not set up; anything else is an error.
+fn unavailable_bundle(id: &str, name: &str, symbol: &str, err: &ProviderError) -> ProviderBundle {
+    let reason = err.to_string();
+    let status = match err {
+        ProviderError::Missing(_) => ProviderStatus::NotSetUp,
+        _ => ProviderStatus::Error,
+    };
     ProviderBundle {
         provider: ProviderUsage {
             id: id.into(),
@@ -177,6 +193,7 @@ fn unavailable_bundle(id: &str, name: &str, symbol: &str, reason: String) -> Pro
             hero_label: None,
             info: Vec::new(),
             fetched_at: None,
+            status,
         },
         models: Vec::new(),
         account: AccountInfo {
@@ -411,11 +428,51 @@ fn chrono_now_iso() -> String {
 }
 
 #[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn missing_means_not_set_up_and_never_lowers_confidence() {
+        let missing = ProviderError::Missing("Install Cursor and sign in.".into());
+        let bundle = unavailable_bundle("cursor", "Cursor", "Cu", &missing);
+        assert_eq!(bundle.provider.status, ProviderStatus::NotSetUp);
+        assert_eq!(bundle.provider.note, "Install Cursor and sign in.");
+        assert_eq!(worse_for(Confidence::High, &missing), Confidence::High);
+
+        let expired = ProviderError::Auth("Codex sign-in expired.".into());
+        let bundle = unavailable_bundle("codex", "Codex", "Cx", &expired);
+        assert_eq!(bundle.provider.status, ProviderStatus::Error);
+        assert_eq!(worse_for(Confidence::High, &expired), Confidence::Unavailable);
+    }
+
+    #[test]
+    fn a_failed_claude_keeps_its_place_and_reason() {
+        let err = ProviderError::Missing("Install Claude Code, then run claude /login.".into());
+        let snap = merge_bundles(
+            vec![unavailable_bundle("claude", "Claude Code", "*", &err)],
+            vec![],
+            Confidence::High,
+            None,
+        );
+        let claude = snap.providers.iter().find(|p| p.source == "claude").expect("claude stub");
+        assert_eq!(claude.status, ProviderStatus::NotSetUp);
+        assert!(claude.limits.is_empty());
+    }
+}
+
+#[cfg(test)]
 mod snapshot_ipc_tests {
     #[test]
     fn live_snapshot_serializes_for_ipc() {
         let snap = super::collect_usage_snapshot();
         let json = serde_json::to_string(&snap).expect("snapshot serializes");
         eprintln!("snapshot json bytes={} providers={}", json.len(), snap.providers.len());
+        eprintln!("account note: {}", snap.account.plan_mode_note);
+        for p in &snap.providers {
+            eprintln!(
+                "provider {} status={:?} type={:?} plan={:?} conf={:?} limits={} info={} note={:?}",
+                p.source, p.status, p.account_type, p.plan, p.confidence, p.limits.len(), p.info.len(), p.note
+            );
+        }
     }
 }

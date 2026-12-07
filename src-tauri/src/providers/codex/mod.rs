@@ -27,6 +27,7 @@ use crate::providers::{Confidence, ProviderBundle, ProviderError};
 use map::{CodexContext, CodexUsage};
 
 const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
+const NOT_SIGNED_IN: &str = "Codex is installed but not signed in. Run codex login.";
 const USER_AGENT: &str = "codex_cli_rs";
 /// How much of a session log to scan from the end. Logs grow past 20 MB.
 const TAIL_BYTES: u64 = 2 * 1024 * 1024;
@@ -45,15 +46,16 @@ struct CodexAuth {
 
 pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
     let home = codex_home()?;
+    if !home.exists() {
+        return Err(ProviderError::Missing("Install Codex, then run codex login.".into()));
+    }
     let auth = read_auth(&home.join("auth.json"))?;
 
     if !auth.chatgpt {
         if auth.has_api_key {
             return Ok(map::api_only_bundle());
         }
-        return Err(ProviderError::Missing(
-            "Codex is not signed in on this machine. Run codex login.".into(),
-        ));
+        return Err(ProviderError::Missing(NOT_SIGNED_IN.into()));
     }
 
     let now_ms = now_unix_ms();
@@ -136,9 +138,7 @@ fn codex_home() -> Result<PathBuf, ProviderError> {
 
 fn read_auth(path: &Path) -> Result<CodexAuth, ProviderError> {
     if !path.exists() {
-        return Err(ProviderError::Missing(
-            "Codex is not signed in on this machine. Run codex login.".into(),
-        ));
+        return Err(ProviderError::Missing(NOT_SIGNED_IN.into()));
     }
     let raw = fs::read_to_string(path)
         .map_err(|e| ProviderError::Io(format!("read {}: {e}", path.display())))?;

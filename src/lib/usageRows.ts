@@ -23,3 +23,15 @@ export function staleLabel(fetchedAt: number | null | undefined, nowMs = Date.no
   if (age < 86_400) return `as of ${Math.floor(age / 3600)}h ago`;
   return `as of ${Math.floor(age / 86_400)}d ago`;
 }
+
+/** The sentence a tab or card shows when a provider has no figures. */
+export function unavailableNote(
+  name: string,
+  status: "connected" | "not_set_up" | "error" | undefined,
+  reason: string | undefined,
+): string {
+  const why = reason?.trim() ?? "";
+  if (status === "not_set_up") return `${name} is not connected. ${why}`.trim();
+  if (status === "error") return `Couldn't read ${name} usage. ${why}`.trim();
+  return why || `${name} reported no usage figures yet.`;
+}

@@ -365,6 +365,7 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
             hero_label,
             info,
             fetched_at: None,
+            status: crate::providers::ProviderStatus::Connected,
         },
         models: Vec::new(),
         account: AccountInfo {

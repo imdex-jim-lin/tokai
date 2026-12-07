@@ -41,7 +41,9 @@ static FRESH_ACCESS: Mutex<Option<FreshAccess>> = Mutex::new(None);
 pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
     let membership = read_auth_value("cursorAuth/stripeMembershipType")?.unwrap_or_default();
     let access = read_auth_value("cursorAuth/accessToken")?
-        .ok_or_else(|| ProviderError::Missing("Cursor is not signed in on this machine".into()))?;
+        .ok_or_else(|| {
+            ProviderError::Missing("Cursor is installed but not signed in. Open Cursor and sign in.".into())
+        })?;
     let refresh = read_auth_value("cursorAuth/refreshToken")?;
     let mut token = fresh_access_token(&access, refresh.as_deref(), false)?;
 
@@ -93,9 +95,7 @@ fn db_path() -> Result<PathBuf, ProviderError> {
 fn read_auth_value(key: &str) -> Result<Option<String>, ProviderError> {
     let path = db_path()?;
     if !path.exists() {
-        return Err(ProviderError::Missing(
-            "Cursor state database was not found".into(),
-        ));
+        return Err(ProviderError::Missing("Install Cursor and sign in.".into()));
     }
     let uri = format!("file:{}?mode=ro", path.display());
     let output = Command::new("sqlite3")
@@ -104,7 +104,15 @@ fn read_auth_value(key: &str) -> Result<Option<String>, ProviderError> {
             "SELECT value FROM ItemTable WHERE key = '{key}' LIMIT 1;"
         ))
         .output()
-        .map_err(|err| ProviderError::Io(format!("sqlite3: {err}")))?;
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                ProviderError::Io(
+                    "Tokai reads Cursor's sign-in with the sqlite3 command. Install sqlite3.".into(),
+                )
+            } else {
+                ProviderError::Io(format!("sqlite3: {err}"))
+            }
+        })?;
     if !output.status.success() {
         return Err(ProviderError::Io(
             "could not read Cursor auth from state.vscdb".into(),

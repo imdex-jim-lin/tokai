@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import type { SourceId, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
 import { fitPanelHeight, setPanelPinned, startWindowDrag } from "../lib/windowMode";
-import { API_SEPARATE, bottomRows, staleLabel } from "../lib/usageRows";
+import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import UsageCards from "./UsageCards";
 import {
@@ -118,6 +118,13 @@ export default function QuickPanel(props: QuickPanelProps) {
   /** Enterprise is billed by what it spends, so its extra usage is the bill. */
   const spendLabel = () =>
     props.snapshot.account.mode === "enterprise" ? "Spend" : "Extra Credits";
+
+  /** A loaded snapshot with no figures for this provider because it is not set up. */
+  const tabDisconnected = (id: SourceId) => {
+    if (id === "all" || props.snapshot.providers.length === 0) return false;
+    const provider = providerFor(id);
+    return !provider || provider.status === "not_set_up";
+  };
 
   const providerFor = (id: SourceId) =>
     props.snapshot.providers.find((provider) => provider.source === id);
@@ -261,7 +268,12 @@ export default function QuickPanel(props: QuickPanelProps) {
         resets: k.primaryResetsIn,
         detail: k.primaryLabel === "Extra Credits" ? k.extraDetail : null,
         missing: limitsMissing(),
-        missingNote: props.snapshot.account.planModeNote,
+        missingNote: (() => {
+          const claude = providerFor("claude");
+          return claude && claude.status && claude.status !== "connected"
+            ? unavailableNote("Claude", claude.status, claude.note)
+            : props.snapshot.account.planModeNote;
+        })(),
       };
     }
     const copy = PROVIDER_COPY[selected];
@@ -281,8 +293,8 @@ export default function QuickPanel(props: QuickPanelProps) {
           ? props.snapshot.providers.length === 0
             ? props.snapshot.account.planModeNote // still loading, or the whole refresh failed
             : copy.signIn
-          : provider.confidence === "unavailable" && !provider.accountType
-            ? `${copy.name} usage is not available. ${reason ?? ""}`.trim()
+          : provider.status && provider.status !== "connected"
+            ? unavailableNote(copy.name, provider.status, reason)
             : reason || copy.empty,
       };
     }
@@ -489,7 +501,8 @@ export default function QuickPanel(props: QuickPanelProps) {
         <For each={TABS}>
           {(tab) => (
             <button
-              class={`panel__tab${source() === tab.id ? " is-active" : ""}`}
+              class={`panel__tab${source() === tab.id ? " is-active" : ""}${tabDisconnected(tab.id) ? " is-disconnected" : ""}`}
+              title={tabDisconnected(tab.id) ? `${tab.label} is not connected` : undefined}
               type="button"
               role="tab"
               aria-selected={source() === tab.id}

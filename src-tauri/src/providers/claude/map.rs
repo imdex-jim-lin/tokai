@@ -243,6 +243,7 @@ pub fn bundle_from_windows(
             hero_label: None,
             info,
             fetched_at: None,
+            status: crate::providers::ProviderStatus::Connected,
             confidence: Confidence::High,
         },
         models,

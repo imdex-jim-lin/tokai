@@ -13,7 +13,10 @@ export const isBrowserPreview = !isTauri();
  * inside the app a failure rejects, so fake numbers never pose as real usage.
  */
 export async function getUsageSnapshot(): Promise<UsageSnapshot> {
-  if (isBrowserPreview) return mockUsage;
+  if (isBrowserPreview) {
+    const { scenario } = await import("../mocks/scenarios");
+    return scenario(new URLSearchParams(window.location.search).get("mock")) ?? mockUsage;
+  }
   let timer = 0;
   const timeout = new Promise<never>((_, reject) => {
     timer = window.setTimeout(

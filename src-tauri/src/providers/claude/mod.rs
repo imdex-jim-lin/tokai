@@ -33,9 +33,18 @@ pub fn collect_claude() -> Result<ProviderBundle, ProviderError> {
     }
     eprintln!("[tokai] claude local cache failed ({local_err})");
     Err(match oauth_err {
-        ProviderError::Missing(_) => ProviderError::Missing(
-            "Claude Code is not signed in on this machine. Run claude /login.".into(),
-        ),
+        ProviderError::Missing(_) => ProviderError::Missing(if claude_installed() {
+            "Claude Code is installed but not signed in. Run claude /login.".into()
+        } else {
+            "Install Claude Code, then run claude /login.".into()
+        }),
         other => other,
     })
+}
+
+/// Claude Code leaves `~/.claude/` or `~/.claude.json` behind once it has run.
+fn claude_installed() -> bool {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .is_some_and(|home| home.join(".claude").exists() || home.join(".claude.json").exists())
 }

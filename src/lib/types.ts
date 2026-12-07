@@ -39,7 +39,11 @@ export type ProviderUsage = {
   info?: { label: string; detail: string }[];
   /** When these figures were read, unix seconds. */
   fetchedAt?: number | null;
+  /** not_set_up: not installed or not signed in. error: set up, but this read failed. */
+  status?: ProviderStatus;
 };
+
+export type ProviderStatus = "connected" | "not_set_up" | "error";
 
 export type ModelUsage = {
   id: string;

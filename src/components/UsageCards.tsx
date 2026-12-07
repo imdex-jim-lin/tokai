@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import type { ProviderUsage, SourceId, UsageLimit, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
-import { API_SEPARATE, bottomRows, staleLabel } from "../lib/usageRows";
+import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import { ModelMark } from "./icons";
 
@@ -21,6 +21,9 @@ type Card = {
   note: string | null;
   /** "as of 12h ago" when the figures are old. */
   stale: string | null;
+  status: "connected" | "not_set_up" | "error";
+  /** Setup step or failure reason straight from the provider. */
+  reason: string;
 };
 
 const ORDER: { source: ProviderSource; name: string }[] = [
@@ -87,19 +90,34 @@ export default function UsageCards(props: {
           : provider?.hasApi
             ? { used: null, detail: API_SEPARATE }
             : null;
-      const note =
-        limits.length || info.length
-          ? null
-          : source === "claude" && !provider
-            ? props.claudeNote
-            : provider?.note?.trim() || `${name} is not signed in on this machine.`;
-      return { source, name, identity, limits, api, info, note, stale: staleLabel(provider?.fetchedAt) };
+      // A provider missing from a loaded snapshot was never collected: treat it as not set up.
+      const status = provider?.status ?? (provider ? "connected" : "not_set_up");
+      const reason = provider?.note?.trim() || (source === "claude" ? props.claudeNote : "");
+      const note = limits.length || info.length ? null : unavailableNote(name, status, reason);
+      return {
+        source,
+        name,
+        identity,
+        limits,
+        api,
+        info,
+        note,
+        stale: staleLabel(provider?.fetchedAt),
+        status,
+        reason,
+      };
     });
+
+  // Connected and failing providers get a card; ones that are not set up
+  // collapse into one line, so a single account is never buried.
+  const shownCards = () => cards().filter((card) => card.status !== "not_set_up");
+  const notConnected = () => cards().filter((card) => card.status === "not_set_up");
 
   return (
     <Show when={!loading()} fallback={<p class="panel__empty">{props.snapshot.account.planModeNote}</p>}>
+      <Show when={shownCards().length} fallback={<Welcome cards={cards()} onOpen={props.onOpen} />}>
       <div class="usage-cards" data-no-drag>
-        <For each={cards()}>
+        <For each={shownCards()}>
           {(card) => (
             <section class="usage-card">
               <button
@@ -128,7 +146,9 @@ export default function UsageCards(props: {
                   </div>
                 </Show>
                 <Show when={card.note}>
-                  <p class="usage-card__note">{card.note}</p>
+                  <p class={`usage-card__note${card.status === "error" ? " usage-card__note--error" : ""}`}>
+                    {card.note}
+                  </p>
                 </Show>
                 <For each={card.limits}>
                   {(limit) => (
@@ -170,7 +190,53 @@ export default function UsageCards(props: {
             </section>
           )}
         </For>
+        <Show when={notConnected().length}>
+          <p class="usage-cards__missing">
+            <span>Not connected:</span>
+            <For each={notConnected()}>
+              {(card, index) => (
+                <>
+                  <Show when={index() > 0}>
+                    <span aria-hidden="true">·</span>
+                  </Show>
+                  <button
+                    type="button"
+                    class="usage-cards__missing-link"
+                    title={card.reason}
+                    onClick={() => props.onOpen(card.source)}
+                  >
+                    {card.name}
+                  </button>
+                </>
+              )}
+            </For>
+          </p>
+        </Show>
       </div>
+      </Show>
     </Show>
+  );
+}
+
+/** First run, or nothing signed in: what Tokai reads and how to connect each. */
+function Welcome(props: { cards: Card[]; onOpen: (source: ProviderSource) => void }) {
+  return (
+    <div class="usage-welcome" data-no-drag>
+      <p class="usage-welcome__title">Connect a coding tool</p>
+      <p class="usage-welcome__lead">
+        Tokai reads usage from the tools signed in on this machine. Nothing is set up yet.
+      </p>
+      <For each={props.cards}>
+        {(card) => (
+          <button type="button" class="usage-welcome__row" onClick={() => props.onOpen(card.source)}>
+            <ModelMark source={card.source} />
+            <span class="usage-welcome__copy">
+              <span class="usage-welcome__name">{card.name}</span>
+              <span class="usage-welcome__step">{card.reason}</span>
+            </span>
+          </button>
+        )}
+      </For>
+    </div>
   );
 }
