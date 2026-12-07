@@ -2,8 +2,10 @@ export type Confidence = "high" | "medium" | "low" | "unavailable";
 
 export type SourceId = "all" | "claude" | "codex" | "cursor";
 
-/** Claude (and later other) org shapes. Individual is Free/Pro/Max/Ultra. */
-export type AccountMode = "individual" | "team" | "enterprise" | "unknown";
+/** Primary Claude shape. A machine can also list several pockets. */
+export type AccountMode = "individual" | "team" | "enterprise" | "api" | "unknown";
+
+export type AccountPocket = "individual" | "team" | "enterprise" | "api";
 
 export type IndividualTier = "free" | "pro" | "max" | "ultra" | "unknown";
 
@@ -41,6 +43,8 @@ export type AccountInfo = {
   planLabel: string;
   planMode: PlanMode;
   planModeNote: string;
+  /** Individual, Team, Enterprise, and API can appear together. */
+  pockets: AccountPocket[];
 };
 
 export type PanelKpis = {
@@ -55,6 +59,9 @@ export type PanelKpis = {
   weeklyResetsIn: string;
   extraUsedPercent: number | null;
   extraDetail: string | null;
+  /** Console API spend vs the included monthly credit. Null until that spend can be read. */
+  apiUsedPercent: number | null;
+  apiDetail: string | null;
   resetsIn: string;
   resetDetail: string;
   burnRateLabel: string;

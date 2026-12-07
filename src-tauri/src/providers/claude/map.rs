@@ -6,10 +6,10 @@
 //! bucket; it only appears as `weekly_scoped`. Extra credits are minor units
 //! (cents).
 
+use crate::providers::claude::account::{resolve_account, AccountSignals};
 use crate::providers::timefmt::format_resets_in;
 use crate::providers::{
-    AccountInfo, AccountMode, Confidence, IndividualTier, ModelUsage, PlanMode, ProviderBundle,
-    ProviderUsage, UsageLimit,
+    AccountInfo, Confidence, ModelUsage, PlanMode, ProviderBundle, ProviderUsage, UsageLimit,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -59,12 +59,18 @@ pub fn bundle_from_windows(
     windows: UsageWindows,
     subscription: &str,
     rate_tier: Option<&str>,
+    signals: &AccountSignals,
     note: &str,
     updated_at: Option<String>,
 ) -> ProviderBundle {
     let scoped = map_limits_array(&windows.limits);
-    let plan_probe = resolve_individual_tier(subscription, rate_tier, true);
-    let no_session = has_no_session_window(&windows.limits, &plan_probe);
+    let identity = resolve_account(subscription, rate_tier, signals);
+    let no_session = identity.no_session_plan
+        && !windows.limits.is_empty()
+        && !windows
+            .limits
+            .iter()
+            .any(|limit| limit.kind.as_deref() == Some("session"));
 
     let session_bucket = if no_session {
         None
@@ -87,13 +93,13 @@ pub fn bundle_from_windows(
         .and_then(|b| b.resets_at.as_deref());
 
     let has_session = session.is_some();
-    let tier = resolve_individual_tier(subscription, rate_tier, has_session);
-    let plan_label = tier_label(&tier);
+    let tier = identity.tier.clone();
+    let plan_label = identity.plan_label.clone();
 
     let (extra_pct, extra_detail, credits_offered) = map_extra(windows.extra.as_ref());
 
     let plan_mode = resolve_plan_mode(session, weekly, credits_offered);
-    let plan_mode_note = match plan_mode {
+    let mut plan_mode_note = match plan_mode {
         PlanMode::OnCredits => {
             let when = weekly_reset
                 .map(format_resets_in)
@@ -102,8 +108,17 @@ pub fn bundle_from_windows(
         }
         PlanMode::LimitHit => "Plan limit reached.".into(),
         PlanMode::OnPlan => format!("{plan_label} plan"),
-        PlanMode::Unknown => "Individual account".into(),
+        PlanMode::Unknown => "No usage windows yet.".into(),
     };
+    if plan_label == "Free" && session.is_none() && weekly.is_none() {
+        plan_mode_note =
+            "Usage page is empty on Free. Limits show up on the next reply.".into();
+    }
+    let has_api = identity
+        .pockets
+        .iter()
+        .any(|pocket| matches!(pocket, crate::providers::AccountPocket::Api));
+    let api_detail = api_meter_detail(&plan_label, has_api);
 
     let primary_reset = if has_session {
         session_reset.or(weekly_reset)
@@ -178,11 +193,12 @@ pub fn bundle_from_windows(
         },
         models,
         account: AccountInfo {
-            mode: AccountMode::Individual,
+            mode: identity.mode,
             tier,
             plan_label,
             plan_mode,
             plan_mode_note,
+            pockets: identity.pockets,
         },
         session_used_percent: session,
         session_resets_in: session_reset.map(format_resets_in),
@@ -190,6 +206,8 @@ pub fn bundle_from_windows(
         weekly_resets_in: weekly_reset.map(format_resets_in),
         extra_used_percent: extra_pct,
         extra_detail,
+        api_used_percent: None,
+        api_detail,
         resets_in: Some(resets_in),
         reset_detail: Some(reset_detail),
         confidence: Confidence::High,
@@ -261,13 +279,6 @@ fn pick_bucket(scoped: Option<&Bucket>, flat: Option<&Window>) -> Option<Bucket>
     })
 }
 
-/// Ultra has no 5-hour window when `limits` is present and has no session kind.
-fn has_no_session_window(limits: &[LimitRow], plan: &IndividualTier) -> bool {
-    matches!(plan, IndividualTier::Ultra)
-        && !limits.is_empty()
-        && !limits.iter().any(|l| l.kind.as_deref() == Some("session"))
-}
-
 /// Mirrors Claude Monitor `mapExtraUsage`: amounts are minor units (cents).
 fn map_extra(extra: Option<&ExtraCredits>) -> (Option<u32>, Option<String>, bool) {
     let Some(extra) = extra else {
@@ -321,55 +332,21 @@ fn push_model(models: &mut Vec<ModelUsage>, name: &str, percent: Option<u32>) {
     });
 }
 
-fn resolve_individual_tier(
-    subscription: &str,
-    rate_tier: Option<&str>,
-    has_session: bool,
-) -> IndividualTier {
-    let sub = subscription.to_ascii_lowercase();
-    if sub.contains("ultra") {
-        return IndividualTier::Ultra;
+/// Included Console credit is a known plan fact. Live spend needs the Cost
+/// Analytics API, which an individual claude.ai login cannot call.
+fn api_meter_detail(plan_label: &str, has_api: bool) -> Option<String> {
+    if !has_api {
+        return None;
     }
-    if sub.contains("pro") {
-        return IndividualTier::Pro;
-    }
-    if sub.contains("free") {
-        return IndividualTier::Free;
-    }
-    if sub.contains("max") {
-        // Verified Ultra often still reports subscriptionType=max with no 5h window.
-        if !has_session {
-            return IndividualTier::Ultra;
-        }
-        return IndividualTier::Max;
-    }
-    if let Some(tier) = rate_tier.map(|t| t.to_ascii_lowercase()) {
-        if tier.contains("ultra") || (tier.contains("20x") && !has_session) {
-            return IndividualTier::Ultra;
-        }
-        if tier.contains("max") {
-            return if has_session {
-                IndividualTier::Max
-            } else {
-                IndividualTier::Ultra
-            };
-        }
-        if tier.contains("pro") {
-            return IndividualTier::Pro;
-        }
-    }
-    IndividualTier::Unknown
-}
-
-fn tier_label(tier: &IndividualTier) -> String {
-    match tier {
-        IndividualTier::Free => "Free",
-        IndividualTier::Pro => "Pro",
-        IndividualTier::Max => "Max",
-        IndividualTier::Ultra => "Ultra",
-        IndividualTier::Unknown => "Individual",
-    }
-    .into()
+    let included = match plan_label {
+        "Ultra" => Some(200),
+        "Max" => Some(100),
+        _ => None,
+    };
+    Some(match included {
+        Some(usd) => format!("${usd} included this month"),
+        None => "Console spend is separate from the plan".into(),
+    })
 }
 
 fn resolve_plan_mode(
@@ -392,6 +369,7 @@ fn resolve_plan_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::IndividualTier;
 
     fn sample_ultra_on_credits() -> UsageWindows {
         UsageWindows {
@@ -435,6 +413,11 @@ mod tests {
             sample_ultra_on_credits(),
             "max",
             Some("default_claude_max_20x"),
+            &AccountSignals {
+                organization_type: Some("claude_max".into()),
+                plan_display_name: Some("Ultra".into()),
+                has_api: true,
+            },
             "test",
             None,
         );
@@ -450,6 +433,13 @@ mod tests {
         assert_eq!(bundle.models.len(), 1);
         assert_eq!(bundle.models[0].name, "Fable");
         assert_eq!(bundle.models[0].used_percent, 57);
+        assert_eq!(
+            bundle.account.pockets,
+            vec![
+                crate::providers::AccountPocket::Individual,
+                crate::providers::AccountPocket::Api
+            ]
+        );
     }
 
     #[test]
@@ -497,7 +487,14 @@ mod tests {
                 },
             ],
         };
-        let bundle = bundle_from_windows(windows, "max", None, "test", None);
+        let bundle = bundle_from_windows(
+            windows,
+            "max",
+            Some("default_claude_max_5x"),
+            &AccountSignals::default(),
+            "test",
+            None,
+        );
         assert_eq!(bundle.account.tier, IndividualTier::Max);
         assert_eq!(bundle.session_used_percent, Some(34));
         assert_eq!(bundle.weekly_used_percent, Some(64));

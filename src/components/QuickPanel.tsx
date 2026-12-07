@@ -63,13 +63,14 @@ export default function QuickPanel(props: QuickPanelProps) {
     const rows: {
       id: string;
       label: string;
-      usedPercent: number;
+      usedPercent: number | null;
       detail: string | null;
       source: "claude" | "codex" | "cursor";
     }[] = [];
 
     if (selected === "all" || selected === "claude") {
-      if (k.extraUsedPercent != null) {
+      const hero = k.primaryLabel;
+      if (k.extraUsedPercent != null && hero !== "Extra Credits") {
         rows.push({
           id: "extra",
           label: "Extra Credits",
@@ -78,7 +79,7 @@ export default function QuickPanel(props: QuickPanelProps) {
           source: "claude",
         });
       }
-      if (k.sessionUsedPercent != null) {
+      if (k.sessionUsedPercent != null && hero !== "Current Session") {
         rows.push({
           id: "session",
           label: "Current Session",
@@ -87,7 +88,15 @@ export default function QuickPanel(props: QuickPanelProps) {
           source: "claude",
         });
       }
-      // Weekly · all models lives in the hero ring; skip the duplicate meter row.
+      if (k.weeklyResetsIn !== "n/a" && !hero.startsWith("Weekly")) {
+        rows.push({
+          id: "weekly",
+          label: "Weekly · all models",
+          usedPercent: k.weeklyUsedPercent,
+          detail: k.weeklyResetsIn ? `Resets in ${k.weeklyResetsIn}` : null,
+          source: "claude",
+        });
+      }
     }
 
     for (const model of models()) {
@@ -98,6 +107,19 @@ export default function QuickPanel(props: QuickPanelProps) {
         usedPercent: model.usedPercent,
         detail: null,
         source: model.source,
+      });
+    }
+
+    if (
+      (selected === "all" || selected === "claude") &&
+      props.snapshot.account.pockets.includes("api")
+    ) {
+      rows.push({
+        id: "api",
+        label: "API",
+        usedPercent: k.apiUsedPercent,
+        detail: k.apiDetail,
+        source: "claude",
       });
     }
 
@@ -126,12 +148,48 @@ export default function QuickPanel(props: QuickPanelProps) {
   const circumference = 2 * Math.PI * radius;
   const offset = () => circumference * (1 - Math.min(100, primary()) / 100);
 
-  const planModeClass = () => {
-    const mode = props.snapshot.account.planMode;
-    if (mode === "on_credits") return " is-credits";
-    if (mode === "limit_hit") return " is-limit";
-    return "";
+  const limitsMissing = () => {
+    const k = props.snapshot.kpis;
+    return (
+      k.sessionUsedPercent == null &&
+      k.extraUsedPercent == null &&
+      k.weeklyResetsIn === "n/a" &&
+      props.snapshot.models.length === 0
+    );
   };
+
+  const identity = createMemo(() => {
+    const label = props.snapshot.account.planLabel;
+    const pockets = props.snapshot.account.pockets;
+    const kinds = pockets.length
+      ? pockets
+      : props.snapshot.account.mode === "unknown"
+        ? []
+        : [props.snapshot.account.mode];
+    const hasApi = kinds.includes("api");
+    const primary = kinds.find((pocket) => pocket !== "api");
+    const individualOptions = new Set(["Free", "Pro", "Max", "Ultra"]);
+    const type =
+      primary === "team"
+        ? "Team"
+        : primary === "enterprise"
+          ? "Enterprise"
+          : primary === "individual"
+            ? "Individual"
+            : null;
+    const option =
+      primary === "individual" && individualOptions.has(label)
+        ? label
+        : primary &&
+            primary !== "individual" &&
+            label &&
+            label !== type &&
+            label !== "API" &&
+            !individualOptions.has(label)
+          ? label
+          : null;
+    return { type, option, hasApi };
+  });
 
   let lastFitHeight = 0;
 
@@ -295,13 +353,32 @@ export default function QuickPanel(props: QuickPanelProps) {
       </div>
 
       <section class="panel__hero">
-        <div class={`panel__account${planModeClass()}`}>
+        <div class="panel__account">
           <div class="panel__account-row">
-            <span class="panel__plan-pill">{props.snapshot.account.planLabel}</span>
+            <div class="panel__identity">
+              <Show when={identity().type && identity().option}>
+                <span class="panel__identity-type">{identity().type}</span>
+              </Show>
+              <Show when={identity().option}>
+                <span class="panel__badge panel__badge--plan">{identity().option}</span>
+              </Show>
+              <Show when={identity().type && !identity().option}>
+                <span class="panel__badge panel__badge--type">{identity().type}</span>
+              </Show>
+              <Show when={identity().hasApi}>
+                <span class="panel__badge panel__badge--api">API</span>
+              </Show>
+            </div>
             <span class="panel__app-version">v0.0.1</span>
           </div>
         </div>
 
+        <Show
+          when={!limitsMissing()}
+          fallback={
+            <p class="panel__empty">{props.snapshot.account.planModeNote}</p>
+          }
+        >
         <div class="panel__hero-top">
           <div class="ring-mini" aria-hidden="true">
             <svg class="ring-mini__svg" viewBox="0 0 74 74">
@@ -331,6 +408,7 @@ export default function QuickPanel(props: QuickPanelProps) {
             Reset in {props.snapshot.kpis.primaryResetsIn}
           </div>
         </div>
+        </Show>
 
       </section>
 
@@ -345,8 +423,13 @@ export default function QuickPanel(props: QuickPanelProps) {
                   <span class="model-row__detail">{meter.detail}</span>
                 </Show>
               </div>
-              <ProgressBar usedPercent={meter.usedPercent} tone="semantic" />
-              <span class="model-row__pct">{meter.usedPercent}%</span>
+              <ProgressBar
+                usedPercent={meter.usedPercent ?? 0}
+                tone={meter.usedPercent == null ? "muted" : "semantic"}
+              />
+              <span class="model-row__pct">
+                {meter.usedPercent == null ? "–" : `${meter.usedPercent}%`}
+              </span>
             </div>
           )}
         </For>

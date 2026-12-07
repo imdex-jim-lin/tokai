@@ -3,6 +3,7 @@
 //! Prefer the live OAuth usage endpoint (same as `/usage`). Fall back to the
 //! local `~/.claude.json` cache when the network/auth path fails.
 
+mod account;
 mod local;
 mod map;
 mod oauth;

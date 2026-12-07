@@ -13,7 +13,7 @@ How account shapes (Individual / Team / Enterprise), plan options (Free / Pro / 
 Short version:
 
 1. Sign in to Claude Code (`claude /login`) for plan bars (session, weekly, Fable, Extra Credits).
-2. The header leads with the account type, then the option: `Individual · Ultra`. API is a separate chip, not glued onto Individual.
+2. The header leads with the account type, then a Claude-colored plan badge (`Individual`, then `Ultra`). API is a separate badge, not glued onto Individual.
 3. The bottom **API** row is Console spend. A filled percentage needs a Console Admin key (or `org:admin`). A normal Claude Code login is not enough.
 
 ## Requirements (Linux)

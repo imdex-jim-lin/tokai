@@ -23,6 +23,9 @@ pub struct ProviderBundle {
     pub weekly_resets_in: Option<String>,
     pub extra_used_percent: Option<u32>,
     pub extra_detail: Option<String>,
+    /// Console API spend against the included monthly credit. None until an Admin key can read it.
+    pub api_used_percent: Option<u32>,
+    pub api_detail: Option<String>,
     pub resets_in: Option<String>,
     pub reset_detail: Option<String>,
     pub confidence: Confidence,
@@ -117,6 +120,7 @@ fn merge_bundles(
         plan_label: "Unknown".into(),
         plan_mode: PlanMode::Unknown,
         plan_mode_note: "No account data yet".into(),
+        pockets: Vec::new(),
     };
     let mut session: Option<u32> = None;
     let mut session_resets: Option<String> = None;
@@ -125,6 +129,8 @@ fn merge_bundles(
     let mut have_weekly = false;
     let mut extra: Option<u32> = None;
     let mut extra_detail: Option<String> = None;
+    let mut api_used: Option<u32> = None;
+    let mut api_detail: Option<String> = None;
     let mut resets_in = "n/a".to_string();
     let mut reset_detail = "No provider windows yet".to_string();
 
@@ -144,6 +150,10 @@ fn merge_bundles(
         if bundle.extra_used_percent.is_some() {
             extra = bundle.extra_used_percent;
             extra_detail = bundle.extra_detail.clone();
+        }
+        if bundle.api_detail.is_some() {
+            api_used = bundle.api_used_percent;
+            api_detail = bundle.api_detail.clone();
         }
         if let Some(r) = bundle.resets_in {
             resets_in = r;
@@ -237,6 +247,8 @@ fn merge_bundles(
             weekly_resets_in: weekly_resets,
             extra_used_percent: extra,
             extra_detail,
+            api_used_percent: api_used,
+            api_detail,
             resets_in,
             reset_detail,
             burn_rate_label: "n/a".into(),

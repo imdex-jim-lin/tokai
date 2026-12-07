@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
+use crate::providers::claude::account::load_account_signals;
 use crate::providers::claude::map::{
     bundle_from_windows, ExtraCredits, LimitRow, UsageWindows, Window,
 };
@@ -61,6 +62,7 @@ impl UsageProvider for ClaudeLocalProvider {
             block.into_windows(),
             subscription,
             rate_tier,
+            &load_account_signals(),
             &note_parts.join("; "),
             updated_at,
         );

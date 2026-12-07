@@ -2,10 +2,11 @@ import { usageTone } from "../lib/usageTone";
 
 type ProgressBarProps = {
   usedPercent: number;
-  tone?: "accent" | "semantic";
+  tone?: "accent" | "semantic" | "muted";
 };
 
-function toneFor(usedPercent: number, mode: "accent" | "semantic"): string {
+function toneFor(usedPercent: number, mode: "accent" | "semantic" | "muted"): string {
+  if (mode === "muted") return "transparent";
   if (mode === "accent") return "var(--tokai-fill)";
   return usageTone(usedPercent);
 }

@@ -17,7 +17,18 @@ pub enum AccountMode {
     Individual,
     Team,
     Enterprise,
+    Api,
     Unknown,
+}
+
+/// Every Claude shape visible on this machine. More than one is normal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountPocket {
+    Individual,
+    Team,
+    Enterprise,
+    Api,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -78,6 +89,8 @@ pub struct AccountInfo {
     pub plan_label: String,
     pub plan_mode: PlanMode,
     pub plan_mode_note: String,
+    #[serde(default)]
+    pub pockets: Vec<AccountPocket>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +105,10 @@ pub struct PanelKpis {
     pub weekly_resets_in: String,
     pub extra_used_percent: Option<u32>,
     pub extra_detail: Option<String>,
+    #[serde(default)]
+    pub api_used_percent: Option<u32>,
+    #[serde(default)]
+    pub api_detail: Option<String>,
     pub resets_in: String,
     pub reset_detail: String,
     pub burn_rate_label: String,

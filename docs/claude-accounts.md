@@ -4,7 +4,7 @@ How Tokai reads Claude usage, what the panel shows for each account shape, and h
 
 ## Account type first, then the option
 
-The header leads with the **account type**. The plan option sits after it, inside the same chip. API is its own account type, never glued onto Individual.
+The header leads with the **account type** as a small label. The plan option is a solid Claude-colored badge after it. API is a separate purple badge, never glued onto Individual.
 
 | Order | What it is | Values |
 | --- | --- | --- |
@@ -13,11 +13,11 @@ The header leads with the **account type**. The plan option sits after it, insid
 
 Examples:
 
-- `Individual · Ultra`
-- `Individual · Max`
-- `Individual · Ultra` and a separate `API` chip
-- `Team`
-- `Enterprise`
+- Label `INDIVIDUAL`, badge `Ultra`
+- Label `INDIVIDUAL`, badge `Max`
+- Label `INDIVIDUAL`, badge `Ultra`, plus a separate `API` badge
+- Badge `Team`
+- Badge `Enterprise`
 
 **API** is not an Individual option. It is a second account type: Console spend against the included monthly API credit. The chip names it. The **API** row under the meters is the consumption bar. That percentage is never mixed into the plan ring.
 

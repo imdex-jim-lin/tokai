@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::providers::claude::account::load_account_signals;
 use crate::providers::claude::map::{
     bundle_from_windows, ExtraCredits, LimitRow, UsageWindows, Window,
 };
@@ -79,7 +80,8 @@ impl UsageProvider for ClaudeOauthProvider {
             usage.into_windows(),
             &subscription,
             rate_tier.as_deref(),
-            "Claude Individual via OAuth usage API",
+            &load_account_signals(),
+            "Claude usage via OAuth",
             Some(format_system_now()),
         ))
     }

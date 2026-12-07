@@ -321,24 +321,53 @@
   min-height: 22px;
 }
 
-.panel__plan-pill {
+.panel__identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.panel__identity-type {
+  flex: 0 0 auto;
+  color: var(--tokai-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.panel__badge {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  max-width: 70%;
-  padding: 3px 9px;
+  height: 20px;
+  padding: 0 9px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--tokai-fill) 42%, var(--tokai-border-soft));
-  background: color-mix(in srgb, var(--tokai-fill) 22%, transparent);
-  color: var(--tokai-fill);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 1.2;
+  letter-spacing: 0.03em;
+  line-height: 1;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.panel__badge--plan {
+  background: #d97757;
+  color: #1c1210;
+}
+
+.panel__badge--type {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tokai-fg);
+  box-shadow: inset 0 0 0 1px var(--tokai-border-soft);
+}
+
+.panel__badge--api {
+  background: rgba(189, 147, 249, 0.16);
+  color: #eadcff;
+  box-shadow: inset 0 0 0 1px rgba(189, 147, 249, 0.7);
 }
 
 .panel__app-version {
@@ -353,11 +382,11 @@
   white-space: nowrap;
 }
 
-.panel__account.is-credits .panel__plan-pill,
-.panel__account.is-limit .panel__plan-pill {
-  border-color: color-mix(in srgb, var(--tokai-warn) 48%, var(--tokai-border-soft));
-  background: color-mix(in srgb, var(--tokai-warn) 20%, transparent);
-  color: var(--tokai-warn);
+.panel__empty {
+  margin: 0;
+  color: var(--tokai-muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .panel__metric-extra {
