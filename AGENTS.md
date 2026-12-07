@@ -24,9 +24,14 @@ src-tauri/src/providers/
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
 
+Human-facing Claude account / plan / API setup lives in [`docs/claude-accounts.md`](docs/claude-accounts.md). Keep that doc in sync when pockets or credentials change.
+
 ## Accounting rules
 
 - Do not combine unrelated subscription limits into one percentage
+- Claude header: account type first (Individual, Team, Enterprise, API), then the option inside that type (Individual: Free, Pro, Max, Ultra). API is its own chip plus a bottom meter, never merged into the plan ring or concatenated onto Individual
+- Extra Credits (plan overage) and Console API credits are different wallets
+- Console API fill needs Usage & Cost Analytics (`/v1/organizations/analytics/cost`) with Admin/`org:admin`; Claude Code OAuth alone cannot fill it
 - Support provider-specific windows and pools
 - Distinguish reported / measured / estimated / unavailable data when real collectors exist
 - Show last successful sync time when live data arrives

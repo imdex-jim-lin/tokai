@@ -2,7 +2,19 @@
 
 Local-first desktop utility that shows how much AI coding subscription capacity you have left across Claude Code, Codex, and Cursor.
 
-Milestone A is Linux-first foundation only: quick panel, analytics view, Dracula theme, mock usage data.
+Linux-first: quick panel, analytics view, live Claude plan limits via Claude Code OAuth, Dracula theme.
+
+## Claude setup
+
+How account shapes (Individual / Team / Enterprise), plan options (Free / Pro / Max / Ultra), Extra Credits, and the Console **API** bar work, plus how to enable real API spend:
+
+→ **[docs/claude-accounts.md](docs/claude-accounts.md)**
+
+Short version:
+
+1. Sign in to Claude Code (`claude /login`) for plan bars (session, weekly, Fable, Extra Credits).
+2. The header leads with the account type, then the option: `Individual · Ultra`. API is a separate chip, not glued onto Individual.
+3. The bottom **API** row is Console spend. A filled percentage needs a Console Admin key (or `org:admin`). A normal Claude Code login is not enough.
 
 ## Requirements (Linux)
 
@@ -58,5 +70,7 @@ npm run tauri build
 ## Project shape
 
 - `src/` SolidJS quick panel + analytics
-- `src-tauri/` window modes, tray, shortcut, single-instance toggle
-- Provider collectors are intentionally not implemented yet
+- `src-tauri/` window modes, tray, shortcut, single-instance toggle, provider collectors
+- `docs/claude-accounts.md` Claude plan and API setup for humans and agents
+- Claude live path: `src-tauri/src/providers/claude/` (OAuth preferred, local cache fallback)
+- Codex / Cursor adapters: next
