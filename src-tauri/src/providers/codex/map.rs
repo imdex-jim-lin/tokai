@@ -610,7 +610,8 @@ mod tests {
         usage.resets_soonest_expiry = Some(NOW + 5 * 86_400 + 3600);
         let bundle = bundle_from_codex(&usage, ctx(Confidence::High));
         let row = bundle.provider.info.iter().find(|r| r.label == "Limit resets").unwrap();
-        assert!(row.detail.starts_with("2 · expires in 5d"), "{}", row.detail);
+        // The caption counts from the real clock, so build the expectation the same way.
+        assert_eq!(row.detail, format!("2 · expires in {}", format_resets_in_unix(NOW + 5 * 86_400 + 3600)));
     }
 
     #[test]
