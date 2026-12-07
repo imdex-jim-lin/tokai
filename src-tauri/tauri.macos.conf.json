@@ -16,7 +16,6 @@
         "transparent": true,
         "shadow": false
       }
-    ],
-    "macOSPrivateApi": true
+    ]
   }
 }
