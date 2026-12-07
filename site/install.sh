@@ -34,8 +34,16 @@ else
   api="https://api.github.com/repos/$REPO/releases/tags/$VERSION"
 fi
 
-release="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api" 2>/dev/null)" ||
-  fail "no release found at $api. See https://github.com/$REPO/releases"
+release="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api" 2>/dev/null)" || release=""
+# No stable release yet: GitHub's "latest" skips pre-releases, so take the
+# newest release of any kind (one, so only its assets are read).
+if [ -z "$release" ] && [ "$VERSION" = "latest" ]; then
+  api="https://api.github.com/repos/$REPO/releases?per_page=1"
+  release="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$api" 2>/dev/null)" || release=""
+  printf '%s' "$release" | grep -q '"tag_name"' || release=""
+  [ -n "$release" ] && say "No stable release yet; installing the newest pre-release."
+fi
+[ -n "$release" ] || fail "no release found at $api. See https://github.com/$REPO/releases"
 
 tag="$(printf '%s' "$release" | grep -m1 '"tag_name"' | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')"
 assets="$(printf '%s' "$release" | grep '"browser_download_url"' | sed 's/.*"\(https[^"]*\)".*/\1/')"

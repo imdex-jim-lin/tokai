@@ -26,11 +26,16 @@ $api = if ($version -eq 'latest') {
   "https://api.github.com/repos/$repo/releases/tags/$version"
 }
 
-try {
-  $release = Invoke-RestMethod -Uri $api -Headers @{ 'User-Agent' = 'tokai-installer'; 'Accept' = 'application/vnd.github+json' }
-} catch {
-  throw "No release found at $api. See https://github.com/$repo/releases"
+$headers = @{ 'User-Agent' = 'tokai-installer'; 'Accept' = 'application/vnd.github+json' }
+$release = $null
+try { $release = Invoke-RestMethod -Uri $api -Headers $headers } catch { }
+# No stable release yet: GitHub's "latest" skips pre-releases, so take the newest release of any kind.
+if (-not $release -and $version -eq 'latest') {
+  $api = "https://api.github.com/repos/$repo/releases?per_page=1"
+  try { $release = @(Invoke-RestMethod -Uri $api -Headers $headers)[0] } catch { }
+  if ($release) { Write-Host 'No stable release yet; installing the newest pre-release.' }
 }
+if (-not $release) { throw "No release found at $api. See https://github.com/$repo/releases" }
 
 $asset = $release.assets | Where-Object { $_.name -like '*_x64-setup.exe' } | Select-Object -First 1
 if (-not $asset) { throw "Release $($release.tag_name) has no Windows installer." }
