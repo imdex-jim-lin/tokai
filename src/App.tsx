@@ -13,7 +13,7 @@ import type { AppView, UsageSnapshot } from "./lib/types";
 import { emptySnapshot, getUsageSnapshot, isBrowserPreview } from "./lib/usage";
 import {
   enterAnalyticsMode,
-  hideMainWindow,
+  quitApp,
   showPanel,
 } from "./lib/windowMode";
 import "./styles/tokens.css";
@@ -138,7 +138,7 @@ export default function App() {
           onRefreshInterval={handleRefreshInterval}
           onRefresh={() => void refreshSnapshot()}
           onOpenAnalytics={() => void openAnalytics()}
-          onClose={() => void hideMainWindow()}
+          onClose={() => void quitApp()}
         />
       }
     >

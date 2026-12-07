@@ -488,8 +488,8 @@ export default function QuickPanel(props: QuickPanelProps) {
           <button
             class="panel__icon-btn panel__icon-btn--solid"
             type="button"
-            aria-label="Close panel"
-            title="Close panel"
+            aria-label="Quit Tokai"
+            title="Quit Tokai"
             onClick={props.onClose}
           >
             <CloseIcon />

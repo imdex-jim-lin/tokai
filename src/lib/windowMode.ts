@@ -25,6 +25,11 @@ export async function enterAnalyticsMode(): Promise<void> {
   await call("enter_analytics_mode");
 }
 
+/** Quit Tokai (the panel's X). */
+export async function quitApp(): Promise<void> {
+  await call("quit_app");
+}
+
 export async function hideMainWindow(): Promise<void> {
   await call("hide_panel");
 }

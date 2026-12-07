@@ -13,6 +13,14 @@ pub fn show_panel(app: AppHandle) -> Result<(), String> {
     window::show_panel(&app).map_err(|e| e.to_string())
 }
 
+/// The panel's X: quit Tokai. GNOME has no tray, so hiding would leave a
+/// minimized window in the dock that looks like the close did nothing.
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    eprintln!("[tokai] quit (close button)");
+    app.exit(0);
+}
+
 #[tauri::command]
 pub fn hide_panel(app: AppHandle) -> Result<(), String> {
     window::hide_panel(&app).map_err(|e| e.to_string())

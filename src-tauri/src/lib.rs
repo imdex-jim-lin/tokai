@@ -36,6 +36,7 @@ pub fn run() {
             commands::toggle_panel,
             commands::show_panel,
             commands::hide_panel,
+            commands::quit_app,
             commands::enter_panel_mode,
             commands::enter_analytics_mode,
             commands::cancel_panel_snap,
