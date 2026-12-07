@@ -572,7 +572,7 @@ export default function QuickPanel(props: QuickPanelProps) {
                 </span>
               )}
             </Show>
-            <span class="panel__app-version">v0.0.1</span>
+            <span class="panel__app-version">v{__APP_VERSION__}</span>
             </div>
           </div>
 
