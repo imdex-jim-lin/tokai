@@ -19,7 +19,7 @@ src-tauri/src/providers/
   claude/oauth.rs      # live GET /api/oauth/usage (preferred)
   claude/local.rs      # ~/.claude.json cache (fallback)
   codex/               # next
-  cursor/              # later
+  cursor/              # local state.vscdb session + GetCurrentPeriodUsage
 ```
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.

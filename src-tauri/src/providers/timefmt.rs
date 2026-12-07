@@ -6,11 +6,20 @@ pub fn format_resets_in(iso: &str) -> String {
     let Some(target) = parse_iso_to_unix(iso) else {
         return iso.to_string();
     };
+    format_resets_in_unix(target)
+}
+
+/// `target_ms` is a unix timestamp in milliseconds, the shape Cursor's billing cycle uses.
+pub fn format_resets_in_unix_ms(target_ms: i64) -> String {
+    format_resets_in_unix(target_ms / 1000)
+}
+
+pub fn format_resets_in_unix(target_secs: i64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let delta = target - now;
+    let delta = target_secs - now;
     if delta <= 0 {
         return "now".into();
     }

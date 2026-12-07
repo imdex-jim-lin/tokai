@@ -56,6 +56,9 @@ pub struct UsageLimit {
     pub label: String,
     pub used_percent: u32,
     pub resets_in: String,
+    /// Dollar or other caption. Absent when the row is only a percent.
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

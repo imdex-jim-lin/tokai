@@ -30,6 +30,17 @@ type QuickPanelProps = {
   onClose: () => void;
 };
 
+function cursorHeroLabel(limits: { label: string; usedPercent: number }[]): string | null {
+  const pools = limits.filter(
+    (limit) => limit.label === "Cursor models" || limit.label === "Other models",
+  );
+  const hero = pools.reduce<(typeof pools)[number] | null>((best, limit) => {
+    if (!best || limit.usedPercent > best.usedPercent) return limit;
+    return best;
+  }, null);
+  return hero?.label ?? limits[0]?.label ?? null;
+}
+
 const TABS: { id: SourceId; label: string }[] = [
   { id: "all", label: "All" },
   { id: "claude", label: "Claude" },
@@ -67,6 +78,26 @@ export default function QuickPanel(props: QuickPanelProps) {
       detail: string | null;
       source: "claude" | "codex" | "cursor";
     }[] = [];
+
+    if (selected === "cursor") {
+      const limits = props.snapshot.providers.find((p) => p.source === "cursor")?.limits ?? [];
+      const hero = cursorHeroLabel(limits);
+      for (const limit of limits) {
+        if (limit.label === hero) continue;
+        const reset =
+          limit.label === "Grok Bot weekly" && limit.resetsIn && limit.resetsIn !== "n/a"
+            ? `Resets in ${limit.resetsIn}`
+            : null;
+        rows.push({
+          id: `cursor-${limit.label}`,
+          label: limit.label,
+          usedPercent: limit.usedPercent,
+          detail: limit.detail ?? reset,
+          source: "cursor",
+        });
+      }
+      return rows;
+    }
 
     if (selected === "all" || selected === "claude") {
       const hero = k.primaryLabel;
@@ -126,27 +157,8 @@ export default function QuickPanel(props: QuickPanelProps) {
     return rows;
   });
 
-  const heroTitle = createMemo(() => {
-    const label = props.snapshot.kpis.primaryLabel;
-    const split = label.split(" · ");
-    if (split.length === 2) {
-      return { title: split[0], qualifier: split[1] };
-    }
-    return { title: label, qualifier: null as string | null };
-  });
-
-  const primary = () => props.snapshot.kpis.primaryUsedPercent;
-  const primaryLeft = () => Math.max(0, 100 - Math.min(100, primary()));
-  const primarySub = () => {
-    const k = props.snapshot.kpis;
-    if (k.primaryLabel === "Extra Credits" && k.extraDetail) {
-      return k.extraDetail;
-    }
-    return `${primaryLeft()}% remaining`;
-  };
-  const radius = 29;
-  const circumference = 2 * Math.PI * radius;
-  const offset = () => circumference * (1 - Math.min(100, primary()) / 100);
+  const cursorProvider = () =>
+    props.snapshot.providers.find((provider) => provider.source === "cursor");
 
   const limitsMissing = () => {
     const k = props.snapshot.kpis;
@@ -158,7 +170,68 @@ export default function QuickPanel(props: QuickPanelProps) {
     );
   };
 
+  const shown = createMemo(() => {
+    if (source() !== "cursor") {
+      const k = props.snapshot.kpis;
+      return {
+        label: k.primaryLabel,
+        used: k.primaryUsedPercent,
+        resets: k.primaryResetsIn,
+        detail: k.primaryLabel === "Extra Credits" ? k.extraDetail : null,
+        missing: limitsMissing(),
+        missingNote: props.snapshot.account.planModeNote,
+      };
+    }
+    const limits = cursorProvider()?.limits ?? [];
+    const heroLabel = cursorHeroLabel(limits);
+    const hero = limits.find((limit) => limit.label === heroLabel);
+    if (!hero) {
+      return {
+        label: "Cursor",
+        used: 0,
+        resets: "n/a",
+        detail: null as string | null,
+        missing: true,
+        missingNote: "Cursor usage is not available. Sign in to Cursor on this machine.",
+      };
+    }
+    return {
+      label: hero.label,
+      used: hero.usedPercent,
+      resets: hero.resetsIn,
+      detail: hero.detail ?? null,
+      missing: false,
+      missingNote: "",
+    };
+  });
+
+  const heroTitle = createMemo(() => {
+    const label = shown().label;
+    const split = label.split(" · ");
+    if (split.length === 2) {
+      return { title: split[0], qualifier: split[1] };
+    }
+    return { title: label, qualifier: null as string | null };
+  });
+
+  const primary = () => shown().used;
+  const primaryLeft = () => Math.max(0, 100 - Math.min(100, primary()));
+  const primarySub = () => shown().detail ?? `${primaryLeft()}% remaining`;
+  const radius = 29;
+  const circumference = 2 * Math.PI * radius;
+  const offset = () => circumference * (1 - Math.min(100, primary()) / 100);
+
   const identity = createMemo(() => {
+    if (source() === "cursor") {
+      const plan = cursorProvider()?.plan ?? "";
+      if (plan === "Team" || plan === "Enterprise") {
+        return { type: plan, option: null as string | null, hasApi: false };
+      }
+      if (!plan) {
+        return { type: null as string | null, option: null as string | null, hasApi: false };
+      }
+      return { type: "Individual", option: plan, hasApi: false };
+    }
     const label = props.snapshot.account.planLabel;
     const pockets = props.snapshot.account.pockets;
     const kinds = pockets.length
@@ -360,7 +433,11 @@ export default function QuickPanel(props: QuickPanelProps) {
                 <span class="panel__identity-type">{identity().type}</span>
               </Show>
               <Show when={identity().option}>
-                <span class="panel__badge panel__badge--plan">{identity().option}</span>
+                <span
+                  class={`panel__badge ${source() === "cursor" ? "panel__badge--cursor" : "panel__badge--plan"}`}
+                >
+                  {identity().option}
+                </span>
               </Show>
               <Show when={identity().type && !identity().option}>
                 <span class="panel__badge panel__badge--type">{identity().type}</span>
@@ -374,10 +451,8 @@ export default function QuickPanel(props: QuickPanelProps) {
         </div>
 
         <Show
-          when={!limitsMissing()}
-          fallback={
-            <p class="panel__empty">{props.snapshot.account.planModeNote}</p>
-          }
+          when={!shown().missing}
+          fallback={<p class="panel__empty">{shown().missingNote}</p>}
         >
         <div class="panel__hero-top">
           <div class="ring-mini" aria-hidden="true">
@@ -405,7 +480,7 @@ export default function QuickPanel(props: QuickPanelProps) {
             <div class="panel__hero-sub">{primarySub()}</div>
           </div>
           <div class="panel__hero-reset">
-            Reset in {props.snapshot.kpis.primaryResetsIn}
+            Reset in {shown().resets}
           </div>
         </div>
         </Show>

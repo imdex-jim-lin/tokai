@@ -16,6 +16,7 @@ export type UsageLimit = {
   label: string;
   usedPercent: number;
   resetsIn: string;
+  detail?: string | null;
 };
 
 export type ProviderUsage = {

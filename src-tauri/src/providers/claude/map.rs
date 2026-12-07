@@ -140,6 +140,7 @@ pub fn bundle_from_windows(
             resets_in: session_reset
                 .map(format_resets_in)
                 .unwrap_or_else(|| "unknown".into()),
+            detail: None,
         });
     }
     if let Some(p) = weekly {
@@ -149,6 +150,7 @@ pub fn bundle_from_windows(
             resets_in: weekly_reset
                 .map(format_resets_in)
                 .unwrap_or_else(|| "unknown".into()),
+            detail: None,
         });
     }
     if let Some(p) = extra_pct {
@@ -156,6 +158,7 @@ pub fn bundle_from_windows(
             label: "Extra Credits".into(),
             used_percent: p.min(100),
             resets_in: "monthly".into(),
+            detail: None,
         });
     }
 

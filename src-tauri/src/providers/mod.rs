@@ -4,6 +4,7 @@
 //! reconstruction). Prefer live reported data; fall back without inventing numbers.
 
 mod claude;
+mod cursor;
 mod snapshot;
 mod timefmt;
 
@@ -86,6 +87,28 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
         }
     }
 
+    match cursor::collect_cursor() {
+        Ok(bundle) => {
+            eprintln!(
+                "[tokai] provider {} ok plan={} limits={}",
+                bundle.provider.id,
+                bundle.provider.plan,
+                bundle.provider.limits.len()
+            );
+            worst = worse_confidence(worst, bundle.confidence.clone());
+            if updated_at.is_none() && bundle.updated_at.is_some() {
+                updated_at = bundle.updated_at.clone();
+            }
+            notes.push(bundle.note.clone());
+            bundles.push(bundle);
+        }
+        Err(err) => {
+            eprintln!("[tokai] provider cursor failed: {err}");
+            notes.push(format!("cursor unavailable ({err})"));
+            worst = worse_confidence(worst, Confidence::Unavailable);
+        }
+    }
+
     merge_bundles(bundles, notes, worst, updated_at)
 }
 
@@ -135,6 +158,10 @@ fn merge_bundles(
     let mut reset_detail = "No provider windows yet".to_string();
 
     for bundle in bundles {
+        // Claude owns the shared hero. Cursor (and later Codex) stay on their
+        // own provider limits so a second plan cannot overwrite those percents.
+        let drives_hero = bundle.provider.source == "claude";
+        if drives_hero {
         account = bundle.account.clone();
         if bundle.session_used_percent.is_some() {
             session = bundle.session_used_percent;
@@ -160,6 +187,7 @@ fn merge_bundles(
         }
         if let Some(d) = bundle.reset_detail {
             reset_detail = d;
+        }
         }
 
         let source_id = bundle.provider.source.clone();

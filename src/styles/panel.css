@@ -358,6 +358,11 @@
   color: #1c1210;
 }
 
+.panel__badge--cursor {
+  background: #f4f1ea;
+  color: #1c1c1c;
+}
+
 .panel__badge--type {
   background: rgba(255, 255, 255, 0.08);
   color: var(--tokai-fg);
