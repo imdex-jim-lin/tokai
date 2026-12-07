@@ -24,6 +24,10 @@ export type ProviderUsage = {
   name: string;
   symbol: string;
   plan: string;
+  /** Personal, Team, Enterprise, or API. Claude leaves this empty and uses `account`. */
+  accountType?: string;
+  /** Cursor API pocket beside a plan. The percent stays off the plan ring. */
+  hasApi?: boolean;
   source: Exclude<SourceId, "all">;
   limits: UsageLimit[];
   confidence: Confidence;

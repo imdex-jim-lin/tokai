@@ -190,6 +190,8 @@ pub fn bundle_from_windows(
             name: "Claude Code".into(),
             symbol: "*".into(),
             plan: plan_label.clone(),
+            account_type: String::new(),
+            has_api: false,
             source: "claude".into(),
             limits,
             confidence: Confidence::High,

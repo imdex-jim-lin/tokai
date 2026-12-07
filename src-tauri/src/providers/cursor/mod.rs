@@ -34,11 +34,13 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
     let period = connect_post(PERIOD_URL, &access)?;
     let plan = connect_post(PLAN_URL, &access).unwrap_or(Value::Null);
     let grok_bot = connect_post(GROK_BOT_URL, &access).unwrap_or(Value::Null);
+    let summary = fetch_usage_summary(&access);
     Ok(map::bundle_from_cursor(
         &membership,
         &plan,
         &period,
         &grok_bot,
+        &summary,
         Some(format_system_now()),
     ))
 }
@@ -138,6 +140,35 @@ fn refresh_access_token(refresh: &str) -> Result<String, ProviderError> {
         .ok_or_else(|| ProviderError::Auth("Cursor token refresh returned no access token".into()))
 }
 
+/// Team and Enterprise seats often omit plan percentages on the period call.
+/// `usage-summary` carries the membership and, for those seats, the request meter.
+fn fetch_usage_summary(access: &str) -> Value {
+    let Some(user_id) = jwt_user_id(access) else {
+        return Value::Null;
+    };
+    let cookie = format!("WorkosCursorSessionToken={user_id}%3A%3A{access}");
+    let response = ureq::get("https://cursor.com/api/usage-summary")
+        .set("Cookie", &cookie)
+        .call();
+    match response {
+        Ok(body) => body.into_json().unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    }
+}
+
+fn jwt_user_id(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = b64url_decode(payload)?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    let sub = value.get("sub")?.as_str()?;
+    let id = sub.rsplit('|').next()?.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_string())
+    }
+}
+
 fn connect_post(url: &str, access: &str) -> Result<Value, ProviderError> {
     let response = ureq::post(url)
         .set("Authorization", &format!("Bearer {access}"))
@@ -214,8 +245,10 @@ mod tests {
         assert_eq!(bundle.provider.source, "cursor");
         assert!(!bundle.provider.plan.is_empty());
         eprintln!(
-            "cursor ok plan={} limits={:?}",
+            "cursor ok type={} plan={} api={} limits={:?}",
+            bundle.provider.account_type,
             bundle.provider.plan,
+            bundle.provider.has_api,
             bundle
                 .provider
                 .limits

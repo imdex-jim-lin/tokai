@@ -96,6 +96,16 @@ export default function QuickPanel(props: QuickPanelProps) {
           source: "cursor",
         });
       }
+      const cursor = props.snapshot.providers.find((p) => p.source === "cursor");
+      if (cursor?.hasApi) {
+        rows.push({
+          id: "cursor-api",
+          label: "API",
+          usedPercent: null,
+          detail: "Usage API spend is separate from the plan",
+          source: "cursor",
+        });
+      }
       return rows;
     }
 
@@ -223,14 +233,11 @@ export default function QuickPanel(props: QuickPanelProps) {
 
   const identity = createMemo(() => {
     if (source() === "cursor") {
-      const plan = cursorProvider()?.plan ?? "";
-      if (plan === "Team" || plan === "Enterprise") {
-        return { type: plan, option: null as string | null, hasApi: false };
-      }
-      if (!plan) {
-        return { type: null as string | null, option: null as string | null, hasApi: false };
-      }
-      return { type: "Individual", option: plan, hasApi: false };
+      const cursor = cursorProvider();
+      const type = cursor?.accountType || null;
+      const plan = cursor?.plan ?? "";
+      const option = plan && plan !== type ? plan : null;
+      return { type, option, hasApi: Boolean(cursor?.hasApi) };
     }
     const label = props.snapshot.account.planLabel;
     const pockets = props.snapshot.account.pockets;
@@ -440,7 +447,11 @@ export default function QuickPanel(props: QuickPanelProps) {
                 </span>
               </Show>
               <Show when={identity().type && !identity().option}>
-                <span class="panel__badge panel__badge--type">{identity().type}</span>
+                <span
+                  class={`panel__badge ${identity().type === "API" ? "panel__badge--api" : "panel__badge--type"}`}
+                >
+                  {identity().type}
+                </span>
               </Show>
               <Show when={identity().hasApi}>
                 <span class="panel__badge panel__badge--api">API</span>

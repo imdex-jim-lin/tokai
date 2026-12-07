@@ -68,6 +68,12 @@ pub struct ProviderUsage {
     pub name: String,
     pub symbol: String,
     pub plan: String,
+    /// Personal, Team, Enterprise, or API. Empty for providers that use `AccountInfo`.
+    #[serde(default)]
+    pub account_type: String,
+    /// A second API pocket on the same seat. Not mixed into the plan percent.
+    #[serde(default)]
+    pub has_api: bool,
     pub source: String,
     pub limits: Vec<UsageLimit>,
     pub confidence: Confidence,
