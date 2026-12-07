@@ -41,7 +41,13 @@ Hero rule (never a blended total of separate wallets):
 3. Else if a session window exists → Current Session
 4. Else → Weekly, or the hottest per-model weekly cap if it is fuller
 
-"On Extra Credits" needs credits that can actually pay: enabled, not switched off by the user, and under their own monthly cap. Otherwise the mode is **Plan limit reached** and the Extra Credits row still shows its meter.
+"On Extra Credits" needs credits that can actually pay: enabled, not switched off by the user, and under their own monthly cap. Otherwise the mode is **Plan limit reached**.
+
+- Extra Credits switched off (`is_enabled: false` or `user_disabled`) show nothing: that wallet cannot pay for anything.
+- Spent credits (at their cap) keep their meter at 100%.
+- Credits with no monthly cap show the spend as a value with no bar ("Extra usage spent · $41.20 this month").
+- Amounts are minor units; `decimal_places` says how many (cents when absent).
+- On **Enterprise**, extra usage is the whole bill, so the row is labelled **Spend**.
 
 A window the API returns without a reset time still shows; its reset caption is hidden.
 
@@ -55,6 +61,22 @@ Team and Enterprise replace **Individual** as the shape on the chip.
 - Plan limits still come from the same Claude usage fields when Claude Code is signed into that org.
 - Org-wide member dashboards and Admin Analytics are separate from the Claude Code OAuth usage endpoint.
 - Tokai’s Team/Enterprise UI slots exist; full org Admin wiring is still incomplete.
+
+## Limit resets
+
+Anthropic grants occasional one-off limit resets (for example a model launch reset). Tokai reads them from the same check Claude Code makes:
+
+```text
+GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1
+```
+
+- It answers only a Claude Code client (`User-Agent: claude-cli/…`), and is rate-limited hard, so Tokai reads it at most once an hour per account.
+- The **Limit resets** row counts resets left on grants that are not paused or expired, with the soonest expiry: `1 · expires in 92d`.
+- A failed read adds nothing; it never fails the Claude card.
+
+## Rate limits on the usage endpoint
+
+When `/api/oauth/usage` answers 429, Tokai stops calling it until `Retry-After` (5 minutes when absent) and serves the local cache meanwhile.
 
 ## API-only (Console login)
 

@@ -20,7 +20,7 @@ src-tauri/src/providers/
   claude/local.rs      # ~/.claude.json cache (fallback)
   codex/mod.rs         # live GET chatgpt.com/backend-api/wham/usage, session-log fallback
   codex/map.rs         # 5-hour / weekly windows, credits, ChatGPT plan -> account type
-  cursor/              # local state.vscdb session + GetCurrentPeriodUsage
+  cursor/              # local state.vscdb session + GetCurrentPeriodUsage; Stripe view + credit grants for credits and plan status
 ```
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
@@ -37,6 +37,8 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Support provider-specific windows and pools
 - Distinguish reported / measured / estimated / unavailable data when real collectors exist
 - Show last successful sync time when live data arrives
+- Every request has a timeout, and providers collect in parallel: one slow provider must not stall the others
+- Counts and balances with no cap (credits, limit resets, uncapped spend) are values, never bars
 
 ## Editing norms
 

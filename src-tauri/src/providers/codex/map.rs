@@ -11,7 +11,10 @@
 
 use serde_json::Value;
 
-use crate::providers::timefmt::format_resets_in_unix;
+use crate::providers::timefmt::{format_resets_in_unix, parse_iso_to_unix};
+
+/// What one ChatGPT credit costs.
+const CREDIT_USD: f64 = 0.04;
 use crate::providers::{
     AccountInfo, AccountMode, Confidence, IndividualTier, InfoRow, PlanMode, ProviderBundle,
     ProviderUsage, UsageLimit,
@@ -44,6 +47,11 @@ pub struct CodexUsage {
     pub spend_control_reached: bool,
     /// Full limit resets the user can spend (dashboard "Usage limit resets").
     pub resets_available: Option<u32>,
+    /// Soonest expiry among those resets, unix seconds. Filled from the
+    /// separate reset-credits list when it agrees with the count.
+    pub resets_soonest_expiry: Option<i64>,
+    /// A credit cap the workspace sets on this member: (used, limit, resets_at).
+    pub credit_limit: Option<(f64, f64, Option<i64>)>,
 }
 
 /// Live `wham/usage` body.
@@ -86,7 +94,31 @@ pub fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
             .pointer("/rate_limit_reset_credits/available_count")
             .and_then(number)
             .map(|n| n.max(0.0) as u32),
+        resets_soonest_expiry: None,
+        credit_limit: body.pointer("/spend_control/individual_limit").and_then(|l| {
+            let used = number(l.get("used")?)?;
+            let limit = number(l.get("limit")?)?;
+            (used >= 0.0 && limit > 0.0).then(|| {
+                (used, limit, l.get("reset_at").and_then(number).map(|n| n as i64))
+            })
+        }),
     }
+}
+
+/// Soonest expiry in the `wham/rate-limit-reset-credits` list, counting only
+/// available credits. None when the list disagrees with `expected` (it may be
+/// stale against a reset spent or granted since).
+pub fn soonest_reset_expiry(list: &Value, expected: u32) -> Option<i64> {
+    let count = list.get("available_count").and_then(number)? as u32;
+    if count != expected {
+        return None;
+    }
+    list.get("credits")?
+        .as_array()?
+        .iter()
+        .filter(|c| c.get("status").and_then(|s| s.as_str()).is_none_or(|s| s == "available"))
+        .filter_map(|c| c.get("expires_at").and_then(|v| v.as_str()).and_then(parse_iso_to_unix))
+        .min()
 }
 
 /// `payload.rate_limits` from a Codex session log line.
@@ -103,6 +135,8 @@ pub fn usage_from_session(rate_limits: &Value) -> CodexUsage {
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
         resets_available: None,
+        resets_soonest_expiry: None,
+        credit_limit: None,
     }
 }
 
@@ -175,11 +209,19 @@ pub fn resolve_identity(plan_type: Option<&str>) -> CodexIdentity {
         "free" => ("Personal", Some("Free")),
         "go" => ("Personal", Some("Go")),
         "plus" => ("Personal", Some("Plus")),
-        "pro" => ("Personal", Some("Pro")),
+        // ChatGPT sells Pro at three sizes; the name says which.
+        "prolite" => ("Personal", Some("Pro 100")),
+        "pro" => ("Personal", Some("Pro 200")),
+        "promax" => ("Personal", Some("Pro 500")),
         // ChatGPT renamed Team to Business; both are a shared workspace seat.
-        "team" | "business" => ("Team", None),
-        "enterprise" => ("Enterprise", None),
+        "team" | "business" | "sci" => ("Team", None),
+        "self_serve_business_prolite" | "sci_plus" => ("Team", Some("Premium")),
+        "self_serve_business_usage_based" => ("Team", Some("Usage-based")),
+        "enterprise" | "ent26" => ("Enterprise", None),
+        p if p.starts_with("enterprise_cbp") => ("Enterprise", Some("Usage-based")),
         "edu" | "education" | "k12" => ("Enterprise", Some("Edu")),
+        "edu_plus" => ("Enterprise", Some("Edu Plus")),
+        "edu_pro" => ("Enterprise", Some("Edu Pro")),
         "" => ("Personal", None),
         _ => return CodexIdentity {
             account_type: "Personal".into(),
@@ -221,6 +263,16 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
     if let Some(w) = &usage.code_review {
         limits.push(limit_row("Code review".into(), w));
     }
+    if let Some((used, limit, resets_at)) = usage.credit_limit {
+        limits.push(UsageLimit {
+            label: "Credit limit".into(),
+            used_percent: (used / limit * 100.0).round().clamp(0.0, 100.0) as u32,
+            resets_in: resets_at
+                .map(format_resets_in_unix)
+                .unwrap_or_else(|| "unknown".into()),
+            detail: Some(format!("{} / {} credits", trim_number(used), trim_number(limit))),
+        });
+    }
     for (name, w) in &usage.additional {
         let label = match window_label(w.window_secs) {
             Some(window) => format!("{name} · {}", window.trim_end_matches(" limit")),
@@ -245,9 +297,11 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
         if c.unlimited {
             Some("Unlimited".to_string())
         } else if c.has_credits {
-            c.balance
-                .filter(|b| *b > 0.0)
-                .map(|b| format!("{} credits", trim_number(b)))
+            c.balance.filter(|b| *b > 0.0).map(|b| {
+                // ChatGPT sells credits at 4¢; the API reports only the count.
+                let whole = b.floor();
+                format!("{} credits · ${:.2}", trim_number(whole), whole * CREDIT_USD)
+            })
         } else {
             None
         }
@@ -262,7 +316,10 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
     if let Some(count) = usage.resets_available.filter(|n| *n > 0) {
         info.push(InfoRow {
             label: "Limit resets".into(),
-            detail: format!("{count} available"),
+            detail: match usage.resets_soonest_expiry {
+                Some(at) => format!("{count} · expires in {}", format_resets_in_unix(at)),
+                None => format!("{count} available"),
+            },
         });
     }
 
@@ -484,7 +541,7 @@ mod tests {
             "plan_type": "pro"
         });
         let bundle = bundle_from_codex(&usage_from_session(&rl), ctx(Confidence::Medium));
-        assert_eq!(bundle.provider.plan, "Pro");
+        assert_eq!(bundle.provider.plan, "Pro 200");
         assert_eq!(bundle.provider.hero_label.as_deref(), Some("5-hour limit"));
         assert_eq!(bundle.provider.limits[0].used_percent, 65);
         assert_eq!(bundle.confidence, Confidence::Medium);
@@ -508,7 +565,11 @@ mod tests {
             ("free", "Personal", Some("Free")),
             ("go", "Personal", Some("Go")),
             ("plus", "Personal", Some("Plus")),
-            ("pro", "Personal", Some("Pro")),
+            ("prolite", "Personal", Some("Pro 100")),
+            ("pro", "Personal", Some("Pro 200")),
+            ("promax", "Personal", Some("Pro 500")),
+            ("self_serve_business_prolite", "Team", Some("Premium")),
+            ("enterprise_cbp_usage_based", "Enterprise", Some("Usage-based")),
             ("team", "Team", None),
             ("business", "Team", None),
             ("enterprise", "Enterprise", None),
@@ -520,6 +581,36 @@ mod tests {
         }
         let unknown = resolve_identity(Some("pro_lite"));
         assert_eq!(unknown.option.as_deref(), Some("Pro Lite"));
+    }
+
+    #[test]
+    fn workspace_credit_limit_is_a_bar() {
+        let mut body = live_plus();
+        body["spend_control"]["individual_limit"] = json!({"used": "300", "limit": "1000", "reset_at": NOW + 3600});
+        let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
+        let row = bundle.provider.limits.iter().find(|l| l.label == "Credit limit").expect("credit limit");
+        assert_eq!(row.used_percent, 30);
+        assert_eq!(row.detail.as_deref(), Some("300 / 1000 credits"));
+    }
+
+    #[test]
+    fn reset_expiry_comes_from_a_list_that_agrees_with_the_count() {
+        let list = json!({
+            "available_count": 2,
+            "credits": [
+                {"status": "available", "expires_at": "2026-12-26T06:01:03.054713Z"},
+                {"status": "available", "expires_at": "2026-12-12T21:30:41.534105Z"},
+                {"status": "redeemed", "expires_at": "2026-12-08T00:00:00Z"}
+            ]
+        });
+        assert_eq!(soonest_reset_expiry(&list, 2), parse_iso_to_unix("2026-12-12T21:30:41Z"));
+        assert_eq!(soonest_reset_expiry(&list, 3), None, "stale list is ignored");
+
+        let mut usage = usage_from_live(&live_plus(), NOW);
+        usage.resets_soonest_expiry = Some(NOW + 5 * 86_400 + 3600);
+        let bundle = bundle_from_codex(&usage, ctx(Confidence::High));
+        let row = bundle.provider.info.iter().find(|r| r.label == "Limit resets").unwrap();
+        assert!(row.detail.starts_with("2 · expires in 5d"), "{}", row.detail);
     }
 
     #[test]
@@ -545,7 +636,7 @@ mod tests {
         let mut body = live_plus();
         body["credits"] = json!({"has_credits": true, "unlimited": false, "balance": "125.5"});
         let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
-        assert_eq!(bundle.provider.info[0], InfoRow { label: "Credits".into(), detail: "125.50 credits".into() });
+        assert_eq!(bundle.provider.info[0], InfoRow { label: "Credits".into(), detail: "125 credits · $5.00".into() });
         assert!(bundle.provider.limits.iter().all(|l| !l.label.contains("redit")));
 
         body["credits"] = json!({"has_credits": true, "unlimited": true, "balance": null});

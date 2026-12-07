@@ -65,7 +65,21 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
     let mut updated_at: Option<String> = None;
     let mut claude_error: Option<String> = None;
 
-    match claude::collect_claude() {
+    // Providers are independent; collect them side by side so the slowest one
+    // sets the refresh time, not the sum of all three.
+    let (claude_result, codex_result, cursor_result) = std::thread::scope(|scope| {
+        let claude = scope.spawn(claude::collect_claude);
+        let codex = scope.spawn(codex::collect_codex);
+        let cursor = scope.spawn(cursor::collect_cursor);
+        let panicked = |name: &str| Err(ProviderError::Io(format!("{name} collector panicked")));
+        (
+            claude.join().unwrap_or_else(|_| panicked("claude")),
+            codex.join().unwrap_or_else(|_| panicked("codex")),
+            cursor.join().unwrap_or_else(|_| panicked("cursor")),
+        )
+    });
+
+    match claude_result {
         Ok(bundle) => {
             eprintln!(
                 "[tokai] provider {} ok tier={:?} mode={:?} session={:?} weekly={:?} models={}",
@@ -91,7 +105,7 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
         }
     }
 
-    match codex::collect_codex() {
+    match codex_result {
         Ok(bundle) => {
             eprintln!(
                 "[tokai] provider {} ok plan={} type={} limits={} confidence={:?}",
@@ -116,7 +130,7 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
         }
     }
 
-    match cursor::collect_cursor() {
+    match cursor_result {
         Ok(bundle) => {
             eprintln!(
                 "[tokai] provider {} ok plan={} limits={}",

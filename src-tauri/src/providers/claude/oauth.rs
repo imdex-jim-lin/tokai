@@ -17,8 +17,10 @@ use crate::providers::claude::account::load_account_signals;
 use crate::providers::claude::map::{
     bundle_from_windows, ExtraCredits, LimitRow, UsageWindows, Window,
 };
-use crate::providers::timefmt::{format_system_now, now_unix_ms};
-use crate::providers::{ProviderBundle, ProviderError, UsageProvider};
+use crate::providers::timefmt::{
+    format_resets_in_unix, format_system_now, now_unix_ms, parse_iso_to_unix,
+};
+use crate::providers::{InfoRow, ProviderBundle, ProviderError, UsageProvider};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
@@ -76,15 +78,115 @@ impl UsageProvider for ClaudeOauthProvider {
             Err(err) => return Err(err),
         };
 
-        Ok(bundle_from_windows(
+        let access = oauth_string(&root, "accessToken")?;
+        let account = root
+            .pointer("/claudeAiOauth/accountUuid")
+            .or_else(|| root.pointer("/claudeAiOauth/organizationUuid"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let mut bundle = bundle_from_windows(
             usage.into_windows(),
             &subscription,
             rate_tier.as_deref(),
             &load_account_signals(),
             "Claude usage via OAuth",
             Some(format_system_now()),
-        ))
+        );
+        if let Some(row) = reset_grants_row(&access, &account) {
+            bundle.provider.info.insert(0, row);
+        }
+        Ok(bundle)
     }
+}
+
+/// Claude Code's reset-offer check. Anthropic rate-limits it hard and only
+/// answers a Claude Code client, so it is read at most hourly per account.
+const RESET_GRANTS_URL: &str = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
+const RESET_GRANTS_USER_AGENT: &str = "claude-cli/2.1.337 (external, cli)";
+const RESET_GRANTS_EVERY_MS: u64 = 60 * 60 * 1000;
+
+struct GrantsCache {
+    account: String,
+    fetched_ms: u64,
+    grants: Option<Value>,
+}
+
+static RESET_GRANTS: std::sync::Mutex<Option<GrantsCache>> = std::sync::Mutex::new(None);
+
+/// "Limit resets · 1 · expires in 92d". None when there are none, or the read failed.
+fn reset_grants_row(access: &str, account: &str) -> Option<InfoRow> {
+    let now = now_unix_ms();
+    let cached = RESET_GRANTS.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .filter(|c| c.account == account && now < c.fetched_ms + RESET_GRANTS_EVERY_MS)
+            .map(|c| c.grants.clone())
+    });
+    let grants = match cached {
+        Some(grants) => grants,
+        None => {
+            let fetched = fetch_reset_grants(access);
+            if let Ok(mut guard) = RESET_GRANTS.lock() {
+                *guard = Some(GrantsCache {
+                    account: account.to_string(),
+                    fetched_ms: now,
+                    grants: fetched.clone(),
+                });
+            }
+            fetched
+        }
+    }?;
+    summarize_grants(&grants, (now / 1000) as i64)
+}
+
+fn fetch_reset_grants(access: &str) -> Option<Value> {
+    let body: Value = ureq::get(RESET_GRANTS_URL)
+        .set("Authorization", &format!("Bearer {access}"))
+        .set("anthropic-beta", OAUTH_BETA)
+        .set("Accept", "application/json")
+        .set("User-Agent", RESET_GRANTS_USER_AGENT)
+        .timeout(std::time::Duration::from_secs(10))
+        .call()
+        .map_err(|e| eprintln!("[tokai] claude reset grants skipped: {e}"))
+        .ok()?
+        .into_json()
+        .ok()?;
+    body.get("cedar_ember").filter(|v| v.is_object()).cloned()
+}
+
+/// Counts resets still left on live grants and names the soonest expiry.
+fn summarize_grants(cedar: &Value, now: i64) -> Option<InfoRow> {
+    if cedar.get("eligible").and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
+    let mut count = 0u64;
+    let mut soonest: Option<i64> = None;
+    for grant in cedar.get("grants")?.as_array()? {
+        let left = grant.get("resets_left").and_then(|v| v.as_u64()).unwrap_or(0);
+        let paused = grant.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        let ends = grant
+            .get("ends_at")
+            .and_then(|v| v.as_str())
+            .and_then(parse_iso_to_unix);
+        if left == 0 || paused || ends.is_some_and(|at| at <= now) {
+            continue;
+        }
+        count += left;
+        if let Some(at) = ends {
+            soonest = Some(soonest.map_or(at, |s| s.min(at)));
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    Some(InfoRow {
+        label: "Limit resets".into(),
+        detail: match soonest {
+            Some(at) => format!("{count} · expires in {}", format_resets_in_unix(at)),
+            None => format!("{count} available"),
+        },
+    })
 }
 
 fn oauth_string(root: &Value, field: &str) -> Result<String, ProviderError> {
@@ -95,8 +197,29 @@ fn oauth_string(root: &Value, field: &str) -> Result<String, ProviderError> {
         .ok_or_else(|| ProviderError::Missing(format!("{field} missing")))
 }
 
+/// After a 429, Tokai leaves the usage endpoint alone until this time (unix ms)
+/// and serves the local cache, instead of adding to the pressure.
+static BACKOFF_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const DEFAULT_BACKOFF_SECS: u64 = 300;
+
+fn back_off_until(ms: u64) {
+    BACKOFF_UNTIL_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn backing_off() -> Option<u64> {
+    let until = BACKOFF_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let now = now_unix_ms();
+    (until > now).then(|| (until - now) / 1000)
+}
+
 fn fetch_usage(access_token: &str) -> Result<OauthUsage, ProviderError> {
+    if let Some(secs) = backing_off() {
+        return Err(ProviderError::Io(format!(
+            "oauth usage rate limited; retrying in {secs}s"
+        )));
+    }
     let response = ureq::get(USAGE_URL)
+        .timeout(std::time::Duration::from_secs(10))
         .set("Authorization", &format!("Bearer {access_token}"))
         .set("anthropic-beta", OAUTH_BETA)
         .set("User-Agent", USER_AGENT)
@@ -105,6 +228,15 @@ fn fetch_usage(access_token: &str) -> Result<OauthUsage, ProviderError> {
         .map_err(|e| match e {
             ureq::Error::Status(401, _) | ureq::Error::Status(403, _) => {
                 ProviderError::Auth("oauth usage unauthorized".into())
+            }
+            ureq::Error::Status(429, response) => {
+                let wait_secs = response
+                    .header("retry-after")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(DEFAULT_BACKOFF_SECS)
+                    .clamp(30, 3600);
+                back_off_until(now_unix_ms() + wait_secs * 1000);
+                ProviderError::Io(format!("oauth usage rate limited; retrying in {wait_secs}s"))
             }
             other => ProviderError::Io(format!("oauth usage request failed: {other}")),
         })?;
@@ -140,6 +272,7 @@ fn refresh_access_token(oauth: &mut Value) -> Result<(), ProviderError> {
         .to_string();
 
     let body = ureq::post(TOKEN_URL)
+        .timeout(std::time::Duration::from_secs(10))
         .set("Content-Type", "application/json")
         .set("anthropic-beta", OAUTH_BETA)
         .set("User-Agent", USER_AGENT)
@@ -265,6 +398,7 @@ impl From<UsageWindow> for Window {
 
 #[derive(Debug, Deserialize)]
 struct ExtraUsage {
+    decimal_places: Option<u32>,
     is_enabled: Option<bool>,
     user_disabled: Option<bool>,
     spend_limit_reached: Option<bool>,
@@ -277,13 +411,13 @@ struct ExtraUsage {
 impl ExtraUsage {
     fn into_credits(self) -> Option<ExtraCredits> {
         let used = self.used_credits?;
-        let limit = self.monthly_limit?;
         Some(ExtraCredits {
             is_enabled: self.is_enabled,
             user_disabled: self.user_disabled.unwrap_or(false),
             spend_limit_reached: self.spend_limit_reached.unwrap_or(false),
             used_credits: used,
-            monthly_limit: limit,
+            monthly_limit: self.monthly_limit,
+            decimal_places: self.decimal_places,
             utilization: self.utilization,
             currency: self.currency.unwrap_or_else(|| "USD".into()),
         })
@@ -320,6 +454,25 @@ struct TokenResponse {
 mod tests {
     use super::*;
     use crate::providers::UsageProvider;
+
+    #[test]
+    fn reset_grants_count_only_live_resets() {
+        let now = parse_iso_to_unix("2026-12-07T12:00:00Z").unwrap();
+        let cedar = serde_json::json!({
+            "eligible": true,
+            "grants": [
+                {"resets_left": 0, "paused": false, "ends_at": "2026-12-10T22:00:00+00:00"},
+                {"resets_left": 1, "paused": false, "ends_at": "2027-03-09T07:59:00+00:00"},
+                {"resets_left": 2, "paused": true, "ends_at": "2027-01-01T00:00:00+00:00"},
+                {"resets_left": 1, "paused": false, "ends_at": "2026-12-01T00:00:00+00:00"}
+            ]
+        });
+        let row = summarize_grants(&cedar, now).expect("one live reset");
+        assert_eq!(row.label, "Limit resets");
+        assert!(row.detail.starts_with("1 · expires in "), "{}", row.detail);
+        assert!(summarize_grants(&serde_json::json!({"eligible": false, "grants": []}), now).is_none());
+        assert!(summarize_grants(&serde_json::json!({"eligible": true, "grants": []}), now).is_none());
+    }
 
     #[test]
     fn reads_live_oauth_usage_when_creds_present() {

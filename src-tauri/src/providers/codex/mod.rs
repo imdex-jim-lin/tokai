@@ -67,7 +67,11 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
     let live_err = match (&auth.access_token, expired) {
         (Some(token), false) => match fetch_live(token, auth.account_id.as_deref()) {
             Ok(body) => {
-                let usage = map::usage_from_live(&body, now);
+                let mut usage = map::usage_from_live(&body, now);
+                if let Some(count) = usage.resets_available.filter(|n| *n > 0) {
+                    usage.resets_soonest_expiry =
+                        reset_expiry(token, auth.account_id.as_deref(), count, now_ms);
+                }
                 return Ok(map::bundle_from_codex(
                     &usage,
                     CodexContext {
@@ -209,6 +213,56 @@ fn fetch_live(token: &str, account_id: Option<&str>) -> Result<Value, ProviderEr
     response
         .into_json()
         .map_err(|e| ProviderError::Parse(format!("codex usage json: {e}")))
+}
+
+const RESET_CREDITS_URL: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+const RESET_CREDITS_EVERY_MS: u64 = 60 * 60 * 1000;
+
+/// Refetched hourly, or as soon as the count changes (a reset spent or granted).
+struct ResetExpiryCache {
+    account: String,
+    count: u32,
+    fetched_ms: u64,
+    expiry: Option<i64>,
+}
+
+static RESET_EXPIRY: std::sync::Mutex<Option<ResetExpiryCache>> = std::sync::Mutex::new(None);
+
+fn reset_expiry(token: &str, account_id: Option<&str>, count: u32, now_ms: u64) -> Option<i64> {
+    let account = account_id.unwrap_or("").to_string();
+    if let Ok(guard) = RESET_EXPIRY.lock() {
+        if let Some(c) = guard.as_ref() {
+            if c.account == account && c.count == count && now_ms < c.fetched_ms + RESET_CREDITS_EVERY_MS {
+                return c.expiry;
+            }
+        }
+    }
+    let mut request = ureq::get(RESET_CREDITS_URL)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("User-Agent", USER_AGENT)
+        .set("Accept", "application/json")
+        // The endpoint expects the Codex desktop client's headers.
+        .set("OpenAI-Beta", "codex-1")
+        .set("originator", "Codex Desktop")
+        .timeout(std::time::Duration::from_secs(10));
+    if let Some(id) = account_id {
+        request = request.set("ChatGPT-Account-Id", id);
+    }
+    let expiry = request
+        .call()
+        .map_err(|e| eprintln!("[tokai] codex reset expiries skipped: {e}"))
+        .ok()
+        .and_then(|r| r.into_json::<Value>().ok())
+        .and_then(|list| map::soonest_reset_expiry(&list, count));
+    if let Ok(mut guard) = RESET_EXPIRY.lock() {
+        *guard = Some(ResetExpiryCache {
+            account,
+            count,
+            fetched_ms: now_ms,
+            expiry,
+        });
+    }
+    expiry
 }
 
 /// Newest `rate_limits` object across the most recent session logs, with the

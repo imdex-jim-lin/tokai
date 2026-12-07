@@ -9,7 +9,8 @@
 use crate::providers::claude::account::{resolve_account, AccountSignals};
 use crate::providers::timefmt::format_resets_in;
 use crate::providers::{
-    AccountInfo, Confidence, ModelUsage, PlanMode, ProviderBundle, ProviderUsage, UsageLimit,
+    AccountInfo, Confidence, InfoRow, ModelUsage, PlanMode, ProviderBundle, ProviderUsage,
+    UsageLimit,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -38,9 +39,12 @@ pub struct ExtraCredits {
     /// Credits hit their own monthly cap.
     pub spend_limit_reached: bool,
     pub used_credits: f64,
-    pub monthly_limit: f64,
+    /// None or 0 when spend has no monthly cap.
+    pub monthly_limit: Option<f64>,
     pub utilization: Option<f64>,
     pub currency: String,
+    /// Minor units per major unit, as a power of ten. Absent means cents (2).
+    pub decimal_places: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,7 +103,12 @@ pub fn bundle_from_windows(
     let tier = identity.tier.clone();
     let plan_label = identity.plan_label.clone();
 
-    let (extra_pct, extra_detail, credits_offered) = map_extra(windows.extra.as_ref());
+    let extra = map_extra(windows.extra.as_ref());
+    let (extra_pct, extra_detail, credits_offered) =
+        (extra.percent, extra.detail.clone(), extra.percent.is_some());
+    // Enterprise is billed by what it spends, so its extra usage is the bill itself.
+    let enterprise = matches!(identity.mode, crate::providers::AccountMode::Enterprise);
+    let spend_label = if enterprise { "Spend" } else { "Extra Credits" };
     // A wallet that is switched off or already spent cannot carry the user past
     // a plan limit, even though its meter still shows.
     let credits_usable = credits_offered
@@ -166,12 +175,41 @@ pub fn bundle_from_windows(
             detail: None,
         });
     }
+    for (name, bucket) in [
+        ("Fable", &fable_bucket),
+        ("Opus", &opus_bucket),
+        ("Sonnet", &sonnet_bucket),
+        ("Design", &design_bucket),
+    ] {
+        if let Some(b) = bucket {
+            limits.push(UsageLimit {
+                label: format!("{name} weekly"),
+                used_percent: normalize_pct(b.utilization),
+                resets_in: reset_label(b.resets_at.as_deref()),
+                detail: None,
+            });
+        }
+    }
     if let Some(p) = extra_pct {
         limits.push(UsageLimit {
-            label: "Extra Credits".into(),
+            label: spend_label.into(),
             used_percent: p.min(100),
             resets_in: "monthly".into(),
-            detail: None,
+            detail: extra_detail.clone(),
+        });
+    }
+
+    let mut info = Vec::new();
+    if let Some(spent) = &extra.uncapped_spent {
+        info.push(InfoRow {
+            label: if enterprise { "Spend".into() } else { "Extra usage spent".into() },
+            detail: format!("{spent} this month"),
+        });
+    }
+    if let Some(detail) = &api_detail {
+        info.push(InfoRow {
+            label: "API".into(),
+            detail: detail.clone(),
         });
     }
 
@@ -209,7 +247,7 @@ pub fn bundle_from_windows(
             limits,
             note: String::new(),
             hero_label: None,
-            info: Vec::new(),
+            info,
             confidence: Confidence::High,
         },
         models,
@@ -330,31 +368,50 @@ fn pick_bucket(scoped: Option<&Bucket>, flat: Option<&Window>) -> Option<Bucket>
     })
 }
 
-/// Mirrors Claude Monitor `mapExtraUsage`: amounts are minor units (cents).
-fn map_extra(extra: Option<&ExtraCredits>) -> (Option<u32>, Option<String>, bool) {
+#[derive(Default)]
+struct ExtraView {
+    /// Percent of the monthly cap. None when there is no cap.
+    percent: Option<u32>,
+    /// "$312.06 / $400.00".
+    detail: Option<String>,
+    /// Spend with no cap to measure against, e.g. "$41.20".
+    uncapped_spent: Option<String>,
+}
+
+/// Amounts are minor units; `decimal_places` says how many (cents when absent).
+/// A wallet the user switched off shows nothing: it cannot pay for anything.
+fn map_extra(extra: Option<&ExtraCredits>) -> ExtraView {
     let Some(extra) = extra else {
-        return (None, None, false);
+        return ExtraView::default();
     };
-    if !(extra.monthly_limit > 0.0) {
-        return (None, None, false);
+    if extra.is_enabled == Some(false) || extra.user_disabled {
+        return ExtraView::default();
     }
-    let used_major = extra.used_credits / 100.0;
-    let limit_major = extra.monthly_limit / 100.0;
-    let raw_pct = extra
-        .utilization
-        .unwrap_or_else(|| (extra.used_credits / extra.monthly_limit) * 100.0);
-    let pct = raw_pct.round().clamp(0.0, 9999.0) as u32;
+    let minor = 10f64.powi(extra.decimal_places.unwrap_or(2).min(6) as i32);
     let currency = if extra.currency.is_empty() {
         "USD"
     } else {
         extra.currency.as_str()
     };
-    let detail = Some(format!(
-        "{} / {}",
-        format_money(used_major, currency),
-        format_money(limit_major, currency)
-    ));
-    (Some(pct), detail, true)
+    let used_major = extra.used_credits / minor;
+    let Some(limit) = extra.monthly_limit.filter(|l| *l > 0.0) else {
+        return ExtraView {
+            uncapped_spent: (used_major > 0.0).then(|| format_money(used_major, currency)),
+            ..Default::default()
+        };
+    };
+    let raw_pct = extra
+        .utilization
+        .unwrap_or_else(|| (extra.used_credits / limit) * 100.0);
+    ExtraView {
+        percent: Some(raw_pct.round().clamp(0.0, 9999.0) as u32),
+        detail: Some(format!(
+            "{} / {}",
+            format_money(used_major, currency),
+            format_money(limit / minor, currency)
+        )),
+        uncapped_spent: None,
+    }
 }
 
 fn format_money(major: f64, currency: &str) -> String {
@@ -437,9 +494,10 @@ mod tests {
                 user_disabled: false,
                 spend_limit_reached: false,
                 used_credits: 30881.0,
-                monthly_limit: 40000.0,
+                monthly_limit: Some(40000.0),
                 utilization: Some(77.2025),
                 currency: "USD".into(),
+                decimal_places: None,
             }),
             limits: vec![
                 LimitRow {
@@ -515,9 +573,10 @@ mod tests {
                 user_disabled: false,
                 spend_limit_reached: false,
                 used_credits: 62.0,
-                monthly_limit: 100.0,
+                monthly_limit: Some(100.0),
                 utilization: None,
                 currency: "EUR".into(),
+                decimal_places: None,
             }),
             limits: vec![
                 LimitRow {
@@ -575,9 +634,10 @@ mod tests {
             user_disabled: false,
             spend_limit_reached: false,
             used_credits: used,
-            monthly_limit: limit,
+            monthly_limit: Some(limit),
             utilization: None,
             currency: "USD".into(),
+            decimal_places: None,
         }
     }
 
@@ -638,7 +698,6 @@ mod tests {
             };
             let bundle = bundle_from_windows(windows, "max", Some("default_claude_max_20x"), &AccountSignals::default(), "t", None);
             assert_eq!(bundle.account.plan_mode, PlanMode::LimitHit);
-            assert!(bundle.extra_used_percent.is_some(), "credit meter still shows");
             let snap = snapshot_of(bundle);
             assert_eq!(snap.kpis.primary_label, "Weekly · all models");
         }

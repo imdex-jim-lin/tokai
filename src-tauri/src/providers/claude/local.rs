@@ -320,6 +320,7 @@ impl From<UsageWindow> for Window {
 
 #[derive(Debug, Deserialize)]
 struct ExtraUsageLocal {
+    decimal_places: Option<u32>,
     is_enabled: Option<bool>,
     user_disabled: Option<bool>,
     spend_limit_reached: Option<bool>,
@@ -332,13 +333,13 @@ struct ExtraUsageLocal {
 impl ExtraUsageLocal {
     fn into_credits(self) -> Option<ExtraCredits> {
         let used = self.used_credits?;
-        let limit = self.monthly_limit?;
         Some(ExtraCredits {
             is_enabled: self.is_enabled,
             user_disabled: self.user_disabled.unwrap_or(false),
             spend_limit_reached: self.spend_limit_reached.unwrap_or(false),
             used_credits: used,
-            monthly_limit: limit,
+            monthly_limit: self.monthly_limit,
+            decimal_places: self.decimal_places,
             utilization: self.utilization,
             currency: self.currency.unwrap_or_else(|| "USD".into()),
         })

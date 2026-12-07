@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use crate::providers::timefmt::{format_resets_in_unix, format_resets_in_unix_ms, parse_iso_to_unix};
+use crate::providers::InfoRow;
 use crate::providers::{
     AccountInfo, AccountMode, Confidence, IndividualTier, PlanMode, ProviderBundle, ProviderUsage,
     UsageLimit,
@@ -56,13 +57,20 @@ pub fn bundle_from_cursor(
             limits.push(limit);
         }
     }
-    if let Some((percent, detail)) = on_demand(period.get("spendLimitUsage")) {
-        limits.push(UsageLimit {
-            label: "On-demand".into(),
+    let mut info = Vec::new();
+    match on_demand(period.get("spendLimitUsage")) {
+        Some(OnDemand::Capped { percent, detail, pooled }) => limits.push(UsageLimit {
+            // A pooled limit is the team's wallet, not this seat's.
+            label: if pooled { "Team spend" } else { "On-demand" }.into(),
             used_percent: percent,
             resets_in: resets.clone(),
             detail: Some(detail),
-        });
+        }),
+        Some(OnDemand::Uncapped { spent }) => info.push(InfoRow {
+            label: "On-demand spent".into(),
+            detail: format!("{spent} this cycle"),
+        }),
+        None => {}
     }
     if let Some(limit) = grok_bot_weekly(grok_bot) {
         limits.push(limit);
@@ -70,7 +78,11 @@ pub fn bundle_from_cursor(
     if !limits.iter().any(|limit| PLAN_LABELS.contains(&limit.label.as_str())) {
         limits.splice(0..0, summary_plan_limits(summary, &resets));
     }
-    if !limits.iter().any(|limit| limit.label == "On-demand") {
+    let has_on_demand = limits
+        .iter()
+        .any(|limit| limit.label == "On-demand" || limit.label == "Team spend")
+        || !info.is_empty();
+    if !has_on_demand {
         if let Some((percent, detail)) = summary_on_demand(summary) {
             let resets = resets_for(&limits);
             limits.push(UsageLimit {
@@ -110,7 +122,7 @@ pub fn bundle_from_cursor(
             limits,
             note: String::new(),
             hero_label,
-            info: Vec::new(),
+            info,
             confidence: confidence.clone(),
         },
         models: Vec::new(),
@@ -369,21 +381,93 @@ fn grok_bot_weekly(sand: &Value) -> Option<UsageLimit> {
     })
 }
 
-fn on_demand(spend: Option<&Value>) -> Option<(u32, String)> {
+enum OnDemand {
+    Capped { percent: u32, detail: String, pooled: bool },
+    /// Spend with no limit set: a value, never a bar.
+    Uncapped { spent: String },
+}
+
+fn on_demand(spend: Option<&Value>) -> Option<OnDemand> {
     let spend = spend?;
-    let (used_key, limit_key) = if json_f64(spend, "pooledLimit").unwrap_or(0.0) > 0.0 {
-        ("pooledUsed", "pooledLimit")
-    } else if json_f64(spend, "individualLimit").unwrap_or(0.0) > 0.0 {
-        ("individualUsed", "individualLimit")
+    let (used_key, limit_key, pooled) = if json_f64(spend, "individualLimit").unwrap_or(0.0) > 0.0 {
+        ("individualUsed", "individualLimit", false)
+    } else if json_f64(spend, "pooledLimit").unwrap_or(0.0) > 0.0 {
+        ("pooledUsed", "pooledLimit", true)
     } else {
-        return None;
+        let spent = ["individualUsed", "totalSpend", "pooledUsed"]
+            .iter()
+            .filter_map(|key| json_f64(spend, key))
+            .find(|cents| *cents > 0.0)?;
+        return Some(OnDemand::Uncapped { spent: money(spent) });
     };
     let limit = json_f64(spend, limit_key)?;
-    if limit <= 0.0 {
-        return None;
-    }
     let used = json_f64(spend, used_key).unwrap_or(0.0);
-    Some((cap_percent(used / limit * 100.0), format!("{} / {}", money(used), money(limit))))
+    Some(OnDemand::Capped {
+        percent: cap_percent(used / limit * 100.0),
+        detail: format!("{} / {}", money(used), money(limit)),
+        pooled,
+    })
+}
+
+/// Plan facts from cursor.com's Stripe view and the credit-grant balance:
+/// credits left, a pending cancellation, a failed payment. Missing pieces
+/// (signed-out cookie, network) add nothing.
+pub fn apply_billing(bundle: &mut ProviderBundle, stripe: &Value, grants: &Value, now: i64) {
+    let mut rows = Vec::new();
+
+    let grant_cents = if grants.get("hasCreditGrants").and_then(|v| v.as_bool()) == Some(true) {
+        let total = json_f64(grants, "totalCents").unwrap_or(0.0);
+        let used = json_f64(grants, "usedCents").unwrap_or(0.0);
+        (total - used).max(0.0)
+    } else {
+        0.0
+    };
+    // Stripe keeps account credit as a negative customer balance.
+    let stripe_cents = json_f64(stripe, "customerBalance")
+        .filter(|b| *b < 0.0)
+        .map(f64::abs)
+        .unwrap_or(0.0);
+    if grant_cents + stripe_cents > 0.0 {
+        rows.push(InfoRow {
+            label: "Credits".into(),
+            detail: money(grant_cents + stripe_cents),
+        });
+    }
+
+    if let Some(at) = stripe
+        .get("pendingCancellationDate")
+        .and_then(|v| match v {
+            Value::String(s) => parse_iso_to_unix(s).or_else(|| s.parse::<i64>().ok().map(|n| to_unix_ms(n) / 1000)),
+            Value::Number(n) => n.as_i64().map(|n| to_unix_ms(n) / 1000),
+            _ => None,
+        })
+        .filter(|at| *at > now)
+    {
+        rows.push(InfoRow {
+            label: "Plan ends".into(),
+            detail: format!("in {} (cancelled)", format_resets_in_unix(at)),
+        });
+    }
+    if stripe.get("lastPaymentFailed").and_then(|v| v.as_bool()) == Some(true) {
+        rows.push(InfoRow {
+            label: "Payment".into(),
+            detail: "Last payment failed".into(),
+        });
+    }
+    bundle.provider.info.extend(rows);
+}
+
+/// Words that mark a team seat in the Stripe view, added to the membership
+/// before the seat is resolved.
+pub fn stripe_seat_words(stripe: &Value) -> String {
+    if stripe.get("isTeamMember").and_then(|v| v.as_bool()) != Some(true) {
+        return String::new();
+    }
+    let kind = stripe
+        .get("teamMembershipType")
+        .and_then(|v| v.as_str())
+        .unwrap_or("team");
+    format!("team {kind}")
 }
 
 fn json_percent(value: &Value, key: &str) -> Option<u32> {
@@ -494,8 +578,8 @@ mod tests {
             .provider
             .limits
             .iter()
-            .find(|limit| limit.label == "On-demand")
-            .expect("pooled on-demand");
+            .find(|limit| limit.label == "Team spend")
+            .expect("pooled team spend");
         assert_eq!(on_demand.used_percent, 25);
         assert_eq!(on_demand.detail.as_deref(), Some("$125.00 / $500.00"));
     }
@@ -629,7 +713,7 @@ mod tests {
         });
         let bundle = bundle_from_cursor("team", &plan_named("Team"), &period, &Value::Null, &Value::Null, None);
         let labels: Vec<_> = bundle.provider.limits.iter().map(|l| l.label.as_str()).collect();
-        assert_eq!(labels, vec!["Included", "On-demand"]);
+        assert_eq!(labels, vec!["Included", "Team spend"]);
         let included = &bundle.provider.limits[0];
         assert_eq!(included.used_percent, 10);
         assert_eq!(included.detail.as_deref(), Some("$2.08 / $20.00"));
@@ -683,6 +767,46 @@ mod tests {
             let bundle = bundle_from_cursor("ultra", &plan_named("Ultra"), &json!({}), &sand, &Value::Null, None);
             assert!(bundle.provider.limits.iter().all(|l| l.label != "Grok Bot weekly"));
         }
+    }
+
+    #[test]
+    fn uncapped_on_demand_spend_is_a_value() {
+        let period = json!({
+            "planUsage": {"autoPercentUsed": 1, "apiPercentUsed": 2},
+            "spendLimitUsage": {"individualUsed": 4120, "limitType": "user"}
+        });
+        let bundle = bundle_from_cursor("pro", &plan_named("Pro"), &period, &Value::Null, &Value::Null, None);
+        assert!(bundle.provider.limits.iter().all(|l| l.label != "On-demand"));
+        assert_eq!(bundle.provider.info, vec![InfoRow { label: "On-demand spent".into(), detail: "$41.20 this cycle".into() }]);
+    }
+
+    #[test]
+    fn billing_adds_credits_cancellation_and_payment_trouble() {
+        let mut bundle = bundle_from_cursor("ultra", &plan_named("Ultra"), &json!({}), &Value::Null, &Value::Null, None);
+        let now = 1_796_666_262;
+        apply_billing(
+            &mut bundle,
+            &json!({"customerBalance": -1500, "pendingCancellationDate": "2026-12-20T00:00:00Z", "lastPaymentFailed": true}),
+            &json!({"hasCreditGrants": true, "totalCents": 5000, "usedCents": 1000}),
+            now,
+        );
+        let labels: Vec<_> = bundle.provider.info.iter().map(|r| (r.label.as_str(), r.detail.as_str())).collect();
+        assert_eq!(labels[0], ("Credits", "$55.00"));
+        assert_eq!(labels[1].0, "Plan ends");
+        assert!(labels[1].1.ends_with("(cancelled)"));
+        assert_eq!(labels[2], ("Payment", "Last payment failed"));
+
+        let mut quiet = bundle_from_cursor("ultra", &plan_named("Ultra"), &json!({}), &Value::Null, &Value::Null, None);
+        apply_billing(&mut quiet, &json!({"customerBalance": 0, "lastPaymentFailed": false}), &json!({}), now);
+        assert!(quiet.provider.info.is_empty());
+    }
+
+    #[test]
+    fn stripe_team_flag_makes_a_team_seat() {
+        let words = stripe_seat_words(&json!({"isTeamMember": true, "teamMembershipType": "enterprise"}));
+        let bundle = bundle_from_cursor(&format!("pro {words}"), &plan_named("Pro"), &json!({}), &Value::Null, &Value::Null, None);
+        assert_eq!(bundle.provider.account_type, "Enterprise");
+        assert_eq!(stripe_seat_words(&json!({"isTeamMember": false})), "");
     }
 }
 

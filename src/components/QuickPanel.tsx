@@ -3,6 +3,7 @@ import type { SourceId, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
 import { fitPanelHeight, setPanelPinned, startWindowDrag } from "../lib/windowMode";
 import ProgressBar from "./ProgressBar";
+import UsageCards from "./UsageCards";
 import {
   ChartIcon,
   ClaudeIcon,
@@ -59,29 +60,11 @@ const PROVIDER_COPY: Record<ProviderTab, { name: string; signIn: string; empty: 
 
 type ProviderSource = Exclude<SourceId, "all">;
 
-/** Order the All tab lists providers in, and breaks ties for the ring. */
-const PROVIDER_ORDER: ProviderSource[] = ["claude", "codex", "cursor"];
-
 const PROVIDER_NAMES: Record<ProviderSource, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
 };
-
-/** One provider's tightest limit, as the All tab shows it. */
-type ProviderSummary = {
-  source: ProviderSource;
-  name: string;
-  /** Plan badge text, or null when the provider has no seat to describe. */
-  plan: string | null;
-  /** Null when the provider reported no usable limit. */
-  hero: { label: string; used: number; resets: string; detail: string | null } | null;
-};
-
-/** "Weekly · all models" -> "Weekly". */
-function shortLimitLabel(label: string): string {
-  return label.split(" · ")[0];
-}
 
 function isProviderTab(id: SourceId): id is ProviderTab {
   return id === "codex" || id === "cursor";
@@ -131,55 +114,13 @@ export default function QuickPanel(props: QuickPanelProps) {
     );
   };
 
+  /** Enterprise is billed by what it spends, so its extra usage is the bill. */
+  const spendLabel = () =>
+    props.snapshot.account.mode === "enterprise" ? "Spend" : "Extra Credits";
+
   const providerFor = (id: SourceId) =>
     props.snapshot.providers.find((provider) => provider.source === id);
   const tabProvider = () => providerFor(source());
-
-  /** Each provider's tightest limit. Empty while the first snapshot loads. */
-  const summaries = createMemo((): ProviderSummary[] => {
-    if (props.snapshot.providers.length === 0) return [];
-    return PROVIDER_ORDER.map((id): ProviderSummary => {
-      const name = PROVIDER_NAMES[id];
-      if (id === "claude") {
-        const k = props.snapshot.kpis;
-        const ident = claudeIdentity();
-        return {
-          source: id,
-          name,
-          plan: ident.option ?? ident.type ?? (ident.hasApi ? "API" : null),
-          hero: limitsMissing()
-            ? null
-            : {
-                label: k.primaryLabel,
-                used: k.primaryUsedPercent,
-                resets: k.primaryResetsIn,
-                detail: null,
-              },
-        };
-      }
-      const provider = providerFor(id);
-      const limits = provider?.limits ?? [];
-      const heroLabel = provider?.heroLabel ?? cursorHeroLabel(limits);
-      const hero = limits.find((limit) => limit.label === heroLabel);
-      return {
-        source: id,
-        name,
-        plan: provider?.accountType ? provider.plan || provider.accountType : null,
-        hero: hero
-          ? { label: hero.label, used: hero.usedPercent, resets: hero.resetsIn, detail: null }
-          : null,
-      };
-    });
-  });
-
-  /** The All ring: the single limit closest to its cap, never a blend. */
-  const allHero = createMemo(() =>
-    summaries().reduce<ProviderSummary | null>((best, summary) => {
-      if (!summary.hero) return best;
-      if (!best?.hero || summary.hero.used > best.hero.used) return summary;
-      return best;
-    }, null),
-  );
 
   /** Claude Monitor-shaped meter list, in Tokai row layout. */
   const meters = createMemo(() => {
@@ -196,38 +137,6 @@ export default function QuickPanel(props: QuickPanelProps) {
       /** Clicking the row opens this tab. */
       tab?: SourceId;
     }[] = [];
-
-    if (selected === "all") {
-      const ring = allHero();
-      // Tightest first, like the ring; providers with no data go last.
-      const ordered = [...summaries()].sort(
-        (a, b) => (b.hero?.used ?? -1) - (a.hero?.used ?? -1),
-      );
-      for (const summary of ordered) {
-        if (summary.source === ring?.source) continue;
-        if (!summary.hero) {
-          rows.push({
-            id: `all-${summary.source}`,
-            label: summary.name,
-            usedPercent: null,
-            detail: "Unavailable",
-            source: summary.source,
-            info: true,
-            tab: summary.source,
-          });
-          continue;
-        }
-        rows.push({
-          id: `all-${summary.source}`,
-          label: `${summary.name} · ${shortLimitLabel(summary.hero.label)}`,
-          usedPercent: summary.hero.used,
-          detail: summary.hero.detail ?? resetCaption(summary.hero.resets),
-          source: summary.source,
-          tab: summary.source,
-        });
-      }
-      return rows;
-    }
 
     if (isProviderTab(selected)) {
       const provider = tabProvider();
@@ -273,7 +182,7 @@ export default function QuickPanel(props: QuickPanelProps) {
       if (k.extraUsedPercent != null && hero !== "Extra Credits") {
         rows.push({
           id: "extra",
-          label: "Extra Credits",
+          label: spendLabel(),
           usedPercent: Math.min(100, k.extraUsedPercent),
           detail: k.extraDetail,
           source: "claude",
@@ -313,6 +222,21 @@ export default function QuickPanel(props: QuickPanelProps) {
       });
     }
 
+    if (selected === "claude") {
+      const claude = providerFor("claude");
+      for (const info of claude?.info ?? []) {
+        if (info.label === "API") continue; // drawn below with its own row
+        rows.push({
+          id: `claude-info-${info.label}`,
+          label: info.label,
+          usedPercent: null,
+          detail: info.detail,
+          source: "claude",
+          info: true,
+        });
+      }
+    }
+
     if (selected === "claude" && props.snapshot.account.pockets.includes("api")) {
       rows.push({
         id: "api",
@@ -328,42 +252,15 @@ export default function QuickPanel(props: QuickPanelProps) {
 
   const shown = createMemo(() => {
     const selected = source();
-    if (selected === "all") {
-      const ring = allHero();
-      if (!ring?.hero) {
-        return {
-          label: "",
-          used: 0,
-          resets: "n/a",
-          detail: null as string | null,
-          missing: true,
-          missingNote:
-            props.snapshot.providers.length === 0
-              ? props.snapshot.account.planModeNote // still loading, or the whole refresh failed
-              : "No provider reported usage yet. Open a tab for details.",
-          provider: null as string | null,
-        };
-      }
-      return {
-        label: ring.hero.label,
-        used: ring.hero.used,
-        resets: ring.hero.resets,
-        detail: null,
-        missing: false,
-        missingNote: "",
-        provider: ring.name,
-      };
-    }
     if (!isProviderTab(selected)) {
       const k = props.snapshot.kpis;
       return {
-        label: k.primaryLabel,
+        label: k.primaryLabel === "Extra Credits" ? spendLabel() : k.primaryLabel,
         used: k.primaryUsedPercent,
         resets: k.primaryResetsIn,
         detail: k.primaryLabel === "Extra Credits" ? k.extraDetail : null,
         missing: limitsMissing(),
         missingNote: props.snapshot.account.planModeNote,
-        provider: null,
       };
     }
     const copy = PROVIDER_COPY[selected];
@@ -386,7 +283,6 @@ export default function QuickPanel(props: QuickPanelProps) {
           : provider.confidence === "unavailable" && !provider.accountType
             ? `${copy.name} usage is not available. ${reason ?? ""}`.trim()
             : reason || copy.empty,
-        provider: null,
       };
     }
     return {
@@ -396,16 +292,12 @@ export default function QuickPanel(props: QuickPanelProps) {
       detail: hero.detail ?? null,
       missing: false,
       missingNote: "",
-      provider: null,
     };
   });
 
   const heroTitle = createMemo(() => {
-    const { label, provider } = shown();
-    const [title, rest] = label.split(" · ");
-    // On All the qualifier names the provider: "Claude · all models".
-    const parts = [provider, rest].filter(Boolean);
-    return { title, qualifier: parts.length ? parts.join(" · ") : null };
+    const [title, qualifier] = shown().label.split(" · ");
+    return { title, qualifier: qualifier ?? null };
   });
 
   const primary = () => shown().used;
@@ -428,13 +320,6 @@ export default function QuickPanel(props: QuickPanelProps) {
     }
     return claudeIdentity();
   });
-
-  /** Plan badges for the All tab, one per provider with a seat. */
-  const allChips = createMemo(() =>
-    summaries()
-      .filter((summary) => summary.plan)
-      .map((summary) => ({ source: summary.source, name: summary.name, plan: summary.plan! })),
-  );
 
   function claudeIdentity(): { type: string | null; option: string | null; hasApi: boolean } {
     const label = props.snapshot.account.planLabel;
@@ -630,131 +515,130 @@ export default function QuickPanel(props: QuickPanelProps) {
         </For>
       </div>
 
-      <section class="panel__hero">
-        <div class="panel__account">
-          <div class="panel__account-row">
-            <div class="panel__identity">
-              <For each={source() === "all" ? allChips() : []}>
-                {(chip) => (
-                  <button
-                    type="button"
-                    class={`panel__badge panel__badge--chip panel__badge--${chip.source === "claude" ? "plan" : chip.source}`}
-                    title={`${chip.name} ${chip.plan}: open the ${chip.name} tab`}
-                    onClick={() => setSource(chip.source)}
+      <Show
+        when={source() !== "all"}
+        fallback={
+          <UsageCards
+            snapshot={props.snapshot}
+            claudeIdentity={claudeIdentity()}
+            claudeNote={props.snapshot.account.planModeNote}
+            onOpen={setSource}
+          />
+        }
+      >
+        <section class="panel__hero">
+          <div class="panel__account">
+            <div class="panel__account-row">
+              <div class="panel__identity">
+                <Show when={identity().type && identity().option}>
+                  <span class="panel__identity-type">{identity().type}</span>
+                </Show>
+                <Show when={identity().option}>
+                  <span
+                    class={`panel__badge ${isProviderTab(source()) ? `panel__badge--${source()}` : "panel__badge--plan"}`}
                   >
-                    <ModelMark source={chip.source} />
-                    {chip.plan}
-                  </button>
-                )}
-              </For>
-              <Show when={identity().type && identity().option}>
-                <span class="panel__identity-type">{identity().type}</span>
-              </Show>
-              <Show when={identity().option}>
-                <span
-                  class={`panel__badge ${isProviderTab(source()) ? `panel__badge--${source()}` : "panel__badge--plan"}`}
-                >
-                  {identity().option}
-                </span>
-              </Show>
-              <Show when={identity().type && !identity().option}>
-                <span
-                  class={`panel__badge ${identity().type === "API" ? "panel__badge--api" : "panel__badge--type"}`}
-                >
-                  {identity().type}
-                </span>
-              </Show>
-              <Show when={identity().hasApi}>
-                <span class="panel__badge panel__badge--api">API</span>
-              </Show>
+                    {identity().option}
+                  </span>
+                </Show>
+                <Show when={identity().type && !identity().option}>
+                  <span
+                    class={`panel__badge ${identity().type === "API" ? "panel__badge--api" : "panel__badge--type"}`}
+                  >
+                    {identity().type}
+                  </span>
+                </Show>
+                <Show when={identity().hasApi}>
+                  <span class="panel__badge panel__badge--api">API</span>
+                </Show>
+              </div>
+              <span class="panel__app-version">v0.0.1</span>
             </div>
-            <span class="panel__app-version">v0.0.1</span>
           </div>
-        </div>
 
-        <Show
-          when={!shown().missing}
-          fallback={<p class="panel__empty">{shown().missingNote}</p>}
-        >
-        <div class="panel__hero-top">
-          <div class="ring-mini" aria-hidden="true">
-            <svg class="ring-mini__svg" viewBox="0 0 74 74">
-              <circle class="ring-mini__track" cx="37" cy="37" r={radius} />
-              <circle
-                class="ring-mini__value"
-                cx="37"
-                cy="37"
-                r={radius}
-                stroke={usageTone(primary())}
-                stroke-dasharray={`${circumference}`}
-                stroke-dashoffset={`${offset()}`}
-              />
-            </svg>
-            <div class="ring-mini__center" style={{ color: usageTone(primary()) }}>
-              {primary()}%
+          <Show
+            when={!shown().missing}
+            fallback={<p class="panel__empty">{shown().missingNote}</p>}
+          >
+          <div class="panel__hero-top">
+            <div class="ring-mini" aria-hidden="true">
+              <svg class="ring-mini__svg" viewBox="0 0 74 74">
+                <circle class="ring-mini__track" cx="37" cy="37" r={radius} />
+                <circle
+                  class="ring-mini__value"
+                  cx="37"
+                  cy="37"
+                  r={radius}
+                  stroke={usageTone(primary())}
+                  stroke-dasharray={`${circumference}`}
+                  stroke-dashoffset={`${offset()}`}
+                />
+              </svg>
+              <div class="ring-mini__center" style={{ color: usageTone(primary()) }}>
+                {primary()}%
+              </div>
             </div>
-          </div>
-          <div class="panel__hero-copy">
-            <div class="panel__hero-title">{heroTitle().title}</div>
-            <Show when={heroTitle().qualifier}>
-              <div class="panel__hero-qualifier">{heroTitle().qualifier}</div>
+            <div class="panel__hero-copy">
+              <div class="panel__hero-title">{heroTitle().title}</div>
+              <Show when={heroTitle().qualifier}>
+                <div class="panel__hero-qualifier">{heroTitle().qualifier}</div>
+              </Show>
+              <div class="panel__hero-sub">{primarySub()}</div>
+            </div>
+            <Show when={shown().resets !== "n/a" && shown().resets !== "unknown"}>
+              <div class="panel__hero-reset">Reset in {shown().resets}</div>
             </Show>
-            <div class="panel__hero-sub">{primarySub()}</div>
           </div>
-          <Show when={shown().resets !== "n/a" && shown().resets !== "unknown"}>
-            <div class="panel__hero-reset">Reset in {shown().resets}</div>
           </Show>
-        </div>
-        </Show>
 
-      </section>
+        </section>
 
-      <div class="panel__models" data-no-drag>
-        <For each={meters()}>
-          {(meter) => (
-            <Show
-              when={!meter.info}
-              fallback={
+        <div class="panel__models" data-no-drag>
+          <For each={meters()}>
+            {(meter) => (
+              <Show
+                when={!meter.info}
+                fallback={
+                  <div
+                    class={`model-row model-row--meter model-row--info${meter.tab ? " model-row--link" : ""}`}
+                    role={meter.tab ? "button" : undefined}
+                    tabIndex={meter.tab ? 0 : undefined}
+                    onClick={() => meter.tab && setSource(meter.tab)}
+                    onKeyDown={(e) => meter.tab && (e.key === "Enter" || e.key === " ") && setSource(meter.tab)}
+                  >
+                    <ModelMark source={meter.source} />
+                    <span class="model-row__name">{meter.label}</span>
+                    <span class="model-row__value">{meter.detail}</span>
+                  </div>
+                }
+              >
                 <div
-                  class={`model-row model-row--meter model-row--info${meter.tab ? " model-row--link" : ""}`}
+                  class={`model-row model-row--meter${meter.tab ? " model-row--link" : ""}`}
                   role={meter.tab ? "button" : undefined}
                   tabIndex={meter.tab ? 0 : undefined}
+                  title={meter.tab ? `Open the ${PROVIDER_NAMES[meter.source]} tab` : undefined}
                   onClick={() => meter.tab && setSource(meter.tab)}
                   onKeyDown={(e) => meter.tab && (e.key === "Enter" || e.key === " ") && setSource(meter.tab)}
                 >
                   <ModelMark source={meter.source} />
-                  <span class="model-row__name">{meter.label}</span>
-                  <span class="model-row__value">{meter.detail}</span>
+                  <div class="model-row__copy">
+                    <span class="model-row__name">{meter.label}</span>
+                    <Show when={meter.detail}>
+                      <span class="model-row__detail">{meter.detail}</span>
+                    </Show>
+                  </div>
+                  <ProgressBar
+                    usedPercent={meter.usedPercent ?? 0}
+                    tone={meter.usedPercent == null ? "muted" : "semantic"}
+                  />
+                  <span class="model-row__pct">
+                    {meter.usedPercent == null ? "–" : `${meter.usedPercent}%`}
+                  </span>
                 </div>
-              }
-            >
-              <div
-                class={`model-row model-row--meter${meter.tab ? " model-row--link" : ""}`}
-                role={meter.tab ? "button" : undefined}
-                tabIndex={meter.tab ? 0 : undefined}
-                title={meter.tab ? `Open the ${PROVIDER_NAMES[meter.source]} tab` : undefined}
-                onClick={() => meter.tab && setSource(meter.tab)}
-                onKeyDown={(e) => meter.tab && (e.key === "Enter" || e.key === " ") && setSource(meter.tab)}
-              >
-                <ModelMark source={meter.source} />
-                <div class="model-row__copy">
-                  <span class="model-row__name">{meter.label}</span>
-                  <Show when={meter.detail}>
-                    <span class="model-row__detail">{meter.detail}</span>
-                  </Show>
-                </div>
-                <ProgressBar
-                  usedPercent={meter.usedPercent ?? 0}
-                  tone={meter.usedPercent == null ? "muted" : "semantic"}
-                />
-                <span class="model-row__pct">
-                  {meter.usedPercent == null ? "–" : `${meter.usedPercent}%`}
-                </span>
-              </div>
-            </Show>
-          )}
-        </For>
-      </div>
+              </Show>
+            )}
+          </For>
+        </div>
+      </Show>
 
       <footer class="panel__footer">
         <button class="panel__analytics" type="button" onClick={props.onOpenAnalytics}>

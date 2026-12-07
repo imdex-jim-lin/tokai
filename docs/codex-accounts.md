@@ -8,10 +8,14 @@ Codex signs in with ChatGPT, so the account type comes from the ChatGPT plan (`p
 
 | ChatGPT plan | Account type | Option badge |
 | --- | --- | --- |
-| `free`, `go`, `plus`, `pro` | Personal | Free, Go, Plus, Pro |
-| `team`, `business` | Team | none (badge reads `Team`) |
-| `enterprise` | Enterprise | none |
-| `edu` | Enterprise | Edu |
+| `free`, `go`, `plus` | Personal | Free, Go, Plus |
+| `prolite`, `pro`, `promax` | Personal | Pro 100, Pro 200, Pro 500 |
+| `team`, `business`, `sci` | Team | none (badge reads `Team`) |
+| `self_serve_business_prolite`, `sci_plus` | Team | Premium |
+| `self_serve_business_usage_based` | Team | Usage-based |
+| `enterprise`, `ent26` | Enterprise | none |
+| `enterprise_cbp_*` | Enterprise | Usage-based |
+| `edu`, `edu_plus`, `edu_pro` | Enterprise | Edu, Edu Plus, Edu Pro |
 | API key login (`auth_mode: apikey`) | API | none (purple `API` badge) |
 
 An OpenAI API key stored beside a ChatGPT sign-in (`OPENAI_API_KEY` in `auth.json`) adds a separate **API** badge and an **API** row. Its spend is never mixed into the plan windows.
@@ -24,8 +28,11 @@ An OpenAI API key stored beside a ChatGPT sign-in (`OPENAI_API_KEY` in `auth.jso
 | **Weekly limit** | `rate_limit.secondary_window` | |
 | **Code review** | `code_review_rate_limit` | Only when the plan has one |
 | **<Model> · <window>** | `additional_rate_limits[]` | Per-model or per-feature caps |
-| **Credits** | `credits` | A balance, never a bar: credits have no cap to measure against |
-| **Limit resets** | `rate_limit_reset_credits.available_count` | Dashboard "Usage limit resets". Count only; expiry dates are not in this payload. Hidden at 0 |
+| **Credit limit** | `spend_control.individual_limit` | A credit cap the workspace sets on the member: `300 / 1000 credits`, with its reset |
+| **Credits** | `credits` | A balance, never a bar: `125 credits · $5.00` (ChatGPT sells credits at 4¢) |
+| **Limit resets** | `rate_limit_reset_credits.available_count` | Dashboard "Usage limit resets": `2 · expires in 5d 2h`. Hidden at 0 |
+
+The reset expiry comes from a second endpoint, `GET wham/rate-limit-reset-credits` (with the Codex desktop headers `OpenAI-Beta: codex-1`, `originator: Codex Desktop`). Tokai reads it at most hourly, or as soon as the count changes, and only trusts it when its count matches the usage payload's.
 | **API** | `OPENAI_API_KEY` beside a plan | Informational |
 
 These match the OpenAI usage dashboard ("Plan limits"), which shows the same windows as percent left. Tokai shows percent used. The dashboard notes the limits are shared across Codex, Work, Workspace Agents, and ChatGPT for Excel, so the tab measures that shared pool, not Codex alone.

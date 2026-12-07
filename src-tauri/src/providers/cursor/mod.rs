@@ -20,6 +20,10 @@ const PERIOD_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/Ge
 const PLAN_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo";
 const GROK_BOT_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus";
 const TOKEN_URL: &str = "https://api2.cursor.sh/oauth/token";
+const CREDIT_GRANTS_URL: &str =
+    "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance";
+const STRIPE_URL: &str = "https://cursor.com/api/auth/stripe";
+const USAGE_SUMMARY_URL: &str = "https://cursor.com/api/usage-summary";
 /// Public Cursor desktop OAuth client id.
 const OAUTH_CLIENT_ID: &str = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
 
@@ -51,17 +55,29 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
         other => other?,
     };
     let access = token;
-    let plan = connect_post(PLAN_URL, &access).unwrap_or(Value::Null);
-    let grok_bot = connect_post(GROK_BOT_URL, &access).unwrap_or(Value::Null);
-    let summary = fetch_usage_summary(&access);
-    Ok(map::bundle_from_cursor(
+    // The rest only adds detail; read it side by side so one slow call costs
+    // one timeout, not five.
+    let (plan, grok_bot, summary, stripe, grants) = std::thread::scope(|scope| {
+        let token = access.as_str();
+        let plan = scope.spawn(|| connect_post(PLAN_URL, token).unwrap_or(Value::Null));
+        let grok = scope.spawn(|| connect_post(GROK_BOT_URL, token).unwrap_or(Value::Null));
+        let summary = scope.spawn(|| fetch_usage_summary(token));
+        let stripe = scope.spawn(|| cursor_com_get(STRIPE_URL, token));
+        let grants = scope.spawn(|| connect_post(CREDIT_GRANTS_URL, token).unwrap_or(Value::Null));
+        let join = |h: std::thread::ScopedJoinHandle<'_, Value>| h.join().unwrap_or(Value::Null);
+        (join(plan), join(grok), join(summary), join(stripe), join(grants))
+    });
+    let membership = format!("{membership} {}", map::stripe_seat_words(&stripe));
+    let mut bundle = map::bundle_from_cursor(
         &membership,
         &plan,
         &period,
         &grok_bot,
         &summary,
         Some(format_system_now()),
-    ))
+    );
+    map::apply_billing(&mut bundle, &stripe, &grants, (now_unix_ms() / 1000) as i64);
+    Ok(bundle)
 }
 
 fn db_path() -> Result<PathBuf, ProviderError> {
@@ -149,6 +165,7 @@ fn forget() {
 fn refresh_access_token(refresh: &str) -> Result<String, ProviderError> {
     let response = ureq::post(TOKEN_URL)
         .set("Content-Type", "application/json")
+        .timeout(std::time::Duration::from_secs(10))
         .send_json(serde_json::json!({
             "grant_type": "refresh_token",
             "client_id": OAUTH_CLIENT_ID,
@@ -178,14 +195,21 @@ fn refresh_access_token(refresh: &str) -> Result<String, ProviderError> {
 /// Team and Enterprise seats often omit plan percentages on the period call.
 /// `usage-summary` carries the membership and, for those seats, the request meter.
 fn fetch_usage_summary(access: &str) -> Value {
+    cursor_com_get(USAGE_SUMMARY_URL, access)
+}
+
+/// A cursor.com page's own read, signed with the session cookie the IDE uses.
+/// Null when the token names no user or the read fails.
+fn cursor_com_get(url: &str, access: &str) -> Value {
     let Some(user_id) = jwt_user_id(access) else {
         return Value::Null;
     };
     let cookie = format!("WorkosCursorSessionToken={user_id}%3A%3A{access}");
-    let response = ureq::get("https://cursor.com/api/usage-summary")
+    match ureq::get(url)
         .set("Cookie", &cookie)
-        .call();
-    match response {
+        .timeout(std::time::Duration::from_secs(10))
+        .call()
+    {
         Ok(body) => body.into_json().unwrap_or(Value::Null),
         Err(_) => Value::Null,
     }
@@ -205,6 +229,7 @@ fn jwt_user_id(token: &str) -> Option<String> {
 fn connect_post(url: &str, access: &str) -> Result<Value, ProviderError> {
     let response = ureq::post(url)
         .set("Authorization", &format!("Bearer {access}"))
+        .timeout(std::time::Duration::from_secs(10))
         .set("Content-Type", "application/json")
         .set("Connect-Protocol-Version", "1")
         .send_json(serde_json::json!({}))
