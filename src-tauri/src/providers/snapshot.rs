@@ -77,6 +77,9 @@ pub struct ProviderUsage {
     pub source: String,
     pub limits: Vec<UsageLimit>,
     pub confidence: Confidence,
+    /// What was collected, or why nothing was. Shown when there are no limits.
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -22,16 +22,34 @@ const TOKEN_URL: &str = "https://api2.cursor.sh/oauth/token";
 /// Public Cursor desktop OAuth client id.
 const OAUTH_CLIENT_ID: &str = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
 
-static FRESH_ACCESS: Mutex<Option<(String, u64)>> = Mutex::new(None);
+/// A refreshed access token kept in memory, tied to the Cursor login it came
+/// from. Signing in to another account in Cursor changes the stored token, which
+/// discards this cache.
+struct FreshAccess {
+    source: String,
+    token: String,
+    exp_ms: u64,
+}
+
+static FRESH_ACCESS: Mutex<Option<FreshAccess>> = Mutex::new(None);
 
 pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
     let membership = read_auth_value("cursorAuth/stripeMembershipType")?.unwrap_or_default();
     let access = read_auth_value("cursorAuth/accessToken")?
         .ok_or_else(|| ProviderError::Missing("Cursor is not signed in on this machine".into()))?;
     let refresh = read_auth_value("cursorAuth/refreshToken")?;
-    let access = fresh_access_token(access, refresh)?;
+    let mut token = fresh_access_token(&access, refresh.as_deref(), false)?;
 
-    let period = connect_post(PERIOD_URL, &access)?;
+    let period = match connect_post(PERIOD_URL, &token) {
+        Err(ProviderError::Auth(_)) => {
+            // The token looked valid but was revoked. Refresh once and retry.
+            forget();
+            token = fresh_access_token(&access, refresh.as_deref(), true)?;
+            connect_post(PERIOD_URL, &token)?
+        }
+        other => other?,
+    };
+    let access = token;
     let plan = connect_post(PLAN_URL, &access).unwrap_or(Value::Null);
     let grok_bot = connect_post(GROK_BOT_URL, &access).unwrap_or(Value::Null);
     let summary = fetch_usage_summary(&access);
@@ -83,31 +101,47 @@ fn read_auth_value(key: &str) -> Result<Option<String>, ProviderError> {
     }
 }
 
-fn fresh_access_token(access: String, refresh: Option<String>) -> Result<String, ProviderError> {
+fn fresh_access_token(
+    stored: &str,
+    refresh: Option<&str>,
+    force_refresh: bool,
+) -> Result<String, ProviderError> {
     let now = now_unix_ms();
-    if let Ok(guard) = FRESH_ACCESS.lock() {
-        if let Some((token, exp_ms)) = guard.as_ref() {
-            if *exp_ms > now.saturating_add(60_000) {
-                return Ok(token.clone());
+    if !force_refresh {
+        if let Ok(guard) = FRESH_ACCESS.lock() {
+            if let Some(fresh) = guard.as_ref() {
+                if fresh.source == stored && fresh.exp_ms > now.saturating_add(60_000) {
+                    return Ok(fresh.token.clone());
+                }
             }
         }
-    }
-    if jwt_exp_ms(&access).is_some_and(|exp| exp > now.saturating_add(60_000)) {
-        remember(&access);
-        return Ok(access);
+        if jwt_exp_ms(stored).is_some_and(|exp| exp > now.saturating_add(60_000)) {
+            remember(stored, stored);
+            return Ok(stored.to_string());
+        }
     }
     let refresh = refresh.ok_or_else(|| {
         ProviderError::Auth("Cursor session expired. Open Cursor and sign in again.".into())
     })?;
-    let rotated = refresh_access_token(&refresh)?;
-    remember(&rotated);
+    let rotated = refresh_access_token(refresh)?;
+    remember(stored, &rotated);
     Ok(rotated)
 }
 
-fn remember(access: &str) {
-    let exp = jwt_exp_ms(access).unwrap_or(0);
+fn remember(source: &str, token: &str) {
+    let exp_ms = jwt_exp_ms(token).unwrap_or(0);
     if let Ok(mut guard) = FRESH_ACCESS.lock() {
-        *guard = Some((access.to_string(), exp));
+        *guard = Some(FreshAccess {
+            source: source.to_string(),
+            token: token.to_string(),
+            exp_ms,
+        });
+    }
+}
+
+fn forget() {
+    if let Ok(mut guard) = FRESH_ACCESS.lock() {
+        *guard = None;
     }
 }
 

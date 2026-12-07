@@ -31,6 +31,8 @@ export type ProviderUsage = {
   source: Exclude<SourceId, "all">;
   limits: UsageLimit[];
   confidence: Confidence;
+  /** What was collected, or why nothing was. Shown when there are no limits. */
+  note?: string;
 };
 
 export type ModelUsage = {

@@ -31,9 +31,12 @@ pub struct Window {
 
 #[derive(Debug, Clone)]
 pub struct ExtraCredits {
-    /// Present on the API; display currently keys off monthly_limit > 0.
-    #[allow(dead_code)]
-    pub is_enabled: bool,
+    /// None when the payload omits it (older caches). Treated as enabled.
+    pub is_enabled: Option<bool>,
+    /// The user switched credits off in settings.
+    pub user_disabled: bool,
+    /// Credits hit their own monthly cap.
+    pub spend_limit_reached: bool,
     pub used_credits: f64,
     pub monthly_limit: f64,
     pub utilization: Option<f64>,
@@ -97,14 +100,24 @@ pub fn bundle_from_windows(
     let plan_label = identity.plan_label.clone();
 
     let (extra_pct, extra_detail, credits_offered) = map_extra(windows.extra.as_ref());
+    // A wallet that is switched off or already spent cannot carry the user past
+    // a plan limit, even though its meter still shows.
+    let credits_usable = credits_offered
+        && windows.extra.as_ref().is_some_and(|extra| {
+            extra.is_enabled != Some(false) && !extra.user_disabled && !extra.spend_limit_reached
+        })
+        && extra_pct.is_some_and(|pct| pct < 100);
 
-    let plan_mode = resolve_plan_mode(session, weekly, credits_offered);
+    let plan_mode = resolve_plan_mode(session, weekly, credits_usable);
     let mut plan_mode_note = match plan_mode {
         PlanMode::OnCredits => {
             let when = weekly_reset
                 .map(format_resets_in)
                 .unwrap_or_else(|| "the weekly reset".into());
             format!("Limit hit. Using usage credits until week resets ({when}).")
+        }
+        PlanMode::LimitHit if credits_offered => {
+            "Plan limit reached and Extra Credits are off or used up.".into()
         }
         PlanMode::LimitHit => "Plan limit reached.".into(),
         PlanMode::OnPlan => format!("{plan_label} plan"),
@@ -194,6 +207,7 @@ pub fn bundle_from_windows(
             has_api: false,
             source: "claude".into(),
             limits,
+            note: String::new(),
             confidence: Confidence::High,
         },
         models,
@@ -206,9 +220,10 @@ pub fn bundle_from_windows(
             pockets: identity.pockets,
         },
         session_used_percent: session,
-        session_resets_in: session_reset.map(format_resets_in),
+        // A window with no reset time still exists; the UI keys rows off this.
+        session_resets_in: session.map(|_| reset_label(session_reset)),
         weekly_used_percent: weekly,
-        weekly_resets_in: weekly_reset.map(format_resets_in),
+        weekly_resets_in: weekly.map(|_| reset_label(weekly_reset)),
         extra_used_percent: extra_pct,
         extra_detail,
         api_used_percent: None,
@@ -219,6 +234,35 @@ pub fn bundle_from_windows(
         note: note.into(),
         updated_at,
     }
+}
+
+fn reset_label(resets_at: Option<&str>) -> String {
+    resets_at
+        .map(format_resets_in)
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// Claude Code signed in with a Console API key only. No plan windows exist;
+/// the API row is the whole picture.
+pub fn api_only_bundle(note: &str) -> ProviderBundle {
+    let mut bundle = bundle_from_windows(
+        UsageWindows::default(),
+        "",
+        None,
+        &AccountSignals {
+            has_api: true,
+            ..Default::default()
+        },
+        note,
+        None,
+    );
+    bundle.account.plan_mode_note =
+        "API key account. Plan limits do not apply; Console spend is billed separately.".into();
+    bundle.provider.confidence = Confidence::Medium;
+    bundle.confidence = Confidence::Medium;
+    bundle.resets_in = None;
+    bundle.reset_detail = None;
+    bundle
 }
 
 #[derive(Default)]
@@ -357,10 +401,10 @@ fn api_meter_detail(plan_label: &str, has_api: bool) -> Option<String> {
 fn resolve_plan_mode(
     session: Option<u32>,
     weekly: Option<u32>,
-    credits_offered: bool,
+    credits_usable: bool,
 ) -> PlanMode {
     let exhausted = session.unwrap_or(0) >= 100 || weekly.unwrap_or(0) >= 100;
-    if exhausted && credits_offered {
+    if exhausted && credits_usable {
         PlanMode::OnCredits
     } else if exhausted {
         PlanMode::LimitHit
@@ -387,7 +431,9 @@ mod tests {
             seven_day_sonnet: None,
             seven_day_omelette: None,
             extra: Some(ExtraCredits {
-                is_enabled: true,
+                is_enabled: Some(true),
+                user_disabled: false,
+                spend_limit_reached: false,
                 used_credits: 30881.0,
                 monthly_limit: 40000.0,
                 utilization: Some(77.2025),
@@ -422,6 +468,7 @@ mod tests {
                 organization_type: Some("claude_max".into()),
                 plan_display_name: Some("Ultra".into()),
                 has_api: true,
+                ..Default::default()
             },
             "test",
             None,
@@ -462,7 +509,9 @@ mod tests {
             seven_day_sonnet: None,
             seven_day_omelette: None,
             extra: Some(ExtraCredits {
-                is_enabled: true,
+                is_enabled: Some(true),
+                user_disabled: false,
+                spend_limit_reached: false,
                 used_credits: 62.0,
                 monthly_limit: 100.0,
                 utilization: None,
@@ -507,4 +556,178 @@ mod tests {
         assert_eq!(bundle.extra_detail.as_deref(), Some("€0.62 / €1.00"));
         assert_eq!(bundle.models[0].used_percent, 46);
     }
+
+    fn limit(kind: &str, percent: u32, resets_at: Option<&str>, model: Option<&str>) -> LimitRow {
+        LimitRow {
+            kind: Some(kind.into()),
+            percent: Some(percent),
+            percent_precise: Some(percent as f64),
+            resets_at: resets_at.map(Into::into),
+            model_display_name: model.map(Into::into),
+        }
+    }
+
+    fn credits(used: f64, limit: f64) -> ExtraCredits {
+        ExtraCredits {
+            is_enabled: Some(true),
+            user_disabled: false,
+            spend_limit_reached: false,
+            used_credits: used,
+            monthly_limit: limit,
+            utilization: None,
+            currency: "USD".into(),
+        }
+    }
+
+    fn snapshot_of(bundle: ProviderBundle) -> crate::providers::UsageSnapshot {
+        crate::providers::merge_bundles(vec![bundle], vec![], Confidence::High, None)
+    }
+
+    const LATER: &str = "2099-01-01T00:00:00Z";
+
+    #[test]
+    fn pro_session_drives_the_ring_and_weekly_stays_a_row() {
+        let windows = UsageWindows {
+            limits: vec![
+                limit("session", 42, Some(LATER), None),
+                limit("weekly_all", 18, Some(LATER), None),
+            ],
+            ..Default::default()
+        };
+        let bundle = bundle_from_windows(windows, "pro", Some("default_claude_ai"), &AccountSignals::default(), "t", None);
+        assert_eq!(bundle.account.tier, IndividualTier::Pro);
+        assert_eq!(bundle.account.plan_mode, PlanMode::OnPlan);
+        let snap = snapshot_of(bundle);
+        assert_eq!(snap.kpis.primary_label, "Current Session");
+        assert_eq!(snap.kpis.primary_used_percent, 42);
+        assert_eq!(snap.kpis.weekly_used_percent, 18);
+        assert_ne!(snap.kpis.weekly_resets_in, "n/a");
+    }
+
+    #[test]
+    fn spent_week_beats_a_quiet_session_on_the_ring() {
+        let windows = UsageWindows {
+            limits: vec![
+                limit("session", 20, Some(LATER), None),
+                limit("weekly_all", 100, Some(LATER), None),
+            ],
+            ..Default::default()
+        };
+        let bundle = bundle_from_windows(windows, "max", Some("default_claude_max_5x"), &AccountSignals::default(), "t", None);
+        assert_eq!(bundle.account.plan_mode, PlanMode::LimitHit);
+        let snap = snapshot_of(bundle);
+        assert_eq!(snap.kpis.primary_label, "Weekly · all models");
+        assert_eq!(snap.kpis.primary_used_percent, 100);
+        assert_eq!(snap.kpis.session_used_percent, Some(20));
+    }
+
+    #[test]
+    fn credits_that_are_off_or_spent_do_not_count_as_on_credits() {
+        for extra in [
+            ExtraCredits { is_enabled: Some(false), ..credits(10.0, 1000.0) },
+            ExtraCredits { user_disabled: true, ..credits(10.0, 1000.0) },
+            ExtraCredits { spend_limit_reached: true, ..credits(10.0, 1000.0) },
+            credits(1000.0, 1000.0),
+        ] {
+            let windows = UsageWindows {
+                extra: Some(extra),
+                limits: vec![limit("weekly_all", 100, Some(LATER), None)],
+                ..Default::default()
+            };
+            let bundle = bundle_from_windows(windows, "max", Some("default_claude_max_20x"), &AccountSignals::default(), "t", None);
+            assert_eq!(bundle.account.plan_mode, PlanMode::LimitHit);
+            assert!(bundle.extra_used_percent.is_some(), "credit meter still shows");
+            let snap = snapshot_of(bundle);
+            assert_eq!(snap.kpis.primary_label, "Weekly · all models");
+        }
+    }
+
+    #[test]
+    fn ultra_on_credits_puts_extra_credits_on_the_ring() {
+        let snap = snapshot_of(bundle_from_windows(
+            sample_ultra_on_credits(),
+            "max",
+            Some("default_claude_max_20x"),
+            &AccountSignals::default(),
+            "t",
+            None,
+        ));
+        assert_eq!(snap.kpis.primary_label, "Extra Credits");
+        assert_eq!(snap.kpis.primary_used_percent, 77);
+        assert_eq!(snap.kpis.session_used_percent, None);
+    }
+
+    #[test]
+    fn ultra_ring_takes_a_fuller_model_cap() {
+        let windows = UsageWindows {
+            limits: vec![
+                limit("weekly_all", 30, Some(LATER), None),
+                limit("weekly_scoped", 70, Some(LATER), Some("Fable")),
+            ],
+            ..Default::default()
+        };
+        let snap = snapshot_of(bundle_from_windows(windows, "max", Some("default_claude_max_20x"), &AccountSignals::default(), "t", None));
+        assert_eq!(snap.kpis.primary_label, "Fable weekly");
+        assert_eq!(snap.kpis.primary_used_percent, 70);
+        assert_eq!(snap.kpis.session_used_percent, None);
+    }
+
+    #[test]
+    fn weekly_without_a_reset_time_still_shows() {
+        let windows = UsageWindows {
+            limits: vec![limit("weekly_all", 64, None, None)],
+            ..Default::default()
+        };
+        let bundle = bundle_from_windows(windows, "pro", None, &AccountSignals::default(), "t", None);
+        assert_eq!(bundle.weekly_resets_in.as_deref(), Some("unknown"));
+        let snap = snapshot_of(bundle);
+        assert_eq!(snap.kpis.weekly_used_percent, 64);
+        assert_eq!(snap.kpis.weekly_resets_in, "unknown");
+    }
+
+    #[test]
+    fn free_with_an_empty_usage_page_explains_itself() {
+        let bundle = bundle_from_windows(UsageWindows::default(), "", Some("default_claude_ai"), &AccountSignals::default(), "t", None);
+        assert_eq!(bundle.account.tier, IndividualTier::Free);
+        assert_eq!(bundle.account.plan_mode, PlanMode::Unknown);
+        assert!(bundle.account.plan_mode_note.contains("Free"));
+        assert!(bundle.provider.limits.is_empty());
+    }
+
+    #[test]
+    fn team_seat_keeps_session_and_team_identity() {
+        let windows = UsageWindows {
+            limits: vec![
+                limit("session", 5, Some(LATER), None),
+                limit("weekly_all", 9, Some(LATER), None),
+            ],
+            ..Default::default()
+        };
+        let bundle = bundle_from_windows(
+            windows,
+            "team",
+            Some("default_claude_max_20x"),
+            &AccountSignals { organization_type: Some("claude_team".into()), ..Default::default() },
+            "t",
+            None,
+        );
+        assert_eq!(bundle.account.mode, crate::providers::AccountMode::Team);
+        assert_eq!(bundle.account.plan_label, "Team");
+        assert_eq!(bundle.session_used_percent, Some(5));
+        assert!(bundle.api_detail.is_none());
+    }
+
+    #[test]
+    fn api_only_login_has_an_api_row_and_no_plan_meters() {
+        let bundle = api_only_bundle("t");
+        assert_eq!(bundle.account.mode, crate::providers::AccountMode::Api);
+        assert_eq!(bundle.account.pockets, vec![crate::providers::AccountPocket::Api]);
+        assert_eq!(bundle.account.plan_label, "API");
+        assert!(bundle.api_detail.is_some());
+        assert!(bundle.provider.limits.is_empty());
+        let snap = snapshot_of(bundle);
+        assert_eq!(snap.kpis.weekly_resets_in, "n/a");
+        assert!(snap.kpis.session_used_percent.is_none());
+    }
 }
+

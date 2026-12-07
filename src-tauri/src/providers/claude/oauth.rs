@@ -266,6 +266,8 @@ impl From<UsageWindow> for Window {
 #[derive(Debug, Deserialize)]
 struct ExtraUsage {
     is_enabled: Option<bool>,
+    user_disabled: Option<bool>,
+    spend_limit_reached: Option<bool>,
     utilization: Option<f64>,
     used_credits: Option<f64>,
     monthly_limit: Option<f64>,
@@ -277,7 +279,9 @@ impl ExtraUsage {
         let used = self.used_credits?;
         let limit = self.monthly_limit?;
         Some(ExtraCredits {
-            is_enabled: self.is_enabled.unwrap_or(false),
+            is_enabled: self.is_enabled,
+            user_disabled: self.user_disabled.unwrap_or(false),
+            spend_limit_reached: self.spend_limit_reached.unwrap_or(false),
             used_credits: used,
             monthly_limit: limit,
             utilization: self.utilization,

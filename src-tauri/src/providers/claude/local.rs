@@ -15,7 +15,7 @@ use crate::providers::claude::account::load_account_signals;
 use crate::providers::claude::map::{
     bundle_from_windows, ExtraCredits, LimitRow, UsageWindows, Window,
 };
-use crate::providers::timefmt::format_system_now;
+use crate::providers::timefmt::{format_system_now, parse_iso_to_unix};
 use crate::providers::{ModelUsage, ProviderBundle, ProviderError, UsageProvider};
 
 #[derive(Debug, Default)]
@@ -58,8 +58,18 @@ impl UsageProvider for ClaudeLocalProvider {
             .map(ms_to_iso)
             .or_else(|| Some(format_system_now()));
 
+        let mut windows = block.into_windows();
+        let dropped = drop_expired(&mut windows, now_unix_secs());
+        if dropped > 0 {
+            note_parts.push(format!("{dropped} window(s) past reset hidden"));
+        }
+        let stale = dropped > 0
+            || util
+                .fetched_at_ms
+                .is_none_or(|ms| now_unix_secs() - (ms / 1000) as i64 > STALE_AFTER_SECS);
+
         let mut bundle = bundle_from_windows(
-            block.into_windows(),
+            windows,
             subscription,
             rate_tier,
             &load_account_signals(),
@@ -67,8 +77,10 @@ impl UsageProvider for ClaudeLocalProvider {
             updated_at,
         );
 
-        // Soften confidence for stale cache; keep High when windows exist.
-        if bundle.weekly_used_percent.is_none() && bundle.session_used_percent.is_none() {
+        // A cache is reported data, but it can lag the live meter.
+        if stale
+            || (bundle.weekly_used_percent.is_none() && bundle.session_used_percent.is_none())
+        {
             bundle.confidence = crate::providers::Confidence::Medium;
             bundle.provider.confidence = crate::providers::Confidence::Medium;
         }
@@ -82,6 +94,42 @@ impl UsageProvider for ClaudeLocalProvider {
 
         Ok(bundle)
     }
+}
+
+/// Cached figures older than this are shown with Medium confidence.
+const STALE_AFTER_SECS: i64 = 15 * 60;
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// A cached window whose reset time has passed no longer describes the
+/// current period. Hide it instead of showing last week's percent.
+fn drop_expired(windows: &mut UsageWindows, now: i64) -> usize {
+    let expired = |resets_at: Option<&str>| {
+        resets_at
+            .and_then(parse_iso_to_unix)
+            .is_some_and(|at| at <= now)
+    };
+    let mut dropped = 0;
+    for slot in [
+        &mut windows.five_hour,
+        &mut windows.seven_day,
+        &mut windows.seven_day_opus,
+        &mut windows.seven_day_sonnet,
+        &mut windows.seven_day_omelette,
+    ] {
+        if slot.as_ref().is_some_and(|w| expired(w.resets_at.as_deref())) {
+            *slot = None;
+            dropped += 1;
+        }
+    }
+    let before = windows.limits.len();
+    windows.limits.retain(|limit| !expired(limit.resets_at.as_deref()));
+    dropped + (before - windows.limits.len())
 }
 
 fn claude_json_path() -> Result<PathBuf, ProviderError> {
@@ -273,6 +321,8 @@ impl From<UsageWindow> for Window {
 #[derive(Debug, Deserialize)]
 struct ExtraUsageLocal {
     is_enabled: Option<bool>,
+    user_disabled: Option<bool>,
+    spend_limit_reached: Option<bool>,
     utilization: Option<f64>,
     used_credits: Option<f64>,
     monthly_limit: Option<f64>,
@@ -284,7 +334,9 @@ impl ExtraUsageLocal {
         let used = self.used_credits?;
         let limit = self.monthly_limit?;
         Some(ExtraCredits {
-            is_enabled: self.is_enabled.unwrap_or(false),
+            is_enabled: self.is_enabled,
+            user_disabled: self.user_disabled.unwrap_or(false),
+            spend_limit_reached: self.spend_limit_reached.unwrap_or(false),
             used_credits: used,
             monthly_limit: limit,
             utilization: self.utilization,
@@ -343,7 +395,9 @@ mod tests {
         let bundle = ClaudeLocalProvider.collect().expect("claude local collect");
         assert_eq!(bundle.provider.source, "claude");
         assert!(
-            bundle.weekly_used_percent.is_some() || bundle.session_used_percent.is_some(),
+            bundle.weekly_used_percent.is_some()
+                || bundle.session_used_percent.is_some()
+                || bundle.note.contains("past reset hidden"),
             "expected at least one plan window from {}",
             path.display()
         );
@@ -361,5 +415,42 @@ mod tests {
                 .map(|m| format!("{}={}", m.name, m.used_percent))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn expired_cache_windows_are_hidden() {
+        let now = parse_iso_to_unix("2026-12-07T12:00:00Z").unwrap();
+        let mut windows = UsageWindows {
+            five_hour: Some(Window {
+                utilization: Some(100.0),
+                resets_at: Some("2026-12-07T10:00:00+00:00".into()),
+            }),
+            seven_day: Some(Window {
+                utilization: Some(40.0),
+                resets_at: Some("2026-12-14T06:00:00.959678+00:00".into()),
+            }),
+            limits: vec![
+                LimitRow {
+                    kind: Some("session".into()),
+                    percent: Some(100),
+                    percent_precise: None,
+                    resets_at: Some("2026-12-07T10:00:00Z".into()),
+                    model_display_name: None,
+                },
+                LimitRow {
+                    kind: Some("weekly_all".into()),
+                    percent: Some(40),
+                    percent_precise: None,
+                    resets_at: Some("2026-12-14T06:00:00Z".into()),
+                    model_display_name: None,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(drop_expired(&mut windows, now), 2);
+        assert!(windows.five_hour.is_none());
+        assert!(windows.seven_day.is_some());
+        assert_eq!(windows.limits.len(), 1);
+        assert_eq!(windows.limits[0].kind.as_deref(), Some("weekly_all"));
     }
 }

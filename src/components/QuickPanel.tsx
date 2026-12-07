@@ -30,10 +30,18 @@ type QuickPanelProps = {
   onClose: () => void;
 };
 
+/** Rows that measure the included plan (mirrors `PLAN_LABELS` in cursor/map.rs). */
+const CURSOR_PLAN_LABELS = new Set(["Cursor models", "Other models", "Included", "Requests"]);
+
+/** A reset caption, or null when the provider gave no usable time. */
+function resetCaption(resetsIn: string | null | undefined): string | null {
+  if (!resetsIn || resetsIn === "n/a" || resetsIn === "unknown") return null;
+  if (resetsIn === "weekly" || resetsIn === "monthly") return `Resets ${resetsIn}`;
+  return `Resets in ${resetsIn}`;
+}
+
 function cursorHeroLabel(limits: { label: string; usedPercent: number }[]): string | null {
-  const pools = limits.filter(
-    (limit) => limit.label === "Cursor models" || limit.label === "Other models",
-  );
+  const pools = limits.filter((limit) => CURSOR_PLAN_LABELS.has(limit.label));
   const hero = pools.reduce<(typeof pools)[number] | null>((best, limit) => {
     if (!best || limit.usedPercent > best.usedPercent) return limit;
     return best;
@@ -84,10 +92,7 @@ export default function QuickPanel(props: QuickPanelProps) {
       const hero = cursorHeroLabel(limits);
       for (const limit of limits) {
         if (limit.label === hero) continue;
-        const reset =
-          limit.label === "Grok Bot weekly" && limit.resetsIn && limit.resetsIn !== "n/a"
-            ? `Resets in ${limit.resetsIn}`
-            : null;
+        const reset = limit.label === "Grok Bot weekly" ? resetCaption(limit.resetsIn) : null;
         rows.push({
           id: `cursor-${limit.label}`,
           label: limit.label,
@@ -125,7 +130,7 @@ export default function QuickPanel(props: QuickPanelProps) {
           id: "session",
           label: "Current Session",
           usedPercent: k.sessionUsedPercent,
-          detail: k.sessionResetsIn ? `Resets in ${k.sessionResetsIn}` : null,
+          detail: resetCaption(k.sessionResetsIn),
           source: "claude",
         });
       }
@@ -134,7 +139,7 @@ export default function QuickPanel(props: QuickPanelProps) {
           id: "weekly",
           label: "Weekly · all models",
           usedPercent: k.weeklyUsedPercent,
-          detail: k.weeklyResetsIn ? `Resets in ${k.weeklyResetsIn}` : null,
+          detail: resetCaption(k.weeklyResetsIn),
           source: "claude",
         });
       }
@@ -142,9 +147,12 @@ export default function QuickPanel(props: QuickPanelProps) {
 
     for (const model of models()) {
       const isClaude = model.source === "claude";
+      const label = isClaude ? `${model.name} weekly` : model.name;
+      // The ring already shows this cap.
+      if (label === k.primaryLabel) continue;
       rows.push({
         id: model.id,
-        label: isClaude ? `${model.name} weekly` : model.name,
+        label,
         usedPercent: model.usedPercent,
         detail: null,
         source: model.source,
@@ -176,7 +184,7 @@ export default function QuickPanel(props: QuickPanelProps) {
       k.sessionUsedPercent == null &&
       k.extraUsedPercent == null &&
       k.weeklyResetsIn === "n/a" &&
-      props.snapshot.models.length === 0
+      !props.snapshot.models.some((model) => model.source === "claude")
     );
   };
 
@@ -192,17 +200,23 @@ export default function QuickPanel(props: QuickPanelProps) {
         missingNote: props.snapshot.account.planModeNote,
       };
     }
-    const limits = cursorProvider()?.limits ?? [];
+    const cursor = cursorProvider();
+    const limits = cursor?.limits ?? [];
     const heroLabel = cursorHeroLabel(limits);
     const hero = limits.find((limit) => limit.label === heroLabel);
     if (!hero) {
+      const reason = cursor?.note?.trim();
       return {
         label: "Cursor",
         used: 0,
         resets: "n/a",
         detail: null as string | null,
         missing: true,
-        missingNote: "Cursor usage is not available. Sign in to Cursor on this machine.",
+        missingNote: !cursor
+          ? "Cursor usage is not available. Sign in to Cursor on this machine."
+          : cursor.confidence === "unavailable" && !cursor.accountType
+            ? `Cursor usage is not available. ${reason ?? ""}`.trim()
+            : reason || "Cursor is signed in, but this billing period has no usage figures yet.",
       };
     }
     return {
@@ -234,7 +248,9 @@ export default function QuickPanel(props: QuickPanelProps) {
   const identity = createMemo(() => {
     if (source() === "cursor") {
       const cursor = cursorProvider();
-      const type = cursor?.accountType || null;
+      // A failed collection has no seat to describe.
+      if (!cursor?.accountType) return { type: null, option: null, hasApi: false };
+      const type = cursor.accountType;
       const plan = cursor?.plan ?? "";
       const option = plan && plan !== type ? plan : null;
       return { type, option, hasApi: Boolean(cursor?.hasApi) };
@@ -490,9 +506,9 @@ export default function QuickPanel(props: QuickPanelProps) {
             </Show>
             <div class="panel__hero-sub">{primarySub()}</div>
           </div>
-          <div class="panel__hero-reset">
-            Reset in {shown().resets}
-          </div>
+          <Show when={shown().resets !== "n/a" && shown().resets !== "unknown"}>
+            <div class="panel__hero-reset">Reset in {shown().resets}</div>
+          </Show>
         </div>
         </Show>
 

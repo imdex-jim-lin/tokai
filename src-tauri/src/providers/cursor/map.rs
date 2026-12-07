@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::providers::timefmt::format_resets_in_unix_ms;
+use crate::providers::timefmt::{format_resets_in_unix, format_resets_in_unix_ms, parse_iso_to_unix};
 use crate::providers::{
     AccountInfo, AccountMode, Confidence, IndividualTier, PlanMode, ProviderBundle, ProviderUsage,
     UsageLimit,
@@ -31,7 +31,7 @@ pub fn bundle_from_cursor(
     let cycle_end = json_i64(period, "billingCycleEnd")
         .or_else(|| json_i64(plan_info, "/planInfo/billingCycleEnd"));
     let resets = cycle_end
-        .map(format_resets_in_unix_ms)
+        .map(|raw| format_resets_in_unix_ms(to_unix_ms(raw)))
         .unwrap_or_else(|| "n/a".into());
 
     let mut limits = Vec::new();
@@ -51,6 +51,11 @@ pub fn bundle_from_cursor(
             detail: None,
         });
     }
+    if limits.is_empty() {
+        if let Some(limit) = included_usage(usage, &resets) {
+            limits.push(limit);
+        }
+    }
     if let Some((percent, detail)) = on_demand(period.get("spendLimitUsage")) {
         limits.push(UsageLimit {
             label: "On-demand".into(),
@@ -62,7 +67,7 @@ pub fn bundle_from_cursor(
     if let Some(limit) = grok_bot_weekly(grok_bot) {
         limits.push(limit);
     }
-    if !limits.iter().any(|limit| limit.label == "Cursor models" || limit.label == "Other models" || limit.label == "Requests") {
+    if !limits.iter().any(|limit| PLAN_LABELS.contains(&limit.label.as_str())) {
         limits.splice(0..0, summary_plan_limits(summary, &resets));
     }
     if !limits.iter().any(|limit| limit.label == "On-demand") {
@@ -102,6 +107,7 @@ pub fn bundle_from_cursor(
             has_api: identity.has_api,
             source: "cursor".into(),
             limits,
+            note: String::new(),
             confidence: confidence.clone(),
         },
         models: Vec::new(),
@@ -176,15 +182,16 @@ fn resolve_cursor_account(
     }
 }
 
+/// Words are split on `_`, so `usage_api` arrives as `usage`, `api`.
 fn is_api_word(word: &str) -> bool {
-    word == "api" || word.ends_with("_api") || word.starts_with("api_")
+    word == "api"
 }
 
 fn option_in(words: &[String], team: bool) -> Option<String> {
     let order: &[&str] = if team {
         &["ultra", "super", "premium"]
     } else {
-        &["ultra", "super", "premium", "plus", "pro_plus", "pro", "free"]
+        &["ultra", "super", "premium", "proplus", "plus", "pro", "free"]
     };
     for key in order {
         if words.iter().any(|word| word == key) {
@@ -200,7 +207,7 @@ fn option_label(key: &str) -> &'static str {
         "super" => "Super",
         "premium" => "Premium",
         "plus" => "Plus",
-        "pro_plus" => "Pro+",
+        "proplus" => "Pro+",
         "pro" => "Pro",
         _ => "Free",
     }
@@ -209,15 +216,41 @@ fn option_label(key: &str) -> &'static str {
 fn words_of(source: &str) -> Vec<String> {
     source
         .to_ascii_lowercase()
-        .replace("pro+", "pro_plus")
+        .replace("pro+", " proplus ")
+        .replace("pro_plus", "proplus")
+        .replace("pro plus", "proplus")
+        .replace("pro-plus", "proplus")
         .replace("supergrok", "super")
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(|word| match word {
-            "hobby" | "free_trial" => "free".to_string(),
+            "hobby" | "trial" => "free".to_string(),
             other => other.to_string(),
         })
         .collect()
+}
+
+/// Rows that measure the included plan, as opposed to on-demand or side pools.
+pub(crate) const PLAN_LABELS: [&str; 4] = ["Cursor models", "Other models", "Included", "Requests"];
+
+/// Seats without the Auto / API split still report one included total.
+/// Only used when the split is missing, so separate pools are never blended.
+fn included_usage(plan: &Value, resets: &str) -> Option<UsageLimit> {
+    let spend = json_f64(plan, "includedSpend");
+    let limit = json_f64(plan, "limit").filter(|limit| *limit > 0.0);
+    let percent = json_f64(plan, "totalPercentUsed")
+        .filter(|p| p.is_finite())
+        .or_else(|| Some(spend? / limit? * 100.0))?;
+    let detail = match (spend, limit) {
+        (Some(spend), Some(limit)) => Some(format!("{} / {}", money(spend), money(limit))),
+        _ => None,
+    };
+    Some(UsageLimit {
+        label: "Included".into(),
+        used_percent: cap_percent(percent),
+        resets_in: resets.into(),
+        detail,
+    })
 }
 
 fn summary_plan_limits(summary: &Value, resets: &str) -> Vec<UsageLimit> {
@@ -245,7 +278,13 @@ fn summary_plan_limits(summary: &Value, resets: &str) -> Vec<UsageLimit> {
         });
     }
     if limits.is_empty() {
-        if let (Some(used), Some(limit)) = (json_f64(plan, "used"), json_f64(plan, "limit")) {
+        if let Some(included) = json_f64(plan, "totalPercentUsed")
+            .is_some()
+            .then(|| included_usage(plan, resets))
+            .flatten()
+        {
+            limits.push(included);
+        } else if let (Some(used), Some(limit)) = (json_f64(plan, "used"), json_f64(plan, "limit")) {
             if limit > 0.0 {
                 limits.push(UsageLimit {
                     label: "Requests".into(),
@@ -296,14 +335,14 @@ fn grok_bot_weekly(sand: &Value) -> Option<UsageLimit> {
         return None;
     }
     let percent = json_percent(sand, "usagePercent")?;
+    // Shipped as an ISO string ("2026-12-10T00:00:00.001Z"); older builds sent unix time.
     let resets = json_i64(sand, "nextResetTimestampUtc")
-        .map(|raw| {
-            let ms = if raw < 1_000_000_000_000 {
-                raw.saturating_mul(1000)
-            } else {
-                raw
-            };
-            format_resets_in_unix_ms(ms)
+        .map(|raw| format_resets_in_unix_ms(to_unix_ms(raw)))
+        .or_else(|| {
+            sand.get("nextResetTimestampUtc")
+                .and_then(|v| v.as_str())
+                .and_then(parse_iso_to_unix)
+                .map(format_resets_in_unix)
         })
         .unwrap_or_else(|| "weekly".into());
     Some(UsageLimit {
@@ -364,6 +403,15 @@ fn json_i64(value: &Value, pointer: &str) -> Option<i64> {
     }
 }
 
+/// Cursor sends unix milliseconds, but a few fields have shipped as seconds.
+fn to_unix_ms(raw: i64) -> i64 {
+    if raw < 1_000_000_000_000 {
+        raw.saturating_mul(1000)
+    } else {
+        raw
+    }
+}
+
 fn cap_percent(value: f64) -> u32 {
     value.round().clamp(0.0, 100.0) as u32
 }
@@ -396,7 +444,7 @@ mod tests {
         });
         let grok = json!({
             "usagePercent": 35,
-            "nextResetTimestampUtc": "1771077734000",
+            "nextResetTimestampUtc": "2099-01-01T00:00:00.001Z",
             "isUnified": false,
             "hasNonZeroIncludedLimit": true
         });
@@ -410,6 +458,7 @@ mod tests {
         assert_eq!(bundle.provider.limits[1].used_percent, 46);
         assert_eq!(bundle.provider.limits[2].label, "Grok Bot weekly");
         assert_eq!(bundle.provider.limits[2].used_percent, 35);
+        assert!(bundle.provider.limits[2].resets_in.contains('d'), "ISO reset parsed");
         assert!(bundle.session_used_percent.is_none());
         assert!(bundle.weekly_used_percent.is_none());
     }
@@ -525,4 +574,98 @@ mod tests {
         assert_eq!(alongside.provider.plan, "Ultra");
         assert!(alongside.provider.has_api);
     }
+
+    fn plan_named(name: &str) -> Value {
+        json!({"planInfo": {"planName": name}})
+    }
+
+    #[test]
+    fn pro_plus_free_trial_and_hobby_resolve_to_their_own_options() {
+        for (membership, plan_name, expected) in [
+            ("pro_plus", "Pro+", "Pro+"),
+            ("pro_plus", "", "Pro+"),
+            ("pro", "Pro", "Pro"),
+            ("free_trial", "", "Free"),
+            ("hobby", "Hobby", "Free"),
+        ] {
+            let bundle = bundle_from_cursor(membership, &plan_named(plan_name), &json!({}), &Value::Null, &Value::Null, None);
+            assert_eq!(bundle.provider.account_type, "Personal", "{membership}");
+            assert_eq!(bundle.provider.plan, expected, "{membership}");
+            assert!(!bundle.provider.has_api, "{membership}");
+        }
+    }
+
+    #[test]
+    fn signed_in_free_seat_with_no_figures_is_not_a_sign_in_error() {
+        let bundle = bundle_from_cursor("free", &plan_named("Free"), &json!({}), &Value::Null, &Value::Null, None);
+        assert!(bundle.provider.limits.is_empty());
+        assert_eq!(bundle.confidence, Confidence::Unavailable);
+        assert!(bundle.note.contains("signed in"));
+    }
+
+    #[test]
+    fn team_without_the_auto_api_split_shows_included_usage() {
+        let period = json!({
+            "billingCycleEnd": 4_102_444_800i64,
+            "planUsage": {"totalPercentUsed": 10.4, "limit": 2000, "includedSpend": 208},
+            "spendLimitUsage": {"pooledLimit": 50000, "pooledUsed": 12500, "limitType": "team"}
+        });
+        let bundle = bundle_from_cursor("team", &plan_named("Team"), &period, &Value::Null, &Value::Null, None);
+        let labels: Vec<_> = bundle.provider.limits.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(labels, vec!["Included", "On-demand"]);
+        let included = &bundle.provider.limits[0];
+        assert_eq!(included.used_percent, 10);
+        assert_eq!(included.detail.as_deref(), Some("$2.08 / $20.00"));
+        // Seconds were normalized to milliseconds: the year-2100 reset is days away, not "now".
+        assert!(included.resets_in.ends_with('h') && included.resets_in.contains('d'), "{}", included.resets_in);
+    }
+
+    #[test]
+    fn split_pools_never_add_a_blended_included_row() {
+        let period = json!({"planUsage": {"autoPercentUsed": 5, "apiPercentUsed": 60, "totalPercentUsed": 33}});
+        let bundle = bundle_from_cursor("pro", &plan_named("Pro"), &period, &Value::Null, &Value::Null, None);
+        let labels: Vec<_> = bundle.provider.limits.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(labels, vec!["Cursor models", "Other models"]);
+    }
+
+    #[test]
+    fn enterprise_summary_with_a_percent_reads_as_included() {
+        let summary = json!({
+            "membershipType": "enterprise",
+            "teamUsage": {"plan": {"totalPercentUsed": 72}}
+        });
+        let bundle = bundle_from_cursor("enterprise", &json!({}), &json!({}), &Value::Null, &summary, None);
+        assert_eq!(bundle.provider.account_type, "Enterprise");
+        assert_eq!(bundle.provider.limits.len(), 1);
+        assert_eq!(bundle.provider.limits[0].label, "Included");
+        assert_eq!(bundle.provider.limits[0].used_percent, 72);
+    }
+
+    #[test]
+    fn team_api_pocket_shows_beside_the_team_badge() {
+        let bundle = bundle_from_cursor(
+            "team",
+            &plan_named("Ultra"),
+            &json!({}),
+            &Value::Null,
+            &json!({"membershipType": "team_api"}),
+            None,
+        );
+        assert_eq!(bundle.provider.account_type, "Team");
+        assert_eq!(bundle.provider.plan, "Ultra");
+        assert!(bundle.provider.has_api);
+    }
+
+    #[test]
+    fn grok_bot_hidden_when_unified_or_without_an_included_limit() {
+        for sand in [
+            json!({"usagePercent": 10, "isUnified": true}),
+            json!({"usagePercent": 10, "includedLimitZero": true}),
+            json!({"usagePercent": 10, "hasNonZeroIncludedLimit": false}),
+        ] {
+            let bundle = bundle_from_cursor("ultra", &plan_named("Ultra"), &json!({}), &sand, &Value::Null, None);
+            assert!(bundle.provider.limits.iter().all(|l| l.label != "Grok Bot weekly"));
+        }
+    }
 }
+

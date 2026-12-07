@@ -37,16 +37,28 @@ Tokai follows the same windows Claude Monitor uses from the usage payload.
 Hero rule (never a blended total of separate wallets):
 
 1. On Extra Credits after the plan is exhausted → ring is Extra Credits
-2. Else if a session window exists → Current Session
-3. Else → Weekly, or the hottest per-model weekly cap if it is fuller
+2. Else if Weekly is spent but the session is not → Weekly (that is what blocks the user)
+3. Else if a session window exists → Current Session
+4. Else → Weekly, or the hottest per-model weekly cap if it is fuller
+
+"On Extra Credits" needs credits that can actually pay: enabled, not switched off by the user, and under their own monthly cap. Otherwise the mode is **Plan limit reached** and the Extra Credits row still shows its meter.
+
+A window the API returns without a reset time still shows; its reset caption is hidden.
 
 ## Team and Enterprise
 
 Team and Enterprise replace **Individual** as the shape on the chip.
 
+- Team or Enterprise always wins over Individual words. A premium seat can carry a `20x` rate tier; that does not make it Individual Ultra.
+- When `~/.claude.json` has `oauthAccount.seatTier` (for example `premium`), the badge shows it after the type label: `TEAM` + `Premium`. Without it the badge is just `Team` or `Enterprise`.
+
 - Plan limits still come from the same Claude usage fields when Claude Code is signed into that org.
 - Org-wide member dashboards and Admin Analytics are separate from the Claude Code OAuth usage endpoint.
 - Tokai’s Team/Enterprise UI slots exist; full org Admin wiring is still incomplete.
+
+## API-only (Console login)
+
+Claude Code can sign in with a Console account instead of claude.ai. Then there is no `claudeAiOauth` and no plan windows. When Tokai finds a Console key (`primaryApiKey` or approved keys in `~/.claude.json`, or `~/.config/anthropic/configs/*.json`) and no plan login, the Claude tab shows only the **API** badge, a note that plan limits do not apply, and the **API** row.
 
 ## Where plan usage comes from
 
@@ -66,7 +78,10 @@ Fallback if the network or auth path fails:
 ~/.claude.json → cachedUsageUtilization
 ```
 
-That cache can lag. Prefer a successful OAuth read for live KPIs.
+That cache can lag. Prefer a successful OAuth read for live KPIs. When Tokai falls back to it:
+
+- Windows whose reset time has already passed are hidden, not shown with last period's percent
+- Confidence drops to Medium when the cache is older than 15 minutes or a window was hidden
 
 ### Setup for plan bars (Individual / Team / Enterprise via Claude Code)
 

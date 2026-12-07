@@ -61,6 +61,7 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
     let mut notes = Vec::new();
     let mut worst = Confidence::High;
     let mut updated_at: Option<String> = None;
+    let mut claude_error: Option<String> = None;
 
     match claude::collect_claude() {
         Ok(bundle) => {
@@ -83,6 +84,7 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
         Err(err) => {
             eprintln!("[tokai] provider claude failed: {err}");
             notes.push(format!("claude unavailable ({err})"));
+            claude_error = Some(err.to_string());
             worst = worse_confidence(worst, Confidence::Unavailable);
         }
     }
@@ -106,10 +108,55 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
             eprintln!("[tokai] provider cursor failed: {err}");
             notes.push(format!("cursor unavailable ({err})"));
             worst = worse_confidence(worst, Confidence::Unavailable);
+            bundles.push(unavailable_bundle("cursor", "Cursor", "Cu", err.to_string()));
         }
     }
 
-    merge_bundles(bundles, notes, worst, updated_at)
+    let mut snapshot = merge_bundles(bundles, notes, worst, updated_at);
+    if let Some(err) = claude_error {
+        snapshot.account.plan_mode_note = format!("Claude usage is not available. {err}");
+    }
+    snapshot
+}
+
+/// Keeps a failed provider visible with its reason instead of dropping it.
+fn unavailable_bundle(id: &str, name: &str, symbol: &str, reason: String) -> ProviderBundle {
+    ProviderBundle {
+        provider: ProviderUsage {
+            id: id.into(),
+            name: name.into(),
+            symbol: symbol.into(),
+            plan: "Unavailable".into(),
+            account_type: String::new(),
+            has_api: false,
+            source: id.into(),
+            limits: Vec::new(),
+            confidence: Confidence::Unavailable,
+            note: reason.clone(),
+        },
+        models: Vec::new(),
+        account: AccountInfo {
+            mode: AccountMode::Unknown,
+            tier: IndividualTier::Unknown,
+            plan_label: String::new(),
+            plan_mode: PlanMode::Unknown,
+            plan_mode_note: String::new(),
+            pockets: Vec::new(),
+        },
+        session_used_percent: None,
+        session_resets_in: None,
+        weekly_used_percent: None,
+        weekly_resets_in: None,
+        extra_used_percent: None,
+        extra_detail: None,
+        api_used_percent: None,
+        api_detail: None,
+        resets_in: None,
+        reset_detail: None,
+        confidence: Confidence::Unavailable,
+        note: reason,
+        updated_at: None,
+    }
 }
 
 fn worse_confidence(a: Confidence, b: Confidence) -> Confidence {
@@ -157,7 +204,10 @@ fn merge_bundles(
     let mut resets_in = "n/a".to_string();
     let mut reset_detail = "No provider windows yet".to_string();
 
-    for bundle in bundles {
+    for mut bundle in bundles {
+        if bundle.provider.note.is_empty() {
+            bundle.provider.note = bundle.note.clone();
+        }
         // Claude owns the shared hero. Cursor (and later Codex) stay on their
         // own provider limits so a second plan cannot overwrite those percents.
         let drives_hero = bundle.provider.source == "claude";
@@ -217,26 +267,33 @@ fn merge_bundles(
     }
 
     // Hero shows the live constraint, never a blended total of separate wallets.
-    // On credits: Extra Credits. Else: session if the tier has one. Else: the
-    // fuller of weekly vs the hottest per-model weekly cap (usually Fable).
-    let hottest_model = models.iter().max_by_key(|m| m.used_percent);
+    // 1. On credits: Extra Credits.
+    // 2. Weekly spent while the session is not: weekly is what blocks the user.
+    // 3. A session window: Current Session.
+    // 4. Else the fuller of weekly vs the hottest per-model weekly cap.
+    let hottest_model = models
+        .iter()
+        .filter(|m| m.source == "claude")
+        .max_by_key(|m| m.used_percent);
+    let weekly_hero = || {
+        (
+            "Weekly · all models".to_string(),
+            weekly,
+            weekly_resets.clone(),
+            0,
+        )
+    };
+    let session_full = session.is_some_and(|s| s >= 100);
     let (primary_label, primary_used, primary_resets, daily_alias) =
-        if matches!(account.plan_mode, PlanMode::OnCredits) {
-            if let Some(p) = extra {
-                (
-                    "Extra Credits".to_string(),
-                    p.min(100),
-                    "monthly".to_string(),
-                    0,
-                )
-            } else {
-                (
-                    "Weekly · all models".to_string(),
-                    weekly,
-                    weekly_resets.clone(),
-                    0,
-                )
-            }
+        if let (PlanMode::OnCredits, Some(p)) = (&account.plan_mode, extra) {
+            (
+                "Extra Credits".to_string(),
+                p.min(100),
+                "monthly".to_string(),
+                0,
+            )
+        } else if have_weekly && weekly >= 100 && !session_full {
+            weekly_hero()
         } else if let Some(s) = session {
             (
                 "Current Session".to_string(),
@@ -246,7 +303,9 @@ fn merge_bundles(
                     .unwrap_or_else(|| resets_in.clone()),
                 s,
             )
-        } else if let Some(model) = hottest_model.filter(|m| m.used_percent > weekly) {
+        } else if let Some(model) =
+            hottest_model.filter(|m| !have_weekly || m.used_percent > weekly)
+        {
             (
                 format!("{} weekly", model.name),
                 model.used_percent,
@@ -254,12 +313,7 @@ fn merge_bundles(
                 0,
             )
         } else {
-            (
-                "Weekly · all models".to_string(),
-                weekly,
-                weekly_resets.clone(),
-                0,
-            )
+            weekly_hero()
         };
 
     UsageSnapshot {
