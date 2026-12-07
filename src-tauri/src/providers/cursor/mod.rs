@@ -1,14 +1,13 @@
 //! Cursor desktop usage.
 //!
-//! Reads the local Cursor session from `state.vscdb` and asks the same
-//! Connect endpoint the IDE uses for the current billing period. The access
-//! token stays in memory. Tokai does not write Cursor's database.
+//! Reads the local Cursor session from `state.vscdb` (read-only, with the
+//! SQLite built into Tokai) and asks the same Connect endpoints the IDE uses.
+//! Tokai never writes Cursor's database and never refreshes its token: the
+//! token lasts weeks and Cursor renews it whenever it runs.
 
 mod map;
 
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::Mutex;
 
 use serde_json::Value;
 
@@ -19,44 +18,24 @@ use crate::providers::{ProviderBundle, ProviderError};
 const PERIOD_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
 const PLAN_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo";
 const GROK_BOT_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus";
-const TOKEN_URL: &str = "https://api2.cursor.sh/oauth/token";
 const CREDIT_GRANTS_URL: &str =
     "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCreditGrantsBalance";
 const STRIPE_URL: &str = "https://cursor.com/api/auth/stripe";
 const USAGE_SUMMARY_URL: &str = "https://cursor.com/api/usage-summary";
-/// Public Cursor desktop OAuth client id.
-const OAUTH_CLIENT_ID: &str = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
-
-/// A refreshed access token kept in memory, tied to the Cursor login it came
-/// from. Signing in to another account in Cursor changes the stored token, which
-/// discards this cache.
-struct FreshAccess {
-    source: String,
-    token: String,
-    exp_ms: u64,
-}
-
-static FRESH_ACCESS: Mutex<Option<FreshAccess>> = Mutex::new(None);
+const EXPIRED: &str = "Cursor's sign-in has expired. Open Cursor once to refresh it.";
 
 pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
-    let membership = read_auth_value("cursorAuth/stripeMembershipType")?.unwrap_or_default();
-    let access = read_auth_value("cursorAuth/accessToken")?
-        .ok_or_else(|| {
-            ProviderError::Missing("Cursor is installed but not signed in. Open Cursor and sign in.".into())
-        })?;
-    let refresh = read_auth_value("cursorAuth/refreshToken")?;
-    let mut token = fresh_access_token(&access, refresh.as_deref(), false)?;
-
-    let period = match connect_post(PERIOD_URL, &token) {
-        Err(ProviderError::Auth(_)) => {
-            // The token looked valid but was revoked. Refresh once and retry.
-            forget();
-            token = fresh_access_token(&access, refresh.as_deref(), true)?;
-            connect_post(PERIOD_URL, &token)?
-        }
-        other => other?,
-    };
-    let access = token;
+    let auth = read_auth()?;
+    let membership = auth.membership.unwrap_or_default();
+    let access = auth.access_token.ok_or_else(|| {
+        ProviderError::Missing("Cursor is installed but not signed in. Open Cursor and sign in.".into())
+    })?;
+    // Read-only: Tokai never refreshes Cursor's token. It lasts weeks, and
+    // Cursor renews it whenever it runs.
+    if jwt::exp_ms(&access).is_some_and(|exp| exp <= now_unix_ms()) {
+        return Err(ProviderError::Auth(EXPIRED.into()));
+    }
+    let period = connect_post(PERIOD_URL, &access)?;
     // The rest only adds detail; read it side by side so one slow call costs
     // one timeout, not five.
     let (plan, grok_bot, summary, stripe, grants) = std::thread::scope(|scope| {
@@ -82,122 +61,75 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
     Ok(bundle)
 }
 
+/// `~/.config/Cursor` on Linux, `~/Library/Application Support/Cursor` on
+/// macOS, `%APPDATA%/Cursor` on Windows.
 fn db_path() -> Result<PathBuf, ProviderError> {
-    let home = std::env::var_os("HOME").ok_or_else(|| ProviderError::Missing("HOME unset".into()))?;
-    Ok(PathBuf::from(home)
-        .join(".config")
+    let config = crate::providers::paths::config()
+        .ok_or_else(|| ProviderError::Missing("Install Cursor and sign in.".into()))?;
+    Ok(config
         .join("Cursor")
         .join("User")
         .join("globalStorage")
         .join("state.vscdb"))
 }
 
-fn read_auth_value(key: &str) -> Result<Option<String>, ProviderError> {
+struct CursorAuth {
+    access_token: Option<String>,
+    membership: Option<String>,
+}
+
+/// Cursor's sign-in from its state database, opened read-only with the SQLite
+/// built into Tokai (no system sqlite3 needed, which Windows lacks).
+fn read_auth() -> Result<CursorAuth, ProviderError> {
     let path = db_path()?;
     if !path.exists() {
         return Err(ProviderError::Missing("Install Cursor and sign in.".into()));
     }
-    let uri = format!("file:{}?mode=ro", path.display());
-    let output = Command::new("sqlite3")
-        .arg(&uri)
-        .arg(format!(
-            "SELECT value FROM ItemTable WHERE key = '{key}' LIMIT 1;"
-        ))
-        .output()
-        .map_err(|err| {
-            if err.kind() == std::io::ErrorKind::NotFound {
-                ProviderError::Io(
-                    "Tokai reads Cursor's sign-in with the sqlite3 command. Install sqlite3.".into(),
-                )
-            } else {
-                ProviderError::Io(format!("sqlite3: {err}"))
-            }
-        })?;
-    if !output.status.success() {
-        return Err(ProviderError::Io(
-            "could not read Cursor auth from state.vscdb".into(),
-        ));
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if text.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(text))
-    }
+    read_auth_from(&path)
 }
 
-fn fresh_access_token(
-    stored: &str,
-    refresh: Option<&str>,
-    force_refresh: bool,
-) -> Result<String, ProviderError> {
-    let now = now_unix_ms();
-    if !force_refresh {
-        if let Ok(guard) = FRESH_ACCESS.lock() {
-            if let Some(fresh) = guard.as_ref() {
-                if fresh.source == stored && fresh.exp_ms > now.saturating_add(60_000) {
-                    return Ok(fresh.token.clone());
-                }
+fn read_auth_from(path: &std::path::Path) -> Result<CursorAuth, ProviderError> {
+    use rusqlite::{types::ValueRef, Connection, OpenFlags};
+
+    let unreadable = |err: rusqlite::Error| {
+        ProviderError::Io(format!("could not read Cursor's sign-in from state.vscdb: {err}"))
+    };
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(unreadable)?;
+    // Cursor may be writing; wait briefly instead of failing on a busy lock.
+    let _ = db.busy_timeout(std::time::Duration::from_secs(2));
+    let mut query = db
+        .prepare("SELECT key, value FROM ItemTable WHERE key IN (?1, ?2)")
+        .map_err(unreadable)?;
+    let mut auth = CursorAuth {
+        access_token: None,
+        membership: None,
+    };
+    let mut rows = query
+        .query(["cursorAuth/accessToken", "cursorAuth/stripeMembershipType"])
+        .map_err(unreadable)?;
+    while let Some(row) = rows.next().map_err(unreadable)? {
+        let key: String = row.get(0).map_err(unreadable)?;
+        // VS Code's ItemTable declares value as BLOB but stores text.
+        let value = match row.get_ref(1).map_err(unreadable)? {
+            ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+                String::from_utf8_lossy(bytes).trim().to_string()
             }
+            _ => String::new(),
+        };
+        if value.is_empty() {
+            continue;
         }
-        if jwt::exp_ms(stored).is_some_and(|exp| exp > now.saturating_add(60_000)) {
-            remember(stored, stored);
-            return Ok(stored.to_string());
+        match key.as_str() {
+            "cursorAuth/accessToken" => auth.access_token = Some(value),
+            "cursorAuth/stripeMembershipType" => auth.membership = Some(value),
+            _ => {}
         }
     }
-    let refresh = refresh.ok_or_else(|| {
-        ProviderError::Auth("Cursor session expired. Open Cursor and sign in again.".into())
-    })?;
-    let rotated = refresh_access_token(refresh)?;
-    remember(stored, &rotated);
-    Ok(rotated)
-}
-
-fn remember(source: &str, token: &str) {
-    let exp_ms = jwt::exp_ms(token).unwrap_or(0);
-    if let Ok(mut guard) = FRESH_ACCESS.lock() {
-        *guard = Some(FreshAccess {
-            source: source.to_string(),
-            token: token.to_string(),
-            exp_ms,
-        });
-    }
-}
-
-fn forget() {
-    if let Ok(mut guard) = FRESH_ACCESS.lock() {
-        *guard = None;
-    }
-}
-
-fn refresh_access_token(refresh: &str) -> Result<String, ProviderError> {
-    let response = ureq::post(TOKEN_URL)
-        .set("Content-Type", "application/json")
-        .timeout(std::time::Duration::from_secs(10))
-        .send_json(serde_json::json!({
-            "grant_type": "refresh_token",
-            "client_id": OAUTH_CLIENT_ID,
-            "refresh_token": refresh,
-        }))
-        .map_err(|err| match err {
-            ureq::Error::Status(400 | 401 | 403, _) => {
-                ProviderError::Auth("Cursor session expired. Open Cursor and sign in again.".into())
-            }
-            other => ProviderError::Io(format!("cursor token refresh failed: {other}")),
-        })?;
-    let body: Value = response
-        .into_json()
-        .map_err(|err| ProviderError::Parse(format!("cursor token json: {err}")))?;
-    if body.get("shouldLogout").and_then(|v| v.as_bool()) == Some(true) {
-        return Err(ProviderError::Auth(
-            "Cursor session expired. Open Cursor and sign in again.".into(),
-        ));
-    }
-    body.get("access_token")
-        .and_then(|v| v.as_str())
-        .filter(|token| !token.is_empty())
-        .map(|token| token.to_string())
-        .ok_or_else(|| ProviderError::Auth("Cursor token refresh returned no access token".into()))
+    Ok(auth)
 }
 
 /// Team and Enterprise seats often omit plan percentages on the period call.
@@ -242,9 +174,7 @@ fn connect_post(url: &str, access: &str) -> Result<Value, ProviderError> {
         .set("Connect-Protocol-Version", "1")
         .send_json(serde_json::json!({}))
         .map_err(|err| match err {
-            ureq::Error::Status(401 | 403, _) => {
-                ProviderError::Auth("Cursor usage unauthorized".into())
-            }
+            ureq::Error::Status(401 | 403, _) => ProviderError::Auth(EXPIRED.into()),
             other => ProviderError::Io(format!("cursor usage request failed: {other}")),
         })?;
     response
@@ -255,6 +185,37 @@ fn connect_post(url: &str, access: &str) -> Result<Value, ProviderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_cursor_sign_in_from_text_or_blob_values() {
+        let dir = std::env::temp_dir().join(format!("tokai-cursor-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.vscdb");
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB);
+                 INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', CAST('a.b.c' AS BLOB));
+                 INSERT INTO ItemTable VALUES ('cursorAuth/stripeMembershipType', 'pro_plus');
+                 INSERT INTO ItemTable VALUES ('cursorAuth/refreshToken', 'never-read');",
+            )
+            .unwrap();
+        }
+        let auth = read_auth_from(&path).expect("read-only open");
+        assert_eq!(auth.access_token.as_deref(), Some("a.b.c"));
+        assert_eq!(auth.membership.as_deref(), Some("pro_plus"));
+
+        let empty = dir.join("empty.vscdb");
+        let _ = std::fs::remove_file(&empty);
+        rusqlite::Connection::open(&empty)
+            .unwrap()
+            .execute_batch("CREATE TABLE ItemTable (key TEXT, value BLOB);")
+            .unwrap();
+        let auth = read_auth_from(&empty).unwrap();
+        assert!(auth.access_token.is_none(), "signed out: no token");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn reads_live_cursor_period_when_signed_in() {

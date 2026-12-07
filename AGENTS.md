@@ -26,7 +26,11 @@ src-tauri/src/providers/
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
 
 Human-facing Claude account / plan / API setup lives in [`docs/claude-accounts.md`](docs/claude-accounts.md). Keep that doc in sync when pockets or credentials change.
-Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-accounts.md). Never refresh or rewrite `~/.codex/auth.json`: OpenAI refresh tokens are single use, so rotating one signs Codex out.
+Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-accounts.md). Where each sign-in lives on Linux, macOS, and Windows is in [`docs/platforms.md`](docs/platforms.md).
+
+**Read-only sign-ins.** Tokai never refreshes, rewrites, or deletes another tool's credentials (Claude Code, Codex, Cursor). Rotating a refresh token can sign that tool out; OpenAI's are single use. An expired token means: show the last figures with their age and ask the user to open the tool. `read_only_tests` in `providers/mod.rs` guards this.
+
+**Paths.** Use `providers::paths` (home, config, cache per OS), never `$HOME` directly: Windows has no `HOME`. OS credential stores go through `providers::secrets` (read-only). Cursor's database is read with the bundled SQLite (`rusqlite`), not a `sqlite3` binary.
 
 ## Accounting rules
 

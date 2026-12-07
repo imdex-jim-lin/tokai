@@ -7,6 +7,8 @@ mod claude;
 mod codex;
 mod cursor;
 mod jwt;
+mod paths;
+mod secrets;
 mod snapshot;
 mod timefmt;
 
@@ -425,6 +427,32 @@ fn chrono_now_iso() -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     format!("{secs}")
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    /// Tokai must never write another tool's sign-in: rotating or rewriting a
+    /// token can sign that tool out. Guard against it coming back.
+    #[test]
+    fn no_adapter_writes_or_refreshes_credentials() {
+        let sources = [
+            include_str!("claude/oauth.rs"),
+            include_str!("claude/local.rs"),
+            include_str!("claude/account.rs"),
+            include_str!("codex/mod.rs"),
+            include_str!("cursor/mod.rs"),
+        ];
+        for source in sources {
+            let code: String = source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for banned in ["grant_type", "refresh_token\":", "set_password", "delete_credential"] {
+                assert!(!code.contains(banned), "found {banned:?} in an adapter");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

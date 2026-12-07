@@ -95,9 +95,9 @@ Preferred path (same idea as Claude Code’s `/usage` screen):
 GET https://api.anthropic.com/api/oauth/usage
 ```
 
-- Auth: Bearer token from `~/.claude/.credentials.json` (`claudeAiOauth.accessToken`)
+- Auth: Claude Code's bearer token (`claudeAiOauth.accessToken`): `~/.claude/.credentials.json` on Linux and Windows (`%USERPROFILE%\.claude`), the **`Claude Code-credentials` Keychain item** on macOS
 - Headers: `anthropic-beta: oauth-2025-04-20`, Claude Code User-Agent
-- On expiry or 401, Tokai refreshes at `https://console.anthropic.com/v1/oauth/token` with Claude Code’s public client id and writes credentials back atomically (mode `0600`)
+- **Read-only.** Tokai never refreshes or rewrites Claude Code's sign-in, so it cannot sign Claude Code out. The token lasts hours and Claude Code renews it whenever it runs. While it is expired (or answers 401), Tokai shows the last live result with its age, then the local cache.
 
 Fallback if the network or auth path fails:
 
@@ -113,7 +113,7 @@ That cache can lag. Prefer a successful OAuth read for live KPIs. When Tokai fal
 ### Setup for plan bars (Individual / Team / Enterprise via Claude Code)
 
 1. Install and sign in to [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude /login`).
-2. Confirm `~/.claude/.credentials.json` exists and contains `claudeAiOauth`.
+2. Linux / Windows: confirm `~/.claude/.credentials.json` exists and contains `claudeAiOauth`. macOS: Claude Code keeps it in the Keychain; the first time Tokai reads it, macOS asks to allow access. Choose **Always Allow**.
 3. Open Tokai. The Claude tab should show the plan chip and meters after the first refresh.
 4. Use the interval menu next to refresh (1m / 2m / 5m / 10m / 30m), or hit refresh for an immediate pull.
 

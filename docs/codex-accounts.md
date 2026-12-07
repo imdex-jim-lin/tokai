@@ -58,7 +58,15 @@ Fallback: the newest `rate_limits` snapshot Codex writes into `~/.codex/sessions
 - Windows whose reset time already passed are hidden, not shown with last period's percent
 - Confidence is Medium for a fresh snapshot, Low once it is older than 15 minutes or a window was hidden
 
-`CODEX_HOME` is honored when set.
+`CODEX_HOME` is honored when set. Otherwise the folder is `~/.codex` (`%USERPROFILE%\.codex` on Windows).
+
+### Keyring sign-ins
+
+With `cli_auth_credentials_store = "keyring"` (or `"auto"` where a keyring works) in `config.toml`, Codex keeps the same JSON in the OS credential store instead of `auth.json`. When there is no `auth.json`, Tokai reads that entry (read-only):
+
+- Service `Codex Auth`, account `cli|` + the first 16 hex digits of SHA-256 over the canonical Codex folder path (Codex's own `compute_store_key`)
+- macOS Keychain (asks once; choose **Always Allow**), Windows Credential Manager, Linux Secret Service
+- Codex's separate encrypted "secrets" backend is not read
 
 ## Tokens
 

@@ -49,7 +49,7 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
     if !home.exists() {
         return Err(ProviderError::Missing("Install Codex, then run codex login.".into()));
     }
-    let auth = read_auth(&home.join("auth.json"))?;
+    let auth = load_auth(&home)?;
 
     if !auth.chatgpt {
         if auth.has_api_key {
@@ -131,9 +131,36 @@ fn codex_home() -> Result<PathBuf, ProviderError> {
     if let Some(dir) = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(dir));
     }
-    let home =
-        std::env::var_os("HOME").ok_or_else(|| ProviderError::Missing("HOME unset".into()))?;
-    Ok(PathBuf::from(home).join(".codex"))
+    Ok(crate::providers::paths::home()?.join(".codex"))
+}
+
+/// Codex keeps its sign-in in `auth.json` by default. With
+/// `cli_auth_credentials_store = "keyring"` (or `auto` where a keyring works)
+/// the same JSON lives in the OS credential store instead.
+fn load_auth(home: &Path) -> Result<CodexAuth, ProviderError> {
+    let file = home.join("auth.json");
+    if file.exists() {
+        return read_auth(&file);
+    }
+    if let Some(raw) = crate::providers::secrets::read(KEYRING_SERVICE, &keyring_account(home)) {
+        let root: Value = serde_json::from_str(&raw)
+            .map_err(|e| ProviderError::Parse(format!("parse Codex keyring entry: {e}")))?;
+        return parse_auth(&root);
+    }
+    Err(ProviderError::Missing(NOT_SIGNED_IN.into()))
+}
+
+/// Codex's keyring service name.
+const KEYRING_SERVICE: &str = "Codex Auth";
+
+/// Codex names its keyring account after its home folder:
+/// `cli|` + the first 16 hex digits of SHA-256 over the canonical path.
+fn keyring_account(home: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let canonical = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let digest = Sha256::digest(canonical.to_string_lossy().as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("cli|{}", &hex[..16])
 }
 
 fn read_auth(path: &Path) -> Result<CodexAuth, ProviderError> {
@@ -144,6 +171,10 @@ fn read_auth(path: &Path) -> Result<CodexAuth, ProviderError> {
         .map_err(|e| ProviderError::Io(format!("read {}: {e}", path.display())))?;
     let root: Value = serde_json::from_str(&raw)
         .map_err(|e| ProviderError::Parse(format!("parse {}: {e}", path.display())))?;
+    parse_auth(&root)
+}
+
+fn parse_auth(root: &Value) -> Result<CodexAuth, ProviderError> {
 
     let token = |key: &str| {
         root.pointer(&format!("/tokens/{key}"))
@@ -355,6 +386,17 @@ mod tests {
         assert_eq!(rl["plan_type"], "plus");
         assert_eq!(at, parse_iso_to_unix("2026-12-07T07:15:21Z"));
         assert!(parse_snapshot_line(r#"{"payload":{"rate_limits":null}}"#).is_none());
+    }
+
+    #[test]
+    fn keyring_account_matches_codex_naming() {
+        // Same derivation as codex-rs/login/src/auth/storage.rs compute_store_key.
+        let account = keyring_account(Path::new("/nonexistent/codex-home"));
+        assert!(account.starts_with("cli|"));
+        assert_eq!(account.len(), 4 + 16);
+        // Independent check: python3 -c "import hashlib;
+        // print(hashlib.sha256(b'/nonexistent/codex-home').hexdigest()[:16])"
+        assert_eq!(account, "cli|b5d85b424b15c4d9");
     }
 
     #[test]

@@ -5,7 +5,6 @@
 //! subscription name. The pocket pills are every shape we can see.
 
 use std::fs;
-use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -32,7 +31,7 @@ pub struct ResolvedAccount {
 
 pub fn load_account_signals() -> AccountSignals {
     let mut signals = AccountSignals::default();
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    let Ok(home) = crate::providers::paths::home() else {
         return signals;
     };
 
@@ -56,11 +55,15 @@ pub fn load_account_signals() -> AccountSignals {
         }
     }
 
-    let configs = home.join(".config").join("anthropic").join("configs");
-    if configs
-        .read_dir()
-        .ok()
-        .into_iter()
+    // The Anthropic CLI keeps profiles under ~/.config on every OS; also look in
+    // the platform config folder (Library/Application Support, AppData).
+    let mut config_dirs = vec![home.join(".config").join("anthropic").join("configs")];
+    if let Some(dir) = crate::providers::paths::config() {
+        config_dirs.push(dir.join("anthropic").join("configs"));
+    }
+    if config_dirs
+        .iter()
+        .filter_map(|dir| dir.read_dir().ok())
         .flatten()
         .filter_map(|entry| entry.ok())
         .any(|entry| {

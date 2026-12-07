@@ -2,7 +2,12 @@
 //!
 //! Same path Claude Code's `/usage` screen uses:
 //! `GET https://api.anthropic.com/api/oauth/usage`
-//! with the bearer token from `~/.claude/.credentials.json`.
+//! with Claude Code's bearer token: `~/.claude/.credentials.json` on Linux and
+//! Windows, the `Claude Code-credentials` Keychain item on macOS.
+//!
+//! Read-only: Tokai never refreshes or rewrites Claude Code's sign-in, so it
+//! can never sign Claude Code out. When the token has expired, Tokai shows the
+//! last live result (with its age) until Claude Code renews the token.
 //!
 //! Mapping matches Claude Monitor's org `/usage` parser (prefer `limits[]`,
 //! Fable from `weekly_scoped`, credits in minor units).
@@ -23,10 +28,8 @@ use crate::providers::timefmt::{
 use crate::providers::{Confidence, InfoRow, ProviderBundle, ProviderError, UsageProvider};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-const TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
-/// Public Claude Code OAuth client id (used by the CLI itself).
-const OAUTH_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+const EXPIRED: &str = "Claude Code's sign-in has expired. Open Claude Code once to refresh it.";
 const USER_AGENT: &str = "claude-code/2.1.337";
 
 #[derive(Debug, Default)]
@@ -38,17 +41,11 @@ impl UsageProvider for ClaudeOauthProvider {
     }
 
     fn collect(&self) -> Result<ProviderBundle, ProviderError> {
-        let cred_path = credentials_path()?;
-        let mut root: Value = read_json(&cred_path)?;
-        let refreshed = {
-            let oauth = root.get_mut("claudeAiOauth").ok_or_else(|| {
-                ProviderError::Missing("claudeAiOauth missing (API key mode?)".into())
-            })?;
-            ensure_fresh_access_token(oauth)?
-        };
-        if refreshed {
-            write_credentials_atomic(&cred_path, &root)?;
+        let root = load_credentials()?;
+        if root.get("claudeAiOauth").is_none() {
+            return Err(ProviderError::Missing("claudeAiOauth missing (API key mode?)".into()));
         }
+        let expired = token_expired(&root);
 
         let access = oauth_string(&root, "accessToken")?;
         let subscription = root
@@ -68,25 +65,8 @@ impl UsageProvider for ClaudeOauthProvider {
             .unwrap_or("")
             .to_string();
 
-        let (raw, fetched_ms) = match live_or_cached(&access, &account)? {
+        let (raw, fetched_ms) = match live_or_cached(&access, &account, expired)? {
             Live::Fetched(raw, at) | Live::Cached(raw, at) => (raw, at),
-            Live::Unauthorized => {
-                eprintln!("[tokai] claude oauth usage 401; refreshing token");
-                {
-                    let oauth = root.get_mut("claudeAiOauth").ok_or_else(|| {
-                        ProviderError::Missing("claudeAiOauth missing".into())
-                    })?;
-                    refresh_access_token(oauth)?;
-                }
-                write_credentials_atomic(&cred_path, &root)?;
-                let access = oauth_string(&root, "accessToken")?;
-                match live_or_cached(&access, &account)? {
-                    Live::Fetched(raw, at) | Live::Cached(raw, at) => (raw, at),
-                    Live::Unauthorized => {
-                        return Err(ProviderError::Auth("oauth usage unauthorized".into()))
-                    }
-                }
-            }
         };
         let usage: OauthUsage = serde_json::from_value(raw)
             .map_err(|e| ProviderError::Parse(format!("oauth usage json: {e}")))?;
@@ -215,8 +195,6 @@ enum Live {
     /// The last live result, read at this unix ms (recent, or the endpoint is
     /// rate limited or unreachable right now).
     Cached(Value, u64),
-    /// The token was rejected; refresh it and ask again.
-    Unauthorized,
 }
 
 /// The last live usage body, kept on disk so a restart or a 429 shows that
@@ -235,11 +213,7 @@ struct LiveCache {
 }
 
 fn live_cache_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(base.join("tokai").join("claude-usage.json"))
+    Some(crate::providers::paths::tokai_cache()?.join("claude-usage.json"))
 }
 
 fn load_live_cache(account: &str) -> LiveCache {
@@ -266,10 +240,15 @@ fn save_live_cache(cache: &LiveCache) {
     }
 }
 
-fn live_or_cached(access: &str, account: &str) -> Result<Live, ProviderError> {
+fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, ProviderError> {
     let now = now_unix_ms();
     let mut cache = load_live_cache(account);
     let remembered = |cache: &LiveCache| cache.usage.clone().map(|u| Live::Cached(u, cache.fetched_ms));
+
+    // An expired token would only earn a 401; wait for Claude Code to renew it.
+    if expired {
+        return remembered(&cache).ok_or_else(|| ProviderError::Auth(EXPIRED.into()));
+    }
 
     if now < cache.fetched_ms + MIN_LIVE_INTERVAL_MS {
         if let Some(live) = remembered(&cache) {
@@ -301,7 +280,9 @@ fn live_or_cached(access: &str, account: &str) -> Result<Live, ProviderError> {
             save_live_cache(&cache);
             Ok(Live::Fetched(raw, now))
         }
-        Err(ureq::Error::Status(401 | 403, _)) => Ok(Live::Unauthorized),
+        Err(ureq::Error::Status(401 | 403, _)) => {
+            remembered(&cache).ok_or_else(|| ProviderError::Auth(EXPIRED.into()))
+        }
         Err(ureq::Error::Status(429, response)) => {
             let wait_secs = response
                 .header("retry-after")
@@ -331,76 +312,45 @@ fn ago(secs: u64) -> String {
     }
 }
 
-/// Returns true when the token object was rotated and should be persisted.
-fn ensure_fresh_access_token(oauth: &mut Value) -> Result<bool, ProviderError> {
-    let expires_at = oauth.get("expiresAt").and_then(|v| v.as_u64()).unwrap_or(0);
-    let expires_ms = if expires_at >= 100_000_000_000 {
-        expires_at
-    } else {
-        expires_at.saturating_mul(1000)
-    };
-    // Refresh a minute early.
-    if expires_ms > now_unix_ms().saturating_add(60_000) {
-        return Ok(false);
-    }
-    eprintln!("[tokai] claude oauth token near expiry; refreshing");
-    refresh_access_token(oauth)?;
-    Ok(true)
-}
-
-fn refresh_access_token(oauth: &mut Value) -> Result<(), ProviderError> {
-    let refresh = oauth
-        .get("refreshToken")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| ProviderError::Missing("refreshToken missing".into()))?
-        .to_string();
-
-    let body = ureq::post(TOKEN_URL)
-        .timeout(std::time::Duration::from_secs(10))
-        .set("Content-Type", "application/json")
-        .set("anthropic-beta", OAUTH_BETA)
-        .set("User-Agent", USER_AGENT)
-        .send_json(serde_json::json!({
-            "grant_type": "refresh_token",
-            "refresh_token": refresh,
-            "client_id": OAUTH_CLIENT_ID,
-        }))
-        .map_err(|e| match e {
-            ureq::Error::Status(400 | 401 | 403, _) => {
-                ProviderError::Auth("refresh rejected; run claude /login".into())
-            }
-            other => ProviderError::Io(format!("token refresh failed: {other}")),
-        })?;
-
-    let token: TokenResponse = body
-        .into_json()
-        .map_err(|e| ProviderError::Parse(format!("token refresh json: {e}")))?;
-
-    let obj = oauth
-        .as_object_mut()
-        .ok_or_else(|| ProviderError::Parse("claudeAiOauth not an object".into()))?;
-    obj.insert("accessToken".into(), Value::String(token.access_token));
-    if let Some(refresh) = token.refresh_token {
-        obj.insert("refreshToken".into(), Value::String(refresh));
-    }
-    let expires_at_ms = now_unix_ms().saturating_add(token.expires_in.unwrap_or(3600) * 1000);
-    obj.insert("expiresAt".into(), Value::from(expires_at_ms));
-    Ok(())
-}
-
-fn credentials_path() -> Result<PathBuf, ProviderError> {
-    let home = std::env::var_os("HOME")
-        .ok_or_else(|| ProviderError::Missing("HOME unset".into()))?;
-    let path = PathBuf::from(home).join(".claude").join(".credentials.json");
+/// Claude Code's sign-in: a file on Linux and Windows, a Keychain item on macOS
+/// (where the first read asks the user to let Tokai use it).
+fn load_credentials() -> Result<Value, ProviderError> {
+    let path = crate::providers::paths::home()?
+        .join(".claude")
+        .join(".credentials.json");
     if path.exists() {
-        Ok(path)
-    } else {
-        Err(ProviderError::Missing(format!(
-            "missing {}",
-            path.display()
-        )))
+        return read_json(&path);
     }
+    if let Some(raw) = keychain_credentials() {
+        return serde_json::from_str(&raw)
+            .map_err(|e| ProviderError::Parse(format!("parse Claude Code Keychain item: {e}")));
+    }
+    Err(ProviderError::Missing(format!("missing {}", path.display())))
+}
+
+/// Claude Code stores the same JSON as the credentials file under the
+/// `Claude Code-credentials` service, with the login name as the account.
+/// macOS only; compiled everywhere so Linux builds type-check it.
+fn keychain_credentials() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let user = std::env::var("USER").ok().filter(|u| !u.is_empty())?;
+    crate::providers::secrets::read("Claude Code-credentials", &user)
+}
+
+fn token_expired(root: &Value) -> bool {
+    let expires_at = root
+        .pointer("/claudeAiOauth/expiresAt")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(u64::MAX);
+    // Claude Code writes milliseconds; accept seconds too.
+    let expires_ms = if expires_at < 100_000_000_000 {
+        expires_at.saturating_mul(1000)
+    } else {
+        expires_at
+    };
+    expires_ms <= now_unix_ms()
 }
 
 fn read_json(path: &PathBuf) -> Result<Value, ProviderError> {
@@ -408,23 +358,6 @@ fn read_json(path: &PathBuf) -> Result<Value, ProviderError> {
         .map_err(|e| ProviderError::Io(format!("read {}: {e}", path.display())))?;
     serde_json::from_str(&raw)
         .map_err(|e| ProviderError::Parse(format!("parse {}: {e}", path.display())))
-}
-
-fn write_credentials_atomic(path: &PathBuf, root: &Value) -> Result<(), ProviderError> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| ProviderError::Io("credentials path has no parent".into()))?;
-    let tmp = dir.join(".credentials.json.tokai.tmp");
-    let body = serde_json::to_vec_pretty(root)
-        .map_err(|e| ProviderError::Parse(format!("serialize credentials: {e}")))?;
-    fs::write(&tmp, body).map_err(|e| ProviderError::Io(format!("write temp creds: {e}")))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, path).map_err(|e| ProviderError::Io(format!("replace creds: {e}")))?;
-    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -528,17 +461,20 @@ struct LimitModel {
     display_name: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct TokenResponse {
-    access_token: String,
-    refresh_token: Option<String>,
-    expires_in: Option<u64>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::providers::UsageProvider;
+
+    #[test]
+    fn expiry_reads_milliseconds_or_seconds() {
+        let now = now_unix_ms();
+        let at = |ms: u64| serde_json::json!({"claudeAiOauth": {"expiresAt": ms}});
+        assert!(token_expired(&at(now - 1_000)));
+        assert!(!token_expired(&at(now + 3_600_000)));
+        assert!(!token_expired(&at(now / 1000 + 3_600)), "seconds");
+        assert!(!token_expired(&serde_json::json!({"claudeAiOauth": {}})), "no expiry: try it");
+    }
 
     #[test]
     fn reset_grants_count_only_live_resets() {
@@ -561,7 +497,7 @@ mod tests {
 
     #[test]
     fn reads_live_oauth_usage_when_creds_present() {
-        if credentials_path().is_err() {
+        if load_credentials().is_err() {
             return;
         }
         let bundle = match ClaudeOauthProvider.collect() {

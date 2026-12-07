@@ -44,7 +44,6 @@ pub fn collect_claude() -> Result<ProviderBundle, ProviderError> {
 
 /// Claude Code leaves `~/.claude/` or `~/.claude.json` behind once it has run.
 fn claude_installed() -> bool {
-    std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .is_some_and(|home| home.join(".claude").exists() || home.join(".claude.json").exists())
+    crate::providers::paths::home()
+        .is_ok_and(|home| home.join(".claude").exists() || home.join(".claude.json").exists())
 }

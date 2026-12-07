@@ -133,9 +133,7 @@ fn drop_expired(windows: &mut UsageWindows, now: i64) -> usize {
 }
 
 fn claude_json_path() -> Result<PathBuf, ProviderError> {
-    let home = std::env::var_os("HOME")
-        .ok_or_else(|| ProviderError::Missing("HOME unset".into()))?;
-    Ok(PathBuf::from(home).join(".claude.json"))
+    Ok(crate::providers::paths::home()?.join(".claude.json"))
 }
 
 fn aggregate_models(projects: &BTreeMap<String, ProjectEntry>) -> Vec<ModelUsage> {
