@@ -1,76 +1,99 @@
 # Tokai
 
-Local-first desktop utility that shows how much AI coding subscription capacity you have left across Claude Code, Codex, and Cursor.
+A small desktop panel that shows how much of your **Claude Code**, **Codex** and **Cursor** limits you have left, and an Analytics window with your token usage over time. Local-first, read-only, nothing to configure.
 
-Linux-first: quick panel, analytics view, live Claude plan limits via Claude Code OAuth, Dracula theme.
+<p>
+  <img src="docs/screenshots/panel.png" alt="Tokai quick panel: Claude, Codex and Cursor limits" width="300">
+  &nbsp;
+  <img src="docs/screenshots/analytics.png" alt="Tokai Analytics: tokens by day, share by tool, top models, live limits" width="520">
+</p>
 
-## Claude setup
+<sub>Screenshots use sample data.</sub>
 
-How account shapes (Individual / Team / Enterprise), plan options (Free / Pro / Max / Ultra), Extra Credits, and the Console **API** bar work, plus how to enable real API spend:
+## What it shows
 
-→ **[docs/claude-accounts.md](docs/claude-accounts.md)**
+- **Every limit, per tool:** Claude's session, weekly and per-model caps, Extra Credits; Codex's 5-hour and weekly windows; Cursor's included pools, on-demand spend and Grok Bot. Each with its reset time.
+- **Pace:** how much of a window has passed against how much you have used, with a warning when you are burning faster than an even pace.
+- **Limit resets** you can spend, and when they expire.
+- **Analytics:** tokens by day or hour, share by tool, every model's input, output and cache usage, and when you work, for today, 7 or 30 days.
+- **Plans** for each account type: Claude Free, Pro, Max, Ultra, Team, Enterprise and API; Codex Free through Pro, Business and Enterprise; Cursor Free through Ultra, Teams and Enterprise.
 
-Short version:
+## How it connects
 
-1. Sign in to Claude Code (`claude /login`) for plan bars (session, weekly, Fable, Extra Credits).
-2. The header leads with the account type, then a Claude-colored plan badge (`Individual`, then `Ultra`). API is a separate badge, not glued onto Individual.
-3. The bottom **API** row is Console spend. A filled percentage needs a Console Admin key (or `org:admin`). A normal Claude Code login is not enough.
+There is nothing to set up. Tokai reads the sign-in each tool already saved on your computer and asks that tool's own usage service for the same numbers the tool shows you (Claude Code's `/usage`, Codex's `/status`, Cursor's dashboard). Sign in to a tool and it appears on the next refresh.
 
-## Requirements (Linux)
+- **Read-only.** Tokai never refreshes, rewrites or deletes another tool's sign-in, so it can never sign that tool out.
+- **Local.** Token history comes from the tools' own records: Claude Code transcripts and Codex session logs are read in place on your computer; Cursor's usage events come from your Cursor account. Nothing is uploaded anywhere.
+- **macOS:** the first read of Claude Code's sign-in asks to use its Keychain item. Choose **Always Allow**.
+
+Where each sign-in is read on Linux, macOS and Windows: [docs/platforms.md](docs/platforms.md).
+
+<p>
+  <img src="docs/screenshots/limits.png" alt="Limits view with even-pace ticks and limit resets" width="420">
+  &nbsp;
+  <img src="docs/screenshots/sources.png" alt="Sources: what Tokai reads for each tool" width="420">
+</p>
+
+## Platform status
+
+| Platform | Status |
+| --- | --- |
+| Linux | Verified (KDE and GNOME, X11 and XWayland) |
+| macOS | Builds in CI; not yet tried on real hardware |
+| Windows | Builds in CI; not yet tried on real hardware |
+
+Reports from macOS and Windows users are very welcome.
+
+## Build from source
+
+Requirements:
 
 - Node.js 20+
-- Rust stable (`rustc` / `cargo`)
-- System deps for Tauri 2 on Linux (WebKitGTK, etc.): see [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux)
-
-## Develop
+- Rust (stable)
+- Tauri 2 system libraries: see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). On Linux also `libdbus-1-dev` (for the system keyring).
 
 ```bash
 npm install
-npm run tauri:dev
+npm run tauri:dev      # develop
+npm run tauri build    # release build
 ```
 
-Use `npm run tauri:dev` (not plain `tauri dev`) on GNOME Wayland. It forces `GDK_BACKEND=x11` so the panel can be placed at the bottom-right and dragged. Pure Wayland compositors ignore app-driven window moves.
+On Linux, `npm run tauri:dev` sets `GDK_BACKEND=x11` so the panel can sit at the bottom-right and be dragged; pure Wayland compositors ignore app-driven window moves.
 
-The panel should open immediately at the bottom-right of the primary monitor. Drag it from the header. **Open Analytics...** centers the larger window.
+### Toggle shortcut
 
-### GNOME Wayland (CachyOS default)
-
-GNOME Wayland often blocks tray icons, in-app global hotkeys, and window positioning.
-
-**What works with `npm run tauri:dev`**
-- Panel opens bottom-right on the main monitor
-- Header drag moves the panel
-- Analytics opens centered
-- Window appears in the GNOME dash/task switcher
-- Close minimizes (reopen from the dash)
-
-**Tray icon**
-- Needs an AppIndicator / StatusNotifier host. On GNOME, install and enable an AppIndicator extension, then restart Tokai.
-
-**Toggle hotkey**
-- `Ctrl+Shift+U` may not fire under GNOME Wayland
-- Bind a custom shortcut in **Settings → Keyboard → Custom Shortcuts**:
-  - Name: `Tokai Toggle`
-  - Command: `bash -lc 'cd /home/dev/Projects/tokai && npm run toggle'`
-  - Shortcut: whatever you want (for example `Ctrl+Shift+U`)
-
-`npm run toggle` talks to the already-running instance and toggles the panel.
-
-## Build
+`Ctrl+Shift+U` toggles the panel. Where a desktop blocks app hotkeys (GNOME Wayland), bind a custom shortcut to:
 
 ```bash
-npm run tauri build
+bash -lc 'cd /path/to/tokai && npm run toggle'
 ```
 
-## Verified target
+A tray icon needs an AppIndicator / StatusNotifier host (on GNOME, the AppIndicator extension).
 
-- Linux (this milestone), with GNOME Wayland caveats above
-- Windows / macOS: structurally possible via Tauri, not verified yet
+### Tests
 
-## Project shape
+```bash
+cd src-tauri
+cargo test                          # offline: never touches your accounts
+TOKAI_LIVE_TESTS=1 cargo test       # also reads this machine's sign-ins and calls the providers
+```
 
-- `src/` SolidJS quick panel + analytics
-- `src-tauri/` window modes, tray, shortcut, single-instance toggle, provider collectors
-- `docs/claude-accounts.md` Claude plan and API setup for humans and agents
-- Claude live path: `src-tauri/src/providers/claude/` (OAuth preferred, local cache fallback)
-- Codex / Cursor adapters: next
+The browser preview (`npm run dev`, then open `http://localhost:5199`) renders the UI with sample data. Add `?view=analytics`, `&tab=sources|settings`, `&section=models|limits`, or `?mock=none|codex|error` for other states.
+
+## Docs
+
+- [docs/claude-accounts.md](docs/claude-accounts.md): Claude account types, plans, Extra Credits, API
+- [docs/codex-accounts.md](docs/codex-accounts.md): Codex plans, windows, credits, limit resets
+- [docs/platforms.md](docs/platforms.md): where every sign-in and log is read, per OS
+- [DESIGN.md](DESIGN.md): surfaces, layout and chart rules
+- [AGENTS.md](AGENTS.md): architecture and rules for contributors (and coding agents)
+
+## Disclaimer
+
+Tokai is an independent project. It is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI or Anysphere (Cursor). Claude, Codex, ChatGPT and Cursor are trademarks of their owners; their names and marks appear only to identify the tools Tokai reads.
+
+Tokai uses the same usage endpoints the official tools use. They are not public APIs and can change without notice, so a provider may stop showing until Tokai is updated.
+
+## License
+
+[MIT](LICENSE)

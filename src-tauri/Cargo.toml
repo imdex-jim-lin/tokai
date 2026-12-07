@@ -1,8 +1,10 @@
 [package]
 name = "tokai"
 version = "0.1.0"
-description = "Local-first AI subscription usage monitor"
-authors = ["tokai"]
+description = "Local-first monitor for Claude Code, Codex and Cursor usage limits"
+authors = ["The Tokai contributors"]
+license = "MIT"
+readme = "../README.md"
 edition = "2021"
 
 [lib]

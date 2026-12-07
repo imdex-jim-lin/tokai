@@ -65,7 +65,7 @@ export function scenario(name: string | null): UsageSnapshot | null {
       return {
         ...mockUsage,
         providers: [
-          ...mockUsage.providers,
+          ...mockUsage.providers.filter((p) => p.source === "claude"),
           stub("codex", "Codex", "error", "Codex sign-in expired. Open Codex once to refresh it."),
           notSetUp.cursor,
         ],

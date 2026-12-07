@@ -68,7 +68,11 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
     previewTab === "sources" || previewTab === "settings" ? previewTab : "analytics",
   );
   const [source, setSource] = createSignal<SourceId>("all");
-  const [section, setSection] = createSignal<AnalyticsSection>("usage");
+  // Browser preview only: `?section=models` or `?section=limits` opens that view.
+  const previewSection = new URLSearchParams(window.location.search).get("section");
+  const [section, setSection] = createSignal<AnalyticsSection>(
+    previewSection === "models" || previewSection === "limits" ? previewSection : "usage",
+  );
   const [range, setRange] = createSignal<RangeKey>("7d");
   const [history, setHistory] = createSignal<UsageHistory | null>(null);
   const [reading, setReading] = createSignal(false);
