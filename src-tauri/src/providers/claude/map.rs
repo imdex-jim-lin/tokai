@@ -93,14 +93,12 @@ pub fn bundle_from_windows(
     let fable_bucket = scoped.fable.clone();
     let design_bucket = pick_bucket(None, windows.seven_day_omelette.as_ref());
 
-    let session = session_bucket.as_ref().map(|b| normalize_pct(b.utilization));
+    let session = session_bucket
+        .as_ref()
+        .map(|b| normalize_pct(b.utilization));
     let weekly = weekly_bucket.as_ref().map(|b| normalize_pct(b.utilization));
-    let session_reset = session_bucket
-        .as_ref()
-        .and_then(|b| b.resets_at.as_deref());
-    let weekly_reset = weekly_bucket
-        .as_ref()
-        .and_then(|b| b.resets_at.as_deref());
+    let session_reset = session_bucket.as_ref().and_then(|b| b.resets_at.as_deref());
+    let weekly_reset = weekly_bucket.as_ref().and_then(|b| b.resets_at.as_deref());
 
     let has_session = session.is_some();
     let tier = identity.tier.clone();
@@ -136,8 +134,7 @@ pub fn bundle_from_windows(
         PlanMode::Unknown => "No usage windows yet.".into(),
     };
     if plan_label == "Free" && session.is_none() && weekly.is_none() {
-        plan_mode_note =
-            "Usage page is empty on Free. Limits show up on the next reply.".into();
+        plan_mode_note = "Usage page is empty on Free. Limits show up on the next reply.".into();
     }
     let has_api = identity
         .pockets
@@ -213,7 +210,11 @@ pub fn bundle_from_windows(
     let mut info = Vec::new();
     if let Some(spent) = &extra.uncapped_spent {
         info.push(InfoRow {
-            label: if enterprise { "Spend".into() } else { "Extra usage spent".into() },
+            label: if enterprise {
+                "Spend".into()
+            } else {
+                "Extra usage spent".into()
+            },
             detail: format!("{spent} this month"),
         });
     }
@@ -328,10 +329,7 @@ fn map_limits_array(limits: &[LimitRow]) -> ScopedBuckets {
     for limit in limits {
         // Claude Monitor uses `limit.percent` (integer) as utilization; precise
         // is only a fallback when percent is absent.
-        let utilization = limit
-            .percent
-            .map(|p| p as f64)
-            .or(limit.percent_precise);
+        let utilization = limit.percent.map(|p| p as f64).or(limit.percent_precise);
         let Some(utilization) = utilization else {
             continue;
         };
@@ -465,11 +463,7 @@ fn api_meter_detail(plan_label: &str, has_api: bool) -> Option<String> {
     })
 }
 
-fn resolve_plan_mode(
-    session: Option<u32>,
-    weekly: Option<u32>,
-    credits_usable: bool,
-) -> PlanMode {
+fn resolve_plan_mode(session: Option<u32>, weekly: Option<u32>, credits_usable: bool) -> PlanMode {
     let exhausted = session.unwrap_or(0) >= 100 || weekly.unwrap_or(0) >= 100;
     if exhausted && credits_usable {
         PlanMode::OnCredits
@@ -546,10 +540,7 @@ mod tests {
         assert_eq!(bundle.session_used_percent, None);
         assert_eq!(bundle.weekly_used_percent, Some(100));
         assert_eq!(bundle.extra_used_percent, Some(77));
-        assert_eq!(
-            bundle.extra_detail.as_deref(),
-            Some("$308.81 / $400.00")
-        );
+        assert_eq!(bundle.extra_detail.as_deref(), Some("$308.81 / $400.00"));
         assert_eq!(bundle.models.len(), 1);
         assert_eq!(bundle.models[0].name, "Fable");
         assert_eq!(bundle.models[0].used_percent, 57);
@@ -664,7 +655,14 @@ mod tests {
             ],
             ..Default::default()
         };
-        let bundle = bundle_from_windows(windows, "pro", Some("default_claude_ai"), &AccountSignals::default(), "t", None);
+        let bundle = bundle_from_windows(
+            windows,
+            "pro",
+            Some("default_claude_ai"),
+            &AccountSignals::default(),
+            "t",
+            None,
+        );
         assert_eq!(bundle.account.tier, IndividualTier::Pro);
         assert_eq!(bundle.account.plan_mode, PlanMode::OnPlan);
         let snap = snapshot_of(bundle);
@@ -683,7 +681,14 @@ mod tests {
             ],
             ..Default::default()
         };
-        let bundle = bundle_from_windows(windows, "max", Some("default_claude_max_5x"), &AccountSignals::default(), "t", None);
+        let bundle = bundle_from_windows(
+            windows,
+            "max",
+            Some("default_claude_max_5x"),
+            &AccountSignals::default(),
+            "t",
+            None,
+        );
         assert_eq!(bundle.account.plan_mode, PlanMode::LimitHit);
         let snap = snapshot_of(bundle);
         assert_eq!(snap.kpis.primary_label, "Weekly · all models");
@@ -694,9 +699,18 @@ mod tests {
     #[test]
     fn credits_that_are_off_or_spent_do_not_count_as_on_credits() {
         for extra in [
-            ExtraCredits { is_enabled: Some(false), ..credits(10.0, 1000.0) },
-            ExtraCredits { user_disabled: true, ..credits(10.0, 1000.0) },
-            ExtraCredits { spend_limit_reached: true, ..credits(10.0, 1000.0) },
+            ExtraCredits {
+                is_enabled: Some(false),
+                ..credits(10.0, 1000.0)
+            },
+            ExtraCredits {
+                user_disabled: true,
+                ..credits(10.0, 1000.0)
+            },
+            ExtraCredits {
+                spend_limit_reached: true,
+                ..credits(10.0, 1000.0)
+            },
             credits(1000.0, 1000.0),
         ] {
             let windows = UsageWindows {
@@ -704,7 +718,14 @@ mod tests {
                 limits: vec![limit("weekly_all", 100, Some(LATER), None)],
                 ..Default::default()
             };
-            let bundle = bundle_from_windows(windows, "max", Some("default_claude_max_20x"), &AccountSignals::default(), "t", None);
+            let bundle = bundle_from_windows(
+                windows,
+                "max",
+                Some("default_claude_max_20x"),
+                &AccountSignals::default(),
+                "t",
+                None,
+            );
             assert_eq!(bundle.account.plan_mode, PlanMode::LimitHit);
             let snap = snapshot_of(bundle);
             assert_eq!(snap.kpis.primary_label, "Weekly · all models");
@@ -735,7 +756,14 @@ mod tests {
             ],
             ..Default::default()
         };
-        let snap = snapshot_of(bundle_from_windows(windows, "max", Some("default_claude_max_20x"), &AccountSignals::default(), "t", None));
+        let snap = snapshot_of(bundle_from_windows(
+            windows,
+            "max",
+            Some("default_claude_max_20x"),
+            &AccountSignals::default(),
+            "t",
+            None,
+        ));
         assert_eq!(snap.kpis.primary_label, "Fable weekly");
         assert_eq!(snap.kpis.primary_used_percent, 70);
         assert_eq!(snap.kpis.session_used_percent, None);
@@ -747,7 +775,8 @@ mod tests {
             limits: vec![limit("weekly_all", 64, None, None)],
             ..Default::default()
         };
-        let bundle = bundle_from_windows(windows, "pro", None, &AccountSignals::default(), "t", None);
+        let bundle =
+            bundle_from_windows(windows, "pro", None, &AccountSignals::default(), "t", None);
         assert_eq!(bundle.weekly_resets_in.as_deref(), Some("unknown"));
         let snap = snapshot_of(bundle);
         assert_eq!(snap.kpis.weekly_used_percent, 64);
@@ -756,7 +785,14 @@ mod tests {
 
     #[test]
     fn free_with_an_empty_usage_page_explains_itself() {
-        let bundle = bundle_from_windows(UsageWindows::default(), "", Some("default_claude_ai"), &AccountSignals::default(), "t", None);
+        let bundle = bundle_from_windows(
+            UsageWindows::default(),
+            "",
+            Some("default_claude_ai"),
+            &AccountSignals::default(),
+            "t",
+            None,
+        );
         assert_eq!(bundle.account.tier, IndividualTier::Free);
         assert_eq!(bundle.account.plan_mode, PlanMode::Unknown);
         assert!(bundle.account.plan_mode_note.contains("Free"));
@@ -776,7 +812,10 @@ mod tests {
             windows,
             "team",
             Some("default_claude_max_20x"),
-            &AccountSignals { organization_type: Some("claude_team".into()), ..Default::default() },
+            &AccountSignals {
+                organization_type: Some("claude_team".into()),
+                ..Default::default()
+            },
             "t",
             None,
         );
@@ -790,7 +829,10 @@ mod tests {
     fn api_only_login_has_an_api_row_and_no_plan_meters() {
         let bundle = api_only_bundle("t");
         assert_eq!(bundle.account.mode, crate::providers::AccountMode::Api);
-        assert_eq!(bundle.account.pockets, vec![crate::providers::AccountPocket::Api]);
+        assert_eq!(
+            bundle.account.pockets,
+            vec![crate::providers::AccountPocket::Api]
+        );
         assert_eq!(bundle.account.plan_label, "API");
         assert!(bundle.api_detail.is_some());
         assert!(bundle.provider.limits.is_empty());
@@ -799,4 +841,3 @@ mod tests {
         assert!(snap.kpis.session_used_percent.is_none());
     }
 }
-

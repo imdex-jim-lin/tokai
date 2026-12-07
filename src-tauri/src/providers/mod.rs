@@ -56,7 +56,6 @@ impl fmt::Display for ProviderError {
 }
 
 pub trait UsageProvider: Send + Sync {
-    fn id(&self) -> &'static str;
     fn collect(&self) -> Result<ProviderBundle, ProviderError>;
 }
 
@@ -282,32 +281,32 @@ fn merge_bundles(
         // own provider limits so a second plan cannot overwrite those percents.
         let drives_hero = bundle.provider.source == "claude";
         if drives_hero {
-        account = bundle.account.clone();
-        if bundle.session_used_percent.is_some() {
-            session = bundle.session_used_percent;
-            session_resets = bundle.session_resets_in.clone();
-        }
-        if let Some(v) = bundle.weekly_used_percent {
-            weekly = v;
-            have_weekly = true;
-        }
-        if let Some(r) = bundle.weekly_resets_in {
-            weekly_resets = r;
-        }
-        if bundle.extra_used_percent.is_some() {
-            extra = bundle.extra_used_percent;
-            extra_detail = bundle.extra_detail.clone();
-        }
-        if bundle.api_detail.is_some() {
-            api_used = bundle.api_used_percent;
-            api_detail = bundle.api_detail.clone();
-        }
-        if let Some(r) = bundle.resets_in {
-            resets_in = r;
-        }
-        if let Some(d) = bundle.reset_detail {
-            reset_detail = d;
-        }
+            account = bundle.account.clone();
+            if bundle.session_used_percent.is_some() {
+                session = bundle.session_used_percent;
+                session_resets = bundle.session_resets_in.clone();
+            }
+            if let Some(v) = bundle.weekly_used_percent {
+                weekly = v;
+                have_weekly = true;
+            }
+            if let Some(r) = bundle.weekly_resets_in {
+                weekly_resets = r;
+            }
+            if bundle.extra_used_percent.is_some() {
+                extra = bundle.extra_used_percent;
+                extra_detail = bundle.extra_detail.clone();
+            }
+            if bundle.api_detail.is_some() {
+                api_used = bundle.api_used_percent;
+                api_detail = bundle.api_detail.clone();
+            }
+            if let Some(r) = bundle.resets_in {
+                resets_in = r;
+            }
+            if let Some(d) = bundle.reset_detail {
+                reset_detail = d;
+            }
         }
 
         let source_id = bundle.provider.source.clone();
@@ -368,9 +367,7 @@ fn merge_bundles(
             (
                 "Current Session".to_string(),
                 s,
-                session_resets
-                    .clone()
-                    .unwrap_or_else(|| resets_in.clone()),
+                session_resets.clone().unwrap_or_else(|| resets_in.clone()),
                 s,
             )
         } else if let Some(model) =
@@ -387,7 +384,7 @@ fn merge_bundles(
         };
 
     UsageSnapshot {
-        updated_at: updated_at.unwrap_or_else(|| chrono_now_iso()),
+        updated_at: updated_at.unwrap_or_else(chrono_now_iso),
         account,
         kpis: PanelKpis {
             primary_label,
@@ -457,7 +454,12 @@ mod read_only_tests {
                 .filter(|line| !line.trim_start().starts_with("//"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            for banned in ["grant_type", "refresh_token\":", "set_password", "delete_credential"] {
+            for banned in [
+                "grant_type",
+                "refresh_token\":",
+                "set_password",
+                "delete_credential",
+            ] {
                 assert!(!code.contains(banned), "found {banned:?} in an adapter");
             }
         }
@@ -479,7 +481,10 @@ mod status_tests {
         let expired = ProviderError::Auth("Codex sign-in expired.".into());
         let bundle = unavailable_bundle("codex", "Codex", "Cx", &expired);
         assert_eq!(bundle.provider.status, ProviderStatus::Error);
-        assert_eq!(worse_for(Confidence::High, &expired), Confidence::Unavailable);
+        assert_eq!(
+            worse_for(Confidence::High, &expired),
+            Confidence::Unavailable
+        );
     }
 
     #[test]
@@ -491,7 +496,11 @@ mod status_tests {
             Confidence::High,
             None,
         );
-        let claude = snap.providers.iter().find(|p| p.source == "claude").expect("claude stub");
+        let claude = snap
+            .providers
+            .iter()
+            .find(|p| p.source == "claude")
+            .expect("claude stub");
         assert_eq!(claude.status, ProviderStatus::NotSetUp);
         assert!(claude.limits.is_empty());
     }
@@ -506,12 +515,23 @@ mod snapshot_ipc_tests {
         }
         let snap = super::collect_usage_snapshot();
         let json = serde_json::to_string(&snap).expect("snapshot serializes");
-        eprintln!("snapshot json bytes={} providers={}", json.len(), snap.providers.len());
+        eprintln!(
+            "snapshot json bytes={} providers={}",
+            json.len(),
+            snap.providers.len()
+        );
         eprintln!("account note: {}", snap.account.plan_mode_note);
         for p in &snap.providers {
             eprintln!(
                 "provider {} status={:?} type={:?} plan={:?} conf={:?} limits={} info={} note={:?}",
-                p.source, p.status, p.account_type, p.plan, p.confidence, p.limits.len(), p.info.len(), p.note
+                p.source,
+                p.status,
+                p.account_type,
+                p.plan,
+                p.confidence,
+                p.limits.len(),
+                p.info.len(),
+                p.note
             );
         }
     }

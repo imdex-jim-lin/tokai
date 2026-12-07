@@ -48,12 +48,7 @@ pub fn parse_iso_to_unix(iso: &str) -> Option<i64> {
     let hour: i64 = time_parts.next()?.parse().ok()?;
     let minute: i64 = time_parts.next()?.parse().ok()?;
     let second_str = time_parts.next().unwrap_or("0");
-    let second: i64 = second_str
-        .split('.')
-        .next()
-        .unwrap_or("0")
-        .parse()
-        .ok()?;
+    let second: i64 = second_str.split('.').next().unwrap_or("0").parse().ok()?;
 
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);

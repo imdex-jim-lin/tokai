@@ -22,9 +22,7 @@ use crate::providers::claude::account::load_account_signals;
 use crate::providers::claude::map::{
     bundle_from_windows, ExtraCredits, LimitRow, UsageWindows, Window,
 };
-use crate::providers::timefmt::{
-    format_resets_in_unix, now_unix_ms, parse_iso_to_unix,
-};
+use crate::providers::timefmt::{format_resets_in_unix, now_unix_ms, parse_iso_to_unix};
 use crate::providers::{
     Confidence, InfoRow, ProviderBundle, ProviderError, ResetGrant, UsageProvider,
 };
@@ -38,14 +36,12 @@ const USER_AGENT: &str = "claude-code/2.1.337";
 pub struct ClaudeOauthProvider;
 
 impl UsageProvider for ClaudeOauthProvider {
-    fn id(&self) -> &'static str {
-        "claude-oauth"
-    }
-
     fn collect(&self) -> Result<ProviderBundle, ProviderError> {
         let root = load_credentials()?;
         if root.get("claudeAiOauth").is_none() {
-            return Err(ProviderError::Missing("claudeAiOauth missing (API key mode?)".into()));
+            return Err(ProviderError::Missing(
+                "claudeAiOauth missing (API key mode?)".into(),
+            ));
         }
         let expired = token_expired(&root);
 
@@ -103,7 +99,8 @@ impl UsageProvider for ClaudeOauthProvider {
 
 /// Claude Code's reset-offer check. Anthropic rate-limits it hard and only
 /// answers a Claude Code client, so it is read at most hourly per account.
-const RESET_GRANTS_URL: &str = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
+const RESET_GRANTS_URL: &str =
+    "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
 const RESET_GRANTS_USER_AGENT: &str = "claude-cli/2.1.337 (external, cli)";
 const RESET_GRANTS_EVERY_MS: u64 = 60 * 60 * 1000;
 
@@ -143,13 +140,22 @@ fn live_grants(cedar: &Value, now: i64) -> Vec<ResetGrant> {
         return Vec::new();
     };
     let time = |grant: &Value, key: &str| {
-        grant.get(key).and_then(|v| v.as_str()).and_then(parse_iso_to_unix)
+        grant
+            .get(key)
+            .and_then(|v| v.as_str())
+            .and_then(parse_iso_to_unix)
     };
     grants
         .iter()
         .filter_map(|grant| {
-            let left = grant.get("resets_left").and_then(|v| v.as_u64()).unwrap_or(0);
-            let paused = grant.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+            let left = grant
+                .get("resets_left")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let paused = grant
+                .get("paused")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let expires_at = time(grant, "ends_at")?;
             if left == 0 || paused || expires_at <= now {
                 return None;
@@ -191,8 +197,14 @@ fn summarize_grants(cedar: &Value, now: i64) -> Option<InfoRow> {
     let mut count = 0u64;
     let mut soonest: Option<i64> = None;
     for grant in cedar.get("grants")?.as_array()? {
-        let left = grant.get("resets_left").and_then(|v| v.as_u64()).unwrap_or(0);
-        let paused = grant.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        let left = grant
+            .get("resets_left")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let paused = grant
+            .get("paused")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let ends = grant
             .get("ends_at")
             .and_then(|v| v.as_str())
@@ -272,13 +284,17 @@ fn load_live_cache(account: &str) -> LiveCache {
 }
 
 fn save_live_cache(cache: &LiveCache) {
-    let Some(path) = live_cache_path() else { return };
+    let Some(path) = live_cache_path() else {
+        return;
+    };
     let Some(dir) = path.parent() else { return };
     if fs::create_dir_all(dir).is_err() {
         return;
     }
     let tmp = dir.join(".claude-usage.json.tmp");
-    let Ok(body) = serde_json::to_vec(cache) else { return };
+    let Ok(body) = serde_json::to_vec(cache) else {
+        return;
+    };
     if fs::write(&tmp, body).is_ok() {
         let _ = fs::rename(&tmp, &path);
     }
@@ -287,7 +303,12 @@ fn save_live_cache(cache: &LiveCache) {
 fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, ProviderError> {
     let now = now_unix_ms();
     let mut cache = load_live_cache(account);
-    let remembered = |cache: &LiveCache| cache.usage.clone().map(|u| Live::Cached(u, cache.fetched_ms));
+    let remembered = |cache: &LiveCache| {
+        cache
+            .usage
+            .clone()
+            .map(|u| Live::Cached(u, cache.fetched_ms))
+    };
 
     // An expired token would only earn a 401; wait for Claude Code to renew it.
     if expired {
@@ -337,7 +358,9 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
             save_live_cache(&cache);
             eprintln!("[tokai] claude oauth usage 429; backing off {wait_secs}s");
             remembered(&cache).ok_or_else(|| {
-                ProviderError::Io(format!("oauth usage rate limited; retrying in {wait_secs}s"))
+                ProviderError::Io(format!(
+                    "oauth usage rate limited; retrying in {wait_secs}s"
+                ))
             })
         }
         Err(other) => {
@@ -369,7 +392,10 @@ fn load_credentials() -> Result<Value, ProviderError> {
         return serde_json::from_str(&raw)
             .map_err(|e| ProviderError::Parse(format!("parse Claude Code Keychain item: {e}")));
     }
-    Err(ProviderError::Missing(format!("missing {}", path.display())))
+    Err(ProviderError::Missing(format!(
+        "missing {}",
+        path.display()
+    )))
 }
 
 /// Claude Code stores the same JSON as the credentials file under the
@@ -433,10 +459,7 @@ impl OauthUsage {
                     percent: l.percent,
                     percent_precise: l.percent_precise,
                     resets_at: l.resets_at,
-                    model_display_name: l
-                        .scope
-                        .and_then(|s| s.model)
-                        .and_then(|m| m.display_name),
+                    model_display_name: l.scope.and_then(|s| s.model).and_then(|m| m.display_name),
                 })
                 .collect(),
         }
@@ -517,7 +540,10 @@ mod tests {
         assert!(token_expired(&at(now - 1_000)));
         assert!(!token_expired(&at(now + 3_600_000)));
         assert!(!token_expired(&at(now / 1000 + 3_600)), "seconds");
-        assert!(!token_expired(&serde_json::json!({"claudeAiOauth": {}})), "no expiry: try it");
+        assert!(
+            !token_expired(&serde_json::json!({"claudeAiOauth": {}})),
+            "no expiry: try it"
+        );
     }
 
     #[test]
@@ -535,11 +561,18 @@ mod tests {
         let row = summarize_grants(&cedar, now).expect("one live reset");
         let grants = live_grants(&cedar, now);
         assert_eq!(grants.len(), 1);
-        assert_eq!(grants[0].expires_at, parse_iso_to_unix("2027-03-09T07:59:00Z").unwrap());
+        assert_eq!(
+            grants[0].expires_at,
+            parse_iso_to_unix("2027-03-09T07:59:00Z").unwrap()
+        );
         assert_eq!(row.label, "Limit resets");
         assert!(row.detail.starts_with("1 · expires in "), "{}", row.detail);
-        assert!(summarize_grants(&serde_json::json!({"eligible": false, "grants": []}), now).is_none());
-        assert!(summarize_grants(&serde_json::json!({"eligible": true, "grants": []}), now).is_none());
+        assert!(
+            summarize_grants(&serde_json::json!({"eligible": false, "grants": []}), now).is_none()
+        );
+        assert!(
+            summarize_grants(&serde_json::json!({"eligible": true, "grants": []}), now).is_none()
+        );
     }
 
     #[test]
@@ -558,7 +591,10 @@ mod tests {
             }
         };
         assert_eq!(bundle.provider.source, "claude");
-        assert_eq!(bundle.account.mode, crate::providers::AccountMode::Individual);
+        assert_eq!(
+            bundle.account.mode,
+            crate::providers::AccountMode::Individual
+        );
         assert!(
             bundle.weekly_used_percent.is_some()
                 || bundle.session_used_percent.is_some()

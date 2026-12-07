@@ -47,7 +47,9 @@ struct CodexAuth {
 pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
     let home = codex_home()?;
     if !home.exists() {
-        return Err(ProviderError::Missing("Install Codex, then run codex login.".into()));
+        return Err(ProviderError::Missing(
+            "Install Codex, then run codex login.".into(),
+        ));
     }
     let auth = load_auth(&home)?;
 
@@ -90,9 +92,9 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
             }
             Err(err) => err,
         },
-        (Some(_), true) => ProviderError::Auth(
-            "Codex sign-in expired. Open Codex once to refresh it.".into(),
-        ),
+        (Some(_), true) => {
+            ProviderError::Auth("Codex sign-in expired. Open Codex once to refresh it.".into())
+        }
         (None, _) => ProviderError::Missing("Codex access token missing".into()),
     };
     eprintln!("[tokai] codex live usage failed ({live_err}); falling back to session logs");
@@ -105,7 +107,8 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
     let age = at.map(|at| now - at);
     let mut note = format!(
         "Codex session snapshot{}",
-        age.map(|secs| format!(" from {}", ago(secs))).unwrap_or_default()
+        age.map(|secs| format!(" from {}", ago(secs)))
+            .unwrap_or_default()
     );
     if dropped > 0 {
         note.push_str(&format!("; {dropped} window(s) past reset hidden"));
@@ -178,7 +181,6 @@ fn read_auth(path: &Path) -> Result<CodexAuth, ProviderError> {
 }
 
 fn parse_auth(root: &Value) -> Result<CodexAuth, ProviderError> {
-
     let token = |key: &str| {
         root.pointer(&format!("/tokens/{key}"))
             .and_then(|v| v.as_str())
@@ -197,8 +199,7 @@ fn parse_auth(root: &Value) -> Result<CodexAuth, ProviderError> {
         .and_then(|v| v.as_str())
         .is_some_and(|k| !k.is_empty());
     // Older auth files have no auth_mode; tokens alone mean a ChatGPT login.
-    let chatgpt = mode == "chatgpt"
-        || (mode != "apikey" && access_token.is_some());
+    let chatgpt = mode == "chatgpt" || (mode != "apikey" && access_token.is_some());
 
     let plan_hint = [id_token.as_deref(), access_token.as_deref()]
         .into_iter()
@@ -239,9 +240,9 @@ fn fetch_live(token: &str, account_id: Option<&str>) -> Result<Value, ProviderEr
         request = request.set("ChatGPT-Account-Id", id);
     }
     let response = request.call().map_err(|e| match e {
-        ureq::Error::Status(401 | 403, _) => ProviderError::Auth(
-            "Codex sign-in was rejected. Open Codex once to refresh it.".into(),
-        ),
+        ureq::Error::Status(401 | 403, _) => {
+            ProviderError::Auth("Codex sign-in was rejected. Open Codex once to refresh it.".into())
+        }
         other => ProviderError::Io(format!("codex usage request failed: {other}")),
     })?;
     response
@@ -271,7 +272,10 @@ fn reset_grants(
     let account = account_id.unwrap_or("").to_string();
     if let Ok(guard) = RESET_EXPIRY.lock() {
         if let Some(c) = guard.as_ref() {
-            if c.account == account && c.count == count && now_ms < c.fetched_ms + RESET_CREDITS_EVERY_MS {
+            if c.account == account
+                && c.count == count
+                && now_ms < c.fetched_ms + RESET_CREDITS_EVERY_MS
+            {
                 return c.grants.clone();
             }
         }
@@ -356,7 +360,10 @@ fn snapshot_in(path: &Path) -> Option<(Value, Option<i64>)> {
         // The first line was cut mid-way by the seek.
         lines.remove(0);
     }
-    lines.iter().rev().find_map(|line| parse_snapshot_line(line))
+    lines
+        .iter()
+        .rev()
+        .find_map(|line| parse_snapshot_line(line))
 }
 
 fn parse_snapshot_line(line: &str) -> Option<(Value, Option<i64>)> {
@@ -414,7 +421,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("auth.json");
 
-        fs::write(&path, r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-test","tokens":null}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"auth_mode":"apikey","OPENAI_API_KEY":"sk-test","tokens":null}"#,
+        )
+        .unwrap();
         let auth = read_auth(&path).unwrap();
         assert!(!auth.chatgpt);
         assert!(auth.has_api_key);
@@ -425,7 +436,11 @@ mod tests {
         assert!(auth.has_api_key, "API key beside a plan is a second pocket");
         assert_eq!(auth.account_id.as_deref(), Some("acct"));
 
-        fs::write(&path, r#"{"OPENAI_API_KEY":null,"tokens":{"access_token":"a.b.c"}}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"OPENAI_API_KEY":null,"tokens":{"access_token":"a.b.c"}}"#,
+        )
+        .unwrap();
         let auth = read_auth(&path).unwrap();
         assert!(auth.chatgpt, "older files have no auth_mode");
         assert!(!auth.has_api_key);

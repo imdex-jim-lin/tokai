@@ -15,7 +15,8 @@ use crate::providers::jwt;
 use crate::providers::timefmt::{format_system_now, now_unix_ms};
 use crate::providers::{ProviderBundle, ProviderError};
 
-const PERIOD_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
+const PERIOD_URL: &str =
+    "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
 const PLAN_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo";
 const GROK_BOT_URL: &str = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus";
 const CREDIT_GRANTS_URL: &str =
@@ -28,7 +29,9 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
     let auth = read_auth()?;
     let membership = auth.membership.unwrap_or_default();
     let access = auth.access_token.ok_or_else(|| {
-        ProviderError::Missing("Cursor is installed but not signed in. Open Cursor and sign in.".into())
+        ProviderError::Missing(
+            "Cursor is installed but not signed in. Open Cursor and sign in.".into(),
+        )
     })?;
     // Read-only: Tokai never refreshes Cursor's token. It lasts weeks, and
     // Cursor renews it whenever it runs.
@@ -46,7 +49,13 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
         let stripe = scope.spawn(|| cursor_com_get(STRIPE_URL, token));
         let grants = scope.spawn(|| connect_post(CREDIT_GRANTS_URL, token).unwrap_or(Value::Null));
         let join = |h: std::thread::ScopedJoinHandle<'_, Value>| h.join().unwrap_or(Value::Null);
-        (join(plan), join(grok), join(summary), join(stripe), join(grants))
+        (
+            join(plan),
+            join(grok),
+            join(summary),
+            join(stripe),
+            join(grants),
+        )
     });
     let membership = format!("{membership} {}", map::stripe_seat_words(&stripe));
     let mut bundle = map::bundle_from_cursor(
@@ -64,7 +73,9 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
 /// The cursor.com session cookie for the signed-in account, for history reads.
 pub(crate) fn session_cookie() -> Result<String, ProviderError> {
     let access = read_auth()?.access_token.ok_or_else(|| {
-        ProviderError::Missing("Cursor is installed but not signed in. Open Cursor and sign in.".into())
+        ProviderError::Missing(
+            "Cursor is installed but not signed in. Open Cursor and sign in.".into(),
+        )
     })?;
     if jwt::exp_ms(&access).is_some_and(|exp| exp <= now_unix_ms()) {
         return Err(ProviderError::Auth(EXPIRED.into()));
@@ -105,7 +116,9 @@ fn read_auth_from(path: &std::path::Path) -> Result<CursorAuth, ProviderError> {
     use rusqlite::{types::ValueRef, Connection, OpenFlags};
 
     let unreadable = |err: rusqlite::Error| {
-        ProviderError::Io(format!("could not read Cursor's sign-in from state.vscdb: {err}"))
+        ProviderError::Io(format!(
+            "could not read Cursor's sign-in from state.vscdb: {err}"
+        ))
     };
     let db = Connection::open_with_flags(
         path,

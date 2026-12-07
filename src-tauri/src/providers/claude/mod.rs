@@ -26,8 +26,7 @@ pub fn collect_claude() -> Result<ProviderBundle, ProviderError> {
         Err(err) => err,
     };
     let signals = account::load_account_signals();
-    let has_plan_login = signals.organization_type.is_some()
-        || signals.plan_display_name.is_some();
+    let has_plan_login = signals.organization_type.is_some() || signals.plan_display_name.is_some();
     if signals.has_api && !has_plan_login {
         return Ok(map::api_only_bundle("Claude Console API login"));
     }

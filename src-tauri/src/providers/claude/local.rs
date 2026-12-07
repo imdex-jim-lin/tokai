@@ -22,10 +22,6 @@ use crate::providers::{ModelUsage, ProviderBundle, ProviderError, UsageProvider}
 pub struct ClaudeLocalProvider;
 
 impl UsageProvider for ClaudeLocalProvider {
-    fn id(&self) -> &'static str {
-        "claude-local"
-    }
-
     fn collect(&self) -> Result<ProviderBundle, ProviderError> {
         let path = claude_json_path()?;
         let raw = fs::read_to_string(&path)
@@ -78,8 +74,7 @@ impl UsageProvider for ClaudeLocalProvider {
         );
 
         // A cache is reported data, but it can lag the live meter.
-        if stale
-            || (bundle.weekly_used_percent.is_none() && bundle.session_used_percent.is_none())
+        if stale || (bundle.weekly_used_percent.is_none() && bundle.session_used_percent.is_none())
         {
             bundle.confidence = crate::providers::Confidence::Medium;
             bundle.provider.confidence = crate::providers::Confidence::Medium;
@@ -88,7 +83,9 @@ impl UsageProvider for ClaudeLocalProvider {
         if bundle.models.is_empty() {
             bundle.models = aggregate_models(&root.projects);
             if !bundle.models.is_empty() {
-                bundle.note.push_str("; model rows from measured spend share");
+                bundle
+                    .note
+                    .push_str("; model rows from measured spend share");
             }
         }
 
@@ -122,13 +119,18 @@ fn drop_expired(windows: &mut UsageWindows, now: i64) -> usize {
         &mut windows.seven_day_sonnet,
         &mut windows.seven_day_omelette,
     ] {
-        if slot.as_ref().is_some_and(|w| expired(w.resets_at.as_deref())) {
+        if slot
+            .as_ref()
+            .is_some_and(|w| expired(w.resets_at.as_deref()))
+        {
             *slot = None;
             dropped += 1;
         }
     }
     let before = windows.limits.len();
-    windows.limits.retain(|limit| !expired(limit.resets_at.as_deref()));
+    windows
+        .limits
+        .retain(|limit| !expired(limit.resets_at.as_deref()));
     dropped + (before - windows.limits.len())
 }
 
@@ -163,7 +165,11 @@ fn aggregate_models(projects: &BTreeMap<String, ProjectEntry>) -> Vec<ModelUsage
         }
     }
 
-    let total_cost: f64 = by_family.values().map(|a| a.cost).sum::<f64>().max(0.000_001);
+    let total_cost: f64 = by_family
+        .values()
+        .map(|a| a.cost)
+        .sum::<f64>()
+        .max(0.000_001);
 
     let mut models: Vec<ModelUsage> = by_family
         .into_iter()
@@ -181,7 +187,7 @@ fn aggregate_models(projects: &BTreeMap<String, ProjectEntry>) -> Vec<ModelUsage
         })
         .collect();
 
-    models.sort_by(|a, b| b.used_percent.cmp(&a.used_percent));
+    models.sort_by_key(|m| std::cmp::Reverse(m.used_percent));
     models
 }
 
@@ -289,10 +295,7 @@ impl UtilizationBlock {
                     percent: l.percent,
                     percent_precise: l.percent_precise,
                     resets_at: l.resets_at,
-                    model_display_name: l
-                        .scope
-                        .and_then(|s| s.model)
-                        .and_then(|m| m.display_name),
+                    model_display_name: l.scope.and_then(|s| s.model).and_then(|m| m.display_name),
                 })
                 .collect(),
         }

@@ -63,24 +63,37 @@ pub fn read(since: i64, _now: i64) -> SourceRead {
         let key = path.to_string_lossy().to_string();
         let mut cursor = index.files.remove(&key).unwrap_or_default();
         let mut state: FileState = serde_json::from_value(cursor.state.clone()).unwrap_or_default();
-        let _ = read_new_lines(path, &mut cursor, &[b"turn_context", b"token_count"], |raw| {
-            let Ok(line) = serde_json::from_slice::<Value>(raw) else { return };
-            if let Some((at, model, tokens)) = step(&line, &mut state) {
-                if at >= since {
-                    add_to(&mut totals, "codex", &model, at, &tokens);
+        let _ = read_new_lines(
+            path,
+            &mut cursor,
+            &[b"turn_context", b"token_count"],
+            |raw| {
+                let Ok(line) = serde_json::from_slice::<Value>(raw) else {
+                    return;
+                };
+                if let Some((at, model, tokens)) = step(&line, &mut state) {
+                    if at >= since {
+                        add_to(&mut totals, "codex", &model, at, &tokens);
+                    }
                 }
-            }
-        });
+            },
+        );
         cursor.state = serde_json::to_value(&state).unwrap_or(Value::Null);
         index.files.insert(key, cursor);
     }
 
-    let live: std::collections::HashSet<String> =
-        files.iter().map(|p| p.to_string_lossy().to_string()).collect();
+    let live: std::collections::HashSet<String> = files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
     index.files.retain(|k, _| live.contains(k));
     index.totals = Totals::from_map(totals, since);
     save_index(INDEX, &index);
-    SourceRead::ok("codex", index.totals.buckets, format!("{} sessions read", files.len()))
+    SourceRead::ok(
+        "codex",
+        index.totals.buckets,
+        format!("{} sessions read", files.len()),
+    )
 }
 
 /// Advance one line. Returns the tokens a `token_count` event added.
@@ -144,12 +157,18 @@ mod tests {
 
         let (_, model, first) = step(&count(1000, 800, 50), &mut state).unwrap();
         assert_eq!(model, "gpt-6.1-terra");
-        assert_eq!((first.input, first.cache_read, first.output), (200, 800, 50));
+        assert_eq!(
+            (first.input, first.cache_read, first.output),
+            (200, 800, 50)
+        );
 
         // The same event repeated adds nothing.
         assert!(step(&count(1000, 800, 50), &mut state).is_none());
 
         let (_, _, second) = step(&count(1500, 1200, 80), &mut state).unwrap();
-        assert_eq!((second.input, second.cache_read, second.output), (100, 400, 30));
+        assert_eq!(
+            (second.input, second.cache_read, second.output),
+            (100, 400, 30)
+        );
     }
 }

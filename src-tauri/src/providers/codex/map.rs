@@ -57,13 +57,19 @@ pub struct CodexUsage {
 /// Live `wham/usage` body.
 pub fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
     let rate = body.get("rate_limit");
-    let window = |key: &str| rate.and_then(|r| r.get(key)).and_then(|w| live_window(w, now));
+    let window = |key: &str| {
+        rate.and_then(|r| r.get(key))
+            .and_then(|w| live_window(w, now))
+    };
     let code_review = body
         .get("code_review_rate_limit")
         .and_then(|r| r.get("primary_window"))
         .and_then(|w| live_window(w, now));
     let mut additional = Vec::new();
-    if let Some(items) = body.get("additional_rate_limits").and_then(|v| v.as_array()) {
+    if let Some(items) = body
+        .get("additional_rate_limits")
+        .and_then(|v| v.as_array())
+    {
         for item in items {
             let name = item
                 .get("limit_name")
@@ -95,13 +101,19 @@ pub fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
             .and_then(number)
             .map(|n| n.max(0.0) as u32),
         resets_soonest_expiry: None,
-        credit_limit: body.pointer("/spend_control/individual_limit").and_then(|l| {
-            let used = number(l.get("used")?)?;
-            let limit = number(l.get("limit")?)?;
-            (used >= 0.0 && limit > 0.0).then(|| {
-                (used, limit, l.get("reset_at").and_then(number).map(|n| n as i64))
-            })
-        }),
+        credit_limit: body
+            .pointer("/spend_control/individual_limit")
+            .and_then(|l| {
+                let used = number(l.get("used")?)?;
+                let limit = number(l.get("limit")?)?;
+                (used >= 0.0 && limit > 0.0).then(|| {
+                    (
+                        used,
+                        limit,
+                        l.get("reset_at").and_then(number).map(|n| n as i64),
+                    )
+                })
+            }),
     }
 }
 
@@ -110,7 +122,10 @@ pub fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
 /// stale against a reset spent or granted since).
 #[cfg(test)]
 pub fn soonest_reset_expiry(list: &Value, expected: u32) -> Option<i64> {
-    reset_grants(list, expected)?.iter().map(|g| g.expires_at).min()
+    reset_grants(list, expected)?
+        .iter()
+        .map(|g| g.expires_at)
+        .min()
 }
 
 /// The available reset credits in the `wham/rate-limit-reset-credits` list,
@@ -120,12 +135,20 @@ pub fn reset_grants(list: &Value, expected: u32) -> Option<Vec<ResetGrant>> {
     if count != expected {
         return None;
     }
-    let time = |c: &Value, key: &str| c.get(key).and_then(|v| v.as_str()).and_then(parse_iso_to_unix);
+    let time = |c: &Value, key: &str| {
+        c.get(key)
+            .and_then(|v| v.as_str())
+            .and_then(parse_iso_to_unix)
+    };
     Some(
         list.get("credits")?
             .as_array()?
             .iter()
-            .filter(|c| c.get("status").and_then(|s| s.as_str()).is_none_or(|s| s == "available"))
+            .filter(|c| {
+                c.get("status")
+                    .and_then(|s| s.as_str())
+                    .is_none_or(|s| s == "available")
+            })
             .filter_map(|c| {
                 Some(ResetGrant {
                     title: c
@@ -174,7 +197,10 @@ fn live_window(w: &Value, now: i64) -> Option<CodexWindow> {
         });
     Some(CodexWindow {
         used_percent,
-        window_secs: w.get("limit_window_seconds").and_then(number).map(|n| n as i64),
+        window_secs: w
+            .get("limit_window_seconds")
+            .and_then(number)
+            .map(|n| n as i64),
         resets_at,
     })
 }
@@ -196,8 +222,14 @@ fn credits_of(c: &Value) -> Option<CodexCredits> {
         return None;
     }
     Some(CodexCredits {
-        has_credits: c.get("has_credits").and_then(|v| v.as_bool()).unwrap_or(false),
-        unlimited: c.get("unlimited").and_then(|v| v.as_bool()).unwrap_or(false),
+        has_credits: c
+            .get("has_credits")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        unlimited: c
+            .get("unlimited")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         balance: c.get("balance").and_then(number),
     })
 }
@@ -207,7 +239,11 @@ fn credits_of(c: &Value) -> Option<CodexCredits> {
 pub fn drop_expired(usage: &mut CodexUsage, now: i64) -> usize {
     let expired = |w: &CodexWindow| w.resets_at.is_some_and(|at| at <= now);
     let mut dropped = 0;
-    for slot in [&mut usage.primary, &mut usage.secondary, &mut usage.code_review] {
+    for slot in [
+        &mut usage.primary,
+        &mut usage.secondary,
+        &mut usage.code_review,
+    ] {
         if slot.as_ref().is_some_and(expired) {
             *slot = None;
             dropped += 1;
@@ -244,10 +280,12 @@ pub fn resolve_identity(plan_type: Option<&str>) -> CodexIdentity {
         "edu_plus" => ("Enterprise", Some("Edu Plus")),
         "edu_pro" => ("Enterprise", Some("Edu Pro")),
         "" => ("Personal", None),
-        _ => return CodexIdentity {
-            account_type: "Personal".into(),
-            option: Some(pretty_name(&plan)),
-        },
+        _ => {
+            return CodexIdentity {
+                account_type: "Personal".into(),
+                option: Some(pretty_name(&plan)),
+            }
+        }
     };
     CodexIdentity {
         account_type: account_type.into(),
@@ -274,7 +312,10 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
 
     let mut limits = Vec::new();
     let mut plan_labels = Vec::new();
-    for (fallback, window) in [("Short limit", &usage.primary), ("Long limit", &usage.secondary)] {
+    for (fallback, window) in [
+        ("Short limit", &usage.primary),
+        ("Long limit", &usage.secondary),
+    ] {
         if let Some(w) = window {
             let label = window_label(w.window_secs).unwrap_or_else(|| fallback.into());
             plan_labels.push(label.clone());
@@ -291,7 +332,11 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
             resets_in: resets_at
                 .map(format_resets_in_unix)
                 .unwrap_or_else(|| "unknown".into()),
-            detail: Some(format!("{} / {} credits", trim_number(used), trim_number(limit))),
+            detail: Some(format!(
+                "{} / {} credits",
+                trim_number(used),
+                trim_number(limit)
+            )),
             resets_at,
             window_secs: None,
         });
@@ -323,7 +368,11 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
             c.balance.filter(|b| *b > 0.0).map(|b| {
                 // ChatGPT sells credits at 4¢; the API reports only the count.
                 let whole = b.floor();
-                format!("{} credits · ${:.2}", trim_number(whole), whole * CREDIT_USD)
+                format!(
+                    "{} credits · ${:.2}",
+                    trim_number(whole),
+                    whole * CREDIT_USD
+                )
             })
         } else {
             None
@@ -418,7 +467,8 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
 
 /// Codex signed in with an OpenAI API key only: no ChatGPT plan windows.
 pub fn api_only_bundle() -> ProviderBundle {
-    let note = "Codex uses an OpenAI API key. Plan limits do not apply; API spend is billed separately.";
+    let note =
+        "Codex uses an OpenAI API key. Plan limits do not apply; API spend is billed separately.";
     let mut bundle = bundle_from_codex(
         &CodexUsage::default(),
         CodexContext {
@@ -548,13 +598,24 @@ mod tests {
         let bundle = bundle_from_codex(&usage, ctx(Confidence::High));
         assert_eq!(bundle.provider.account_type, "Personal");
         assert_eq!(bundle.provider.plan, "Plus");
-        let labels: Vec<_> = bundle.provider.limits.iter().map(|l| (l.label.as_str(), l.used_percent)).collect();
+        let labels: Vec<_> = bundle
+            .provider
+            .limits
+            .iter()
+            .map(|l| (l.label.as_str(), l.used_percent))
+            .collect();
         assert_eq!(labels, vec![("5-hour limit", 0), ("Weekly limit", 80)]);
         assert_eq!(bundle.provider.hero_label.as_deref(), Some("Weekly limit"));
-        assert_eq!(bundle.provider.limits[1].resets_in, format_resets_in_unix(NOW + 279098));
+        assert_eq!(
+            bundle.provider.limits[1].resets_in,
+            format_resets_in_unix(NOW + 279098)
+        );
         assert_eq!(
             bundle.provider.info,
-            vec![InfoRow { label: "Limit resets".into(), detail: "2 available".into() }]
+            vec![InfoRow {
+                label: "Limit resets".into(),
+                detail: "2 available".into()
+            }]
         );
         assert_eq!(bundle.confidence, Confidence::High);
     }
@@ -597,7 +658,11 @@ mod tests {
             ("pro", "Personal", Some("Pro 200")),
             ("promax", "Personal", Some("Pro 500")),
             ("self_serve_business_prolite", "Team", Some("Premium")),
-            ("enterprise_cbp_usage_based", "Enterprise", Some("Usage-based")),
+            (
+                "enterprise_cbp_usage_based",
+                "Enterprise",
+                Some("Usage-based"),
+            ),
             ("team", "Team", None),
             ("business", "Team", None),
             ("enterprise", "Enterprise", None),
@@ -614,9 +679,15 @@ mod tests {
     #[test]
     fn workspace_credit_limit_is_a_bar() {
         let mut body = live_plus();
-        body["spend_control"]["individual_limit"] = json!({"used": "300", "limit": "1000", "reset_at": NOW + 3600});
+        body["spend_control"]["individual_limit"] =
+            json!({"used": "300", "limit": "1000", "reset_at": NOW + 3600});
         let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
-        let row = bundle.provider.limits.iter().find(|l| l.label == "Credit limit").expect("credit limit");
+        let row = bundle
+            .provider
+            .limits
+            .iter()
+            .find(|l| l.label == "Credit limit")
+            .expect("credit limit");
         assert_eq!(row.used_percent, 30);
         assert_eq!(row.detail.as_deref(), Some("300 / 1000 credits"));
     }
@@ -631,15 +702,33 @@ mod tests {
                 {"status": "redeemed", "expires_at": "2026-12-08T00:00:00Z"}
             ]
         });
-        assert_eq!(soonest_reset_expiry(&list, 2), parse_iso_to_unix("2026-12-12T21:30:41Z"));
-        assert_eq!(soonest_reset_expiry(&list, 3), None, "stale list is ignored");
+        assert_eq!(
+            soonest_reset_expiry(&list, 2),
+            parse_iso_to_unix("2026-12-12T21:30:41Z")
+        );
+        assert_eq!(
+            soonest_reset_expiry(&list, 3),
+            None,
+            "stale list is ignored"
+        );
 
         let mut usage = usage_from_live(&live_plus(), NOW);
         usage.resets_soonest_expiry = Some(NOW + 5 * 86_400 + 3600);
         let bundle = bundle_from_codex(&usage, ctx(Confidence::High));
-        let row = bundle.provider.info.iter().find(|r| r.label == "Limit resets").unwrap();
+        let row = bundle
+            .provider
+            .info
+            .iter()
+            .find(|r| r.label == "Limit resets")
+            .unwrap();
         // The caption counts from the real clock, so build the expectation the same way.
-        assert_eq!(row.detail, format!("2 · expires in {}", format_resets_in_unix(NOW + 5 * 86_400 + 3600)));
+        assert_eq!(
+            row.detail,
+            format!(
+                "2 · expires in {}",
+                format_resets_in_unix(NOW + 5 * 86_400 + 3600)
+            )
+        );
     }
 
     #[test]
@@ -656,7 +745,13 @@ mod tests {
         let mut body = live_plus();
         body.as_object_mut().unwrap().remove("plan_type");
         let usage = usage_from_live(&body, NOW);
-        let bundle = bundle_from_codex(&usage, CodexContext { plan_hint: Some("enterprise"), ..ctx(Confidence::High) });
+        let bundle = bundle_from_codex(
+            &usage,
+            CodexContext {
+                plan_hint: Some("enterprise"),
+                ..ctx(Confidence::High)
+            },
+        );
         assert_eq!(bundle.provider.account_type, "Enterprise");
     }
 
@@ -665,15 +760,32 @@ mod tests {
         let mut body = live_plus();
         body["credits"] = json!({"has_credits": true, "unlimited": false, "balance": "125.5"});
         let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
-        assert_eq!(bundle.provider.info[0], InfoRow { label: "Credits".into(), detail: "125 credits · $5.00".into() });
-        assert!(bundle.provider.limits.iter().all(|l| !l.label.contains("redit")));
+        assert_eq!(
+            bundle.provider.info[0],
+            InfoRow {
+                label: "Credits".into(),
+                detail: "125 credits · $5.00".into()
+            }
+        );
+        assert!(bundle
+            .provider
+            .limits
+            .iter()
+            .all(|l| !l.label.contains("redit")));
 
         body["credits"] = json!({"has_credits": true, "unlimited": true, "balance": null});
         let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
         assert_eq!(bundle.provider.info[0].detail, "Unlimited");
         body["rate_limit_reset_credits"] = json!({"available_count": 0});
         let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
-        assert!(bundle.provider.info.iter().all(|row| row.label != "Limit resets"), "zero resets are not shown");
+        assert!(
+            bundle
+                .provider
+                .info
+                .iter()
+                .all(|row| row.label != "Limit resets"),
+            "zero resets are not shown"
+        );
     }
 
     #[test]
@@ -682,7 +794,9 @@ mod tests {
         body["rate_limit"]["primary_window"]["used_percent"] = json!(100);
         let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
         assert_eq!(bundle.provider.hero_label.as_deref(), Some("5-hour limit"));
-        assert!(bundle.note.contains("Limit reached until the window resets"));
+        assert!(bundle
+            .note
+            .contains("Limit reached until the window resets"));
     }
 
     #[test]
@@ -694,14 +808,33 @@ mod tests {
             "rate_limit": {"primary_window": {"used_percent": 30, "limit_window_seconds": 18000, "reset_at": NOW + 100}}
         }]);
         let bundle = bundle_from_codex(&usage_from_live(&body, NOW), ctx(Confidence::High));
-        let labels: Vec<_> = bundle.provider.limits.iter().map(|l| l.label.as_str()).collect();
-        assert_eq!(labels, vec!["5-hour limit", "Weekly limit", "Code review", "GPT 5 Codex Spark · 5-hour"]);
+        let labels: Vec<_> = bundle
+            .provider
+            .limits
+            .iter()
+            .map(|l| l.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "5-hour limit",
+                "Weekly limit",
+                "Code review",
+                "GPT 5 Codex Spark · 5-hour"
+            ]
+        );
         assert_eq!(bundle.provider.hero_label.as_deref(), Some("Weekly limit"));
     }
 
     #[test]
     fn no_windows_yet_is_explained_not_zeroed() {
-        let bundle = bundle_from_codex(&CodexUsage { plan_type: Some("free".into()), ..Default::default() }, ctx(Confidence::High));
+        let bundle = bundle_from_codex(
+            &CodexUsage {
+                plan_type: Some("free".into()),
+                ..Default::default()
+            },
+            ctx(Confidence::High),
+        );
         assert!(bundle.provider.limits.is_empty());
         assert!(bundle.provider.hero_label.is_none());
         assert_eq!(bundle.confidence, Confidence::Unavailable);

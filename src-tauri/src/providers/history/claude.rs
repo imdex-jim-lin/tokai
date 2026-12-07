@@ -105,15 +105,20 @@ pub fn read(since: i64, _now: i64) -> SourceRead {
     }
 
     // Forget files and replies that have aged out of the window.
-    let live: std::collections::HashSet<String> =
-        files.iter().map(|p| p.to_string_lossy().to_string()).collect();
+    let live: std::collections::HashSet<String> = files
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
     index.files.retain(|k, _| live.contains(k));
     index.seen.retain(|_, hour| *hour >= since);
     index.totals = Totals::from_map(totals, since);
     save_index(INDEX, &index);
 
     let note = if failed > 0 {
-        format!("{} transcripts read, {failed} unreadable", files.len() - failed)
+        format!(
+            "{} transcripts read, {failed} unreadable",
+            files.len() - failed
+        )
     } else {
         format!("{} transcripts read", files.len())
     };
@@ -125,7 +130,9 @@ fn parse(raw: &[u8], since: i64) -> Option<(Option<u64>, i64, String, Tokens)> {
     let line: Line = serde_json::from_slice(raw).ok()?;
     let message = line.message?;
     let usage = message.usage?;
-    let model = message.model.filter(|m| !m.is_empty() && m != "<synthetic>")?;
+    let model = message
+        .model
+        .filter(|m| !m.is_empty() && m != "<synthetic>")?;
     let at = parse_iso_to_unix(line.timestamp.as_deref()?)?;
     if at < since {
         return None;
@@ -164,7 +171,15 @@ mod tests {
         assert!(hash.is_some());
         assert_eq!(model, "claude-opus-5-5");
         assert_eq!(at, parse_iso_to_unix("2026-12-07T17:26:47Z").unwrap());
-        assert_eq!((tokens.input, tokens.output, tokens.cache_read, tokens.cache_write), (3, 40, 1000, 200));
+        assert_eq!(
+            (
+                tokens.input,
+                tokens.output,
+                tokens.cache_read,
+                tokens.cache_write
+            ),
+            (3, 40, 1000, 200)
+        );
 
         let synthetic = br#"{"timestamp":"2026-12-07T17:26:47Z","message":{"model":"<synthetic>","usage":{"input_tokens":1}}}"#;
         assert!(parse(synthetic, since).is_none());

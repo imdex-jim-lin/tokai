@@ -73,15 +73,7 @@ pub fn position_bottom_right(window: &WebviewWindow) -> tauri::Result<()> {
 
     eprintln!(
         "[tokai] panel bottom-right monitor=({},{}) screen={}x{} win={}x{} -> ({},{}) scale={:.2}",
-        origin.x,
-        origin.y,
-        screen.width,
-        screen.height,
-        win.width,
-        win.height,
-        x,
-        y,
-        scale
+        origin.x, origin.y, screen.width, screen.height, win.width, win.height, x, y, scale
     );
 
     window.set_position(PhysicalPosition::new(x.max(origin.x), y.max(origin.y)))?;
@@ -194,7 +186,7 @@ pub fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     // Keep current height when already in panel-ish size so content fit is not
     // yanked back to the 640 default on every toggle/show.
     let current_h = window.outer_size().ok().map(|s| s.height).unwrap_or(0);
-    if current_h < 300 || current_h > 1000 {
+    if !(300..=1000).contains(&current_h) {
         let _ = enter_panel_mode(app);
     } else {
         window.set_resizable(false)?;

@@ -92,7 +92,9 @@ static COLLECTING: Mutex<()> = Mutex::new(());
 
 /// Read every source's history for the last `days` days (at most `MAX_DAYS`).
 pub fn collect(days: u32) -> UsageHistory {
-    let _guard = COLLECTING.lock().unwrap_or_else(|poison| poison.into_inner());
+    let _guard = COLLECTING
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let now = (now_unix_ms() / 1000) as i64;
     let since = now - i64::from(days.clamp(1, MAX_DAYS)) * 86_400 - 86_400;
 
@@ -101,7 +103,9 @@ pub fn collect(days: u32) -> UsageHistory {
         let codex = scope.spawn(|| codex::read(since, now));
         let cursor = scope.spawn(|| cursor::read(since, now));
         let join = |name: &'static str, handle: std::thread::ScopedJoinHandle<'_, SourceRead>| {
-            handle.join().unwrap_or_else(|_| SourceRead::error(name, "history reader panicked"))
+            handle
+                .join()
+                .unwrap_or_else(|_| SourceRead::error(name, "history reader panicked"))
         };
         (
             join("claude", claude),
@@ -224,7 +228,9 @@ fn walk(dir: &Path, since: i64, out: &mut Vec<PathBuf>, depth: usize) {
     if depth > 6 {
         return;
     }
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
@@ -331,17 +337,25 @@ mod tests {
         for run in ["first", "second"] {
             let started = std::time::Instant::now();
             let history = collect(30);
-            let mut by_source: std::collections::BTreeMap<(String, String), (u64, u64, u64, u64, u64)> =
+            // (input, output, cache read, cache write, requests) per (source, model).
+            type Sums = (u64, u64, u64, u64, u64);
+            let mut by_source: std::collections::BTreeMap<(String, String), Sums> =
                 Default::default();
             for b in &history.buckets {
-                let e = by_source.entry((b.source.clone(), b.model.clone())).or_default();
+                let e = by_source
+                    .entry((b.source.clone(), b.model.clone()))
+                    .or_default();
                 e.0 += b.input;
                 e.1 += b.output;
                 e.2 += b.cache_read;
                 e.3 += b.cache_write;
                 e.4 += b.requests;
             }
-            eprintln!("{run} read: {:.1}s, {} hourly buckets", started.elapsed().as_secs_f64(), history.buckets.len());
+            eprintln!(
+                "{run} read: {:.1}s, {} hourly buckets",
+                started.elapsed().as_secs_f64(),
+                history.buckets.len()
+            );
             if run == "second" {
                 for s in &history.sources {
                     eprintln!("  source {} {} {}", s.source, s.status, s.note);
@@ -366,7 +380,11 @@ mod tests {
         assert_eq!(seen.len(), 2, "the unterminated third line waits");
 
         // The writer finishes the line and appends another.
-        fs::write(&path, "{\"usage\":1}\nskip\n{\"usage\":2}\n{\"usage\":3}\n{\"usage\":4}\n").unwrap();
+        fs::write(
+            &path,
+            "{\"usage\":1}\nskip\n{\"usage\":2}\n{\"usage\":3}\n{\"usage\":4}\n",
+        )
+        .unwrap();
         seen.clear();
         read_new_lines(&path, &mut cursor, &[b"usage"], |l| seen.push(l.to_vec())).unwrap();
         assert_eq!(seen.len(), 2);
@@ -383,7 +401,11 @@ mod tests {
     #[test]
     fn buckets_round_down_to_the_hour() {
         let mut map = HashMap::new();
-        let t = Tokens { input: 5, requests: 1, ..Default::default() };
+        let t = Tokens {
+            input: 5,
+            requests: 1,
+            ..Default::default()
+        };
         add_to(&mut map, "claude", "m", 7_200 + 59, &t);
         add_to(&mut map, "claude", "m", 7_200 + 3_599, &t);
         add_to(&mut map, "claude", "m", 10_800, &t);

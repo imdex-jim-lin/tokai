@@ -106,11 +106,20 @@ fn parse_event(event: &Value) -> Option<(i64, String, Tokens)> {
         .unwrap_or("unknown")
         .to_string();
     let usage = event.get("tokenUsage");
-    let tok = |key: &str| usage.and_then(|u| u.get(key)).and_then(number).unwrap_or(0.0) as u64;
+    let tok = |key: &str| {
+        usage
+            .and_then(|u| u.get(key))
+            .and_then(number)
+            .unwrap_or(0.0) as u64
+    };
     let billed = event.get("kind").and_then(|v| v.as_str()) == Some("USAGE_EVENT_KIND_USAGE_BASED")
         && event.get("isChargeable").and_then(|v| v.as_bool()) != Some(false);
     let cents = if billed {
-        event.get("chargedCents").and_then(number).unwrap_or(0.0).max(0.0)
+        event
+            .get("chargedCents")
+            .and_then(number)
+            .unwrap_or(0.0)
+            .max(0.0)
     } else {
         0.0
     };
@@ -149,7 +158,10 @@ mod tests {
         let (at, model, t) = parse_event(&included).unwrap();
         assert_eq!(at, 1_796_656_871);
         assert_eq!(model, "grok-bot-default");
-        assert_eq!((t.input, t.output, t.cache_read, t.cents), (17740, 700, 19456, 0.0));
+        assert_eq!(
+            (t.input, t.output, t.cache_read, t.cents),
+            (17740, 700, 19456, 0.0)
+        );
 
         let billed = json!({"timestamp": 1796656871848i64, "model": "claude-opus",
             "kind": "USAGE_EVENT_KIND_USAGE_BASED", "chargedCents": "12.5"});

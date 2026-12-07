@@ -186,7 +186,10 @@ fn title_case(raw: &str) -> Option<String> {
         .map(|word| {
             let mut chars = word.chars();
             match chars.next() {
-                Some(first) => first.to_uppercase().chain(chars.flat_map(|c| c.to_lowercase())).collect(),
+                Some(first) => first
+                    .to_uppercase()
+                    .chain(chars.flat_map(|c| c.to_lowercase()))
+                    .collect(),
                 None => String::new(),
             }
         })
@@ -241,7 +244,11 @@ mod tests {
 
     #[test]
     fn team_and_enterprise_are_their_own_pockets() {
-        let team = resolve_account("team", Some("default_claude_team"), &AccountSignals::default());
+        let team = resolve_account(
+            "team",
+            Some("default_claude_team"),
+            &AccountSignals::default(),
+        );
         assert_eq!(team.plan_label, "Team");
         assert_eq!(team.mode, AccountMode::Team);
         let enterprise = resolve_account(
