@@ -532,6 +532,44 @@
   align-items: center;
 }
 
+/* All tab rows open their provider's tab. */
+.model-row--link {
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background 120ms ease;
+}
+
+.model-row--link:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.model-row--link:focus-visible {
+  outline: 2px solid var(--tokai-accent);
+  outline-offset: 1px;
+}
+
+/* All tab plan chips: provider mark + plan, one per provider. */
+.panel__badge--chip {
+  gap: 5px;
+  padding: 0 9px 0 3px;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.panel__badge--chip .brand-mark {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.18);
+  color: inherit;
+}
+
+.panel__badge--chip .brand-mark svg {
+  width: 10px;
+  height: 10px;
+}
+
 /* Counts and balances with no cap: label left, value right, no bar. */
 .model-row--info .model-row__value {
   grid-column: 3 / span 2;
