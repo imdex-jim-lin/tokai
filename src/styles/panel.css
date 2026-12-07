@@ -871,3 +871,15 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+
+/* Bottom section: value rows below a divider, limit resets last. */
+.model-row--separated {
+  border-top: 1px solid var(--tokai-border-soft);
+  padding-top: 10px;
+}
+
+.usage-card__divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--tokai-border-soft);
+}

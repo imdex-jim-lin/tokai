@@ -206,12 +206,6 @@ pub fn bundle_from_windows(
             detail: format!("{spent} this month"),
         });
     }
-    if let Some(detail) = &api_detail {
-        info.push(InfoRow {
-            label: "API".into(),
-            detail: detail.clone(),
-        });
-    }
 
     let mut models = Vec::new();
     push_model(

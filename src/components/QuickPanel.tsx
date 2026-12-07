@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import type { SourceId, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
 import { fitPanelHeight, setPanelPinned, startWindowDrag } from "../lib/windowMode";
+import { API_SEPARATE, bottomRows } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import UsageCards from "./UsageCards";
 import {
@@ -48,13 +49,13 @@ const PROVIDER_COPY: Record<ProviderTab, { name: string; signIn: string; empty: 
     name: "Codex",
     signIn: "Codex usage is not available. Run codex login on this machine.",
     empty: "Codex is signed in, but no rate limits were reported yet.",
-    api: "OpenAI API spend is separate from the plan",
+    api: API_SEPARATE,
   },
   cursor: {
     name: "Cursor",
     signIn: "Cursor usage is not available. Sign in to Cursor on this machine.",
     empty: "Cursor is signed in, but this billing period has no usage figures yet.",
-    api: "Usage API spend is separate from the plan",
+    api: API_SEPARATE,
   },
 };
 
@@ -136,7 +137,27 @@ export default function QuickPanel(props: QuickPanelProps) {
       info?: boolean;
       /** Clicking the row opens this tab. */
       tab?: SourceId;
+      /** First row of the bottom section: drawn with a divider above. */
+      separator?: boolean;
     }[] = [];
+
+    /** Value rows go last, below a divider, with limit resets closing the list. */
+    const pushBottom = (
+      source: "claude" | "codex" | "cursor",
+      info: readonly { label: string; detail: string }[],
+    ) => {
+      bottomRows(info).forEach((row, index) => {
+        rows.push({
+          id: `${source}-info-${row.label}`,
+          label: row.label,
+          usedPercent: null,
+          detail: row.detail,
+          source,
+          info: true,
+          separator: index === 0 && rows.length > 0,
+        });
+      });
+    };
 
     if (isProviderTab(selected)) {
       const provider = tabProvider();
@@ -155,16 +176,6 @@ export default function QuickPanel(props: QuickPanelProps) {
           source: selected,
         });
       }
-      for (const info of provider?.info ?? []) {
-        rows.push({
-          id: `${selected}-info-${info.label}`,
-          label: info.label,
-          usedPercent: null,
-          detail: info.detail,
-          source: selected,
-          info: true,
-        });
-      }
       if (provider?.hasApi) {
         rows.push({
           id: `${selected}-api`,
@@ -174,6 +185,7 @@ export default function QuickPanel(props: QuickPanelProps) {
           source: selected,
         });
       }
+      pushBottom(selected, provider?.info ?? []);
       return rows;
     }
 
@@ -222,21 +234,6 @@ export default function QuickPanel(props: QuickPanelProps) {
       });
     }
 
-    if (selected === "claude") {
-      const claude = providerFor("claude");
-      for (const info of claude?.info ?? []) {
-        if (info.label === "API") continue; // drawn below with its own row
-        rows.push({
-          id: `claude-info-${info.label}`,
-          label: info.label,
-          usedPercent: null,
-          detail: info.detail,
-          source: "claude",
-          info: true,
-        });
-      }
-    }
-
     if (selected === "claude" && props.snapshot.account.pockets.includes("api")) {
       rows.push({
         id: "api",
@@ -245,6 +242,10 @@ export default function QuickPanel(props: QuickPanelProps) {
         detail: k.apiDetail,
         source: "claude",
       });
+    }
+
+    if (selected === "claude") {
+      pushBottom("claude", providerFor("claude")?.info ?? []);
     }
 
     return rows;
@@ -599,7 +600,7 @@ export default function QuickPanel(props: QuickPanelProps) {
                 when={!meter.info}
                 fallback={
                   <div
-                    class={`model-row model-row--meter model-row--info${meter.tab ? " model-row--link" : ""}`}
+                    class={`model-row model-row--meter model-row--info${meter.tab ? " model-row--link" : ""}${meter.separator ? " model-row--separated" : ""}`}
                     role={meter.tab ? "button" : undefined}
                     tabIndex={meter.tab ? 0 : undefined}
                     onClick={() => meter.tab && setSource(meter.tab)}
@@ -612,7 +613,7 @@ export default function QuickPanel(props: QuickPanelProps) {
                 }
               >
                 <div
-                  class={`model-row model-row--meter${meter.tab ? " model-row--link" : ""}`}
+                  class={`model-row model-row--meter${meter.tab ? " model-row--link" : ""}${meter.separator ? " model-row--separated" : ""}`}
                   role={meter.tab ? "button" : undefined}
                   tabIndex={meter.tab ? 0 : undefined}
                   title={meter.tab ? `Open the ${PROVIDER_NAMES[meter.source]} tab` : undefined}

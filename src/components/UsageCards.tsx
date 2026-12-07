@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import type { ProviderUsage, SourceId, UsageLimit, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
+import { API_SEPARATE, bottomRows } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import { ModelMark } from "./icons";
 
@@ -13,6 +14,8 @@ type Card = {
   name: string;
   identity: CardIdentity;
   limits: UsageLimit[];
+  /** API spend sits beside the plan: a bar that fills once spend can be read. */
+  api: { used: number | null; detail: string } | null;
   info: { label: string; detail: string }[];
   /** Why the card has no rows. */
   note: string | null;
@@ -34,6 +37,11 @@ function trailing(limit: UsageLimit): string {
   if (limit.detail) return compactDetail(limit.detail);
   if (!limit.resetsIn || limit.resetsIn === "n/a" || limit.resetsIn === "unknown") return "";
   return limit.resetsIn;
+}
+
+/** "$200 included this month" -> "$200 incl.": the trailing column is narrow. */
+function shortApiDetail(detail: string): string {
+  return detail.replace(/ included this month$/, " incl.").replace(/^Separate from the plan$/, "separate");
 }
 
 /** Percent text stays quiet until a limit is half used. */
@@ -67,14 +75,23 @@ export default function UsageCards(props: {
       const provider = props.snapshot.providers.find((p) => p.source === source);
       const identity = source === "claude" ? props.claudeIdentity : providerIdentity(provider);
       const limits = provider?.limits ?? [];
-      const info = provider?.info ?? [];
+      const info = bottomRows(provider?.info ?? []);
+      const k = props.snapshot.kpis;
+      const api =
+        source === "claude"
+          ? props.snapshot.account.pockets.includes("api")
+            ? { used: k.apiUsedPercent, detail: k.apiDetail ?? API_SEPARATE }
+            : null
+          : provider?.hasApi
+            ? { used: null, detail: API_SEPARATE }
+            : null;
       const note =
         limits.length || info.length
           ? null
           : source === "claude" && !provider
             ? props.claudeNote
             : provider?.note?.trim() || `${name} is not signed in on this machine.`;
-      return { source, name, identity, limits, info, note };
+      return { source, name, identity, limits, api, info, note };
     });
 
   return (
@@ -116,6 +133,22 @@ export default function UsageCards(props: {
                     </div>
                   )}
                 </For>
+                <Show when={card.api}>
+                  {(api) => (
+                    <div class="usage-line" title={api().detail}>
+                      <span class="usage-line__label">API</span>
+                      <ProgressBar
+                        usedPercent={api().used ?? 0}
+                        tone={api().used == null ? "muted" : "semantic"}
+                      />
+                      <span class="usage-line__pct">{api().used == null ? "–" : `${api().used}%`}</span>
+                      <span class="usage-line__trail">{shortApiDetail(api().detail)}</span>
+                    </div>
+                  )}
+                </Show>
+                <Show when={card.info.length && (card.limits.length || card.api)}>
+                  <div class="usage-card__divider" role="separator" />
+                </Show>
                 <For each={card.info}>
                   {(row) => (
                     <div class="usage-line usage-line--value">
