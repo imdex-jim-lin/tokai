@@ -33,8 +33,9 @@
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  background: linear-gradient(160deg, #ffb086, #e8896a);
-  color: #2a1b14;
+  /* Same gradient and ink as the app icon (branding/icon.svg). */
+  background: linear-gradient(160deg, #ffb68c, #e8794f);
+  color: #2a1710;
   display: grid;
   place-items: center;
   box-shadow: 0 6px 14px rgba(232, 137, 106, 0.25);
