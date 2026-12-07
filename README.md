@@ -121,6 +121,12 @@ Run the workflow by hand (Actions, Release, Run workflow) to build every platfor
 - [DESIGN.md](DESIGN.md): surfaces, layout and chart rules
 - [AGENTS.md](AGENTS.md): architecture and rules for contributors (and coding agents)
 
+## Contributing
+
+Issues and pull requests are welcome, especially real plans that look wrong and reports from macOS and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+If Tokai is useful to you, you can [sponsor it on GitHub](https://github.com/sponsors/rsaz) ♥
+
 ## Disclaimer
 
 Tokai is an independent project. It is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI or Anysphere (Cursor). Claude, Codex, ChatGPT and Cursor are trademarks of their owners; their names and marks appear only to identify the tools Tokai reads.

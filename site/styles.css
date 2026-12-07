@@ -1,7 +1,8 @@
 /* Hallmark · shape: Install-led product page · genre: modern-minimal · theme: custom (DESIGN.md, Tokyo Night) · job: try · idea: "Your AI coding limits, one glance away: download it or install it with one line" · vibe: "quiet dark utility, technical, exact"
- * paper: oklch(20% 0.022 280) · accent: oklch(78% 0.14 50) · display: Fraunces · body: Inter · hero: Counter, the download beside the real panel at full height · nav: edge-aligned, wordmark and two links · footer: a mast, the wordmark over the links · imagery: the product, screenshots 4 (browser preview, sample data) · signature: the real quick panel standing beside the download, and the one-line installer for your system
- * axes: dark-navy/soft-serif/orange · posture: Restrained · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V4 · weakest: P, a download page argues little; it leads with the one claim the app proves on screen (read-only, nothing to set up) instead of a feature list */
+ * paper: oklch(20% 0.022 280) · accent: oklch(78% 0.14 50) · display: Inter · body: Inter · outlier: IBM Plex Mono (the app's faces) · hero: Counter, the download beside the real panel at full height · nav: edge-aligned, wordmark, two links and Sponsor · footer: one line · imagery: the product, screenshots 2 · signature: the real quick panel standing beside the download, and the one-line installer for your system
+ * axes: dark-navy/grotesk/orange · posture: Restrained · motion: load-in rise, the mark's bars filling, one scroll reveal · contrast: pass · fold: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R5 V4 · weakest: P, a download page argues little; five sections, the panel, the command, the analytics, the invitation */
+/* Hallmark · waive 1 · display Inter, body Inter · the Tokai panel itself is set in Inter and IBM Plex Mono; the owner asked the page to match the app */
 @import url("./tokens.css");
 @import url("./base.css");
 
@@ -65,12 +66,6 @@
   color: var(--color-mark-ink);
 }
 .wordmark__mark svg { fill: currentColor; }
-.wordmark--large {
-  font-family: var(--font-display);
-  font-weight: 550;
-  font-size: var(--text-section);
-  letter-spacing: var(--tracking-display);
-}
 
 /* ---------- Controls ---------- */
 
@@ -141,7 +136,7 @@
 }
 .hero h1 {
   font-size: var(--text-display);
-  font-weight: 550;
+  font-weight: 700;
   line-height: 1.02;
   letter-spacing: var(--tracking-display);
   color: var(--color-ink);
@@ -184,10 +179,7 @@
   background: var(--color-paper-2);
   border-block: var(--rule-hair) solid var(--color-rule);
 }
-.install__grid,
-.limits__grid,
-.trust__grid,
-.close__grid {
+.install__grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: var(--gap-columns);
@@ -199,12 +191,9 @@
   align-content: start;
 }
 .install h2,
-.showcase h2,
-.limits h2,
-.trust h2,
-.close h2 {
+.showcase h2 {
   font-size: var(--text-section);
-  font-weight: 550;
+  font-weight: 700;
   line-height: 1.06;
   letter-spacing: var(--tracking-display);
   color: var(--color-ink);
@@ -286,6 +275,7 @@
 /* ---------- Showcase: the Analytics window ---------- */
 
 .showcase { padding-block: var(--section-gap) 0; }
+.command .prompt { color: var(--color-muted); margin-right: 0.75em; user-select: none; }
 .showcase__head {
   display: grid;
   gap: var(--space-md);
@@ -298,102 +288,90 @@
   border-radius: var(--radius-card);
 }
 
-/* ---------- Limits: a split, text beside the Limits view ---------- */
+/* ---------- Points under the showcase ---------- */
 
-.limits { padding-block: var(--section-gap-l) var(--section-gap); }
-.limits__grid { align-items: center; }
-.limits__text {
-  grid-column: 1 / span 5;
+.points {
   display: grid;
-  gap: var(--space-xl);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gap-columns);
+  margin: var(--space-2xl) 0 0;
 }
-.facts {
-  margin: 0;
-  display: grid;
-  gap: var(--space-lg);
+.points > div {
+  padding-top: var(--space-md);
+  border-top: var(--rule-hair) solid var(--color-rule);
 }
-.facts dt {
+.points dt {
   color: var(--color-ink);
   font-weight: 600;
 }
-.facts dd {
+.points dd {
   margin: var(--space-2xs) 0 0;
   color: var(--color-ink-2);
 }
-.limits__shot {
-  grid-column: 6 / span 7;
-  margin: 0;
-  aspect-ratio: 1120 / 860;
-  border-radius: var(--radius-card);
-}
 
-/* ---------- Trust: rows ---------- */
+/* ---------- Contribute ---------- */
 
-.trust {
+.contribute {
+  margin-top: var(--section-gap);
   padding-block: var(--section-gap-s);
   background: var(--color-paper-2);
   border-block: var(--rule-hair) solid var(--color-rule);
 }
-.trust h2 {
-  grid-column: 1 / span 4;
-  align-self: start;
+.contribute__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xl) var(--space-3xl);
 }
-.rows {
-  grid-column: 6 / span 7;
-  margin: 0;
-}
-.rows > div {
+.contribute__text {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  gap: var(--gap-columns);
-  padding-block: var(--space-lg);
-  border-top: var(--rule-hair) solid var(--color-rule);
+  gap: var(--space-md);
 }
-.rows > div:first-child { border-top: 0; padding-top: 0; }
-.rows dt {
-  color: var(--color-ink);
-  font-size: var(--text-title);
-  font-weight: 600;
-  line-height: 1.25;
-}
-.rows dd {
-  margin: 0;
-  color: var(--color-ink-2);
-  align-self: center;
-}
-.rows a { color: var(--color-ink); }
-
-/* ---------- Close: the download again beside one last screen ---------- */
-
-.close { padding-block: var(--section-gap); }
-.close__grid { align-items: center; }
-.close__text {
-  grid-column: 1 / span 5;
-  display: grid;
-  gap: var(--space-xl);
-  justify-items: start;
-}
-.close__shot {
-  grid-column: 6 / span 7;
-  margin: 0;
-  aspect-ratio: 4 / 3;
-  border-radius: var(--radius-card);
+.contribute h2 {
+  font-size: var(--text-section);
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: var(--tracking-display);
 }
 
-/* ---------- Footer: a mast ---------- */
+/* ---------- Sponsor heart ---------- */
+
+.sponsor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.heart {
+  flex: 0 0 auto;
+  fill: var(--color-heart);
+  transform-origin: center;
+}
+.sponsor:hover .heart,
+.sponsor:focus-visible .heart { animation: beat 900ms var(--ease-out) 1; }
+@keyframes beat {
+  0%, 100% { transform: scale(1); }
+  20% { transform: scale(1.3); }
+  40% { transform: scale(0.95); }
+  60% { transform: scale(1.18); }
+}
+
+/* ---------- Footer: one line ---------- */
 
 .footer {
-  padding-block: var(--space-3xl) var(--space-2xl);
+  padding-block: var(--space-xl);
   border-top: var(--rule-hair) solid var(--color-rule);
+  font-size: var(--text-sm);
 }
-.footer__grid {
-  display: grid;
+.footer__row {
+  display: flex;
+  align-items: center;
   gap: var(--space-xl);
+  white-space: nowrap;
 }
 .footer__links {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm) var(--space-xl);
+  gap: var(--space-lg);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -405,9 +383,58 @@
 }
 .footer__links a:hover { color: var(--color-ink); }
 .footer__legal {
+  margin-left: auto;
   color: var(--color-muted);
-  font-size: var(--text-sm);
-  max-width: 70ch;
+}
+.wordmark--small { font-size: var(--text-md); }
+
+/* ---------- Motion ---------- */
+
+/* The hero arrives in order: text, then the panel. */
+.rise { animation: rise 760ms var(--ease-out) both; }
+.hero__text > .rise:nth-child(2) { animation-delay: 80ms; }
+.hero__text > .rise:nth-child(3) { animation-delay: 160ms; }
+.hero__text > .rise:nth-child(4) { animation-delay: 240ms; }
+.hero__shot { animation: lift 1000ms var(--ease-out) 180ms both; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes lift { from { opacity: 0; transform: translateY(28px) scale(0.98); } }
+
+/* The mark's bars fill like meters. */
+.wordmark__mark rect {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: fill 900ms var(--ease-out) both;
+}
+.wordmark__mark rect:nth-child(2) { animation-delay: 90ms; }
+.wordmark__mark rect:nth-child(3) { animation-delay: 180ms; }
+.wordmark:hover .wordmark__mark rect { animation-name: refill; }
+@keyframes fill { from { transform: scaleY(0.2); } }
+@keyframes refill { 0% { transform: scaleY(1); } 35% { transform: scaleY(0.35); } 100% { transform: scaleY(1); } }
+
+/* A terminal caret after the command. */
+.command code::after {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 1.1em;
+  margin-left: 0.3em;
+  vertical-align: -0.2em;
+  background: var(--color-accent);
+  animation: caret 1.1s steps(1) infinite;
+}
+@keyframes caret { 50% { opacity: 0; } }
+
+/* The one scroll reveal; visible without script. */
+.js .reveal {
+  opacity: 0;
+  transform: translateY(32px);
+  transition: opacity 900ms var(--ease-out), transform 900ms var(--ease-out);
+}
+.js .reveal.is-in { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .js .reveal { opacity: 1; transform: none; }
+  .command code::after { animation: none; }
 }
 
 /* ---------- Narrow screens ---------- */
@@ -417,13 +444,16 @@
   .hero__grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-xl); }
   .hero__shot { height: auto; width: min(100%, 360px); }
   .install__head,
-  .install__body,
-  .limits__text,
-  .limits__shot,
-  .trust h2,
-  .rows,
-  .close__text,
-  .close__shot { grid-column: 1 / -1; }
-  .rows > div { grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); }
+  .install__body { grid-column: 1 / -1; }
+  .points { grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); }
   .nav__links { gap: var(--space-lg); }
+}
+/* One line while it fits; below that, the legal line goes under the links. */
+@media (max-width: 68rem) {
+  .footer__row { flex-wrap: wrap; gap: var(--space-sm) var(--space-xl); }
+  .footer__legal { margin-left: 0; flex-basis: 100%; white-space: normal; }
+}
+@media (max-width: 40rem) {
+  .footer__links { flex-wrap: wrap; gap: var(--space-xs) var(--space-lg); }
+  .nav__links a:not(.sponsor):first-child { display: none; }
 }

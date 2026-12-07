@@ -8,13 +8,17 @@
     <link rel="icon" type="image/png" href="icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,550&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,600;14..32,700&family=IBM+Plex+Mono:wght@400;500&display=swap">
     <link rel="stylesheet" href="styles.css">
     <script>document.documentElement.classList.add("js");</script>
     <script src="main.js" defer></script>
   </head>
   <body>
     <a class="skip" href="#install">Skip to install</a>
+
+    <svg width="0" height="0" class="visually-hidden" aria-hidden="true">
+      <symbol id="heart" viewBox="0 0 16 16"><path d="M8 14.2 6.9 13.2C3 9.7.5 7.4.5 4.6.5 2.3 2.3.5 4.6.5c1.3 0 2.5.6 3.4 1.6C8.9 1.1 10.1.5 11.4.5c2.3 0 4.1 1.8 4.1 4.1 0 2.8-2.5 5.1-6.4 8.6Z"/></symbol>
+    </svg>
 
     <header class="nav">
       <div class="container nav__row">
@@ -27,6 +31,10 @@
         <nav class="nav__links" aria-label="Primary">
           <a href="#install">Install</a>
           <a href="https://github.com/rsaz/tokai">GitHub</a>
+          <a class="sponsor" href="https://github.com/sponsors/rsaz">
+            <svg class="heart" width="14" height="14" aria-hidden="true"><use href="#heart"/></svg>
+            Sponsor
+          </a>
         </nav>
       </div>
     </header>
@@ -35,13 +43,13 @@
       <section class="hero">
         <div class="container hero__grid">
           <div class="hero__text">
-            <h1>Your AI coding limits, one glance away.</h1>
-            <p class="lead">See Claude Code, Codex and Cursor limits from your desktop.</p>
-            <div class="hero__actions">
+            <h1 class="rise">Your AI coding limits, one glance away.</h1>
+            <p class="lead rise">See Claude Code, Codex and Cursor limits from your desktop.</p>
+            <div class="hero__actions rise">
               <a class="button" id="download" href="https://github.com/rsaz/tokai/releases/latest">Download Tokai</a>
               <a class="text-link" href="#install">Install from a terminal</a>
             </div>
-            <p class="hero__meta" id="release-meta">Free and open source, for Linux, macOS and Windows.</p>
+            <p class="hero__meta rise" id="release-meta">Free and open source, for Linux, macOS and Windows.</p>
           </div>
           <figure class="hero__shot" data-slot="hero" data-kind="product" data-alt="The quick panel on the All tab">
             <img src="img/panel.png" width="392" height="731" alt="The Tokai panel: Claude, Codex and Cursor limits with their reset times" fetchpriority="high">
@@ -53,7 +61,7 @@
         <div class="container install__grid">
           <div class="install__head">
             <h2 id="install-title">Install with one command</h2>
-            <p class="lead">It finds the right build for your system and installs it.</p>
+            <p class="lead">It picks the right build for your system.</p>
           </div>
           <div class="install__body">
             <div class="tabs" role="tablist" aria-label="Your system">
@@ -64,15 +72,15 @@
 
             <div class="tabpanel" role="tabpanel" id="panel-mac" aria-labelledby="tab-mac" data-os="mac" data-label="macOS">
               <div class="command">
-                <code>curl -fsSL https://rsaz.github.io/tokai/install.sh | sh</code>
+                <code><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://rsaz.github.io/tokai/install.sh | sh</code>
                 <button type="button" class="copy" data-copy="curl -fsSL https://rsaz.github.io/tokai/install.sh | sh">Copy</button>
               </div>
-              <p>Copies Tokai into Applications. When macOS asks about Claude Code’s Keychain item, choose Always Allow.</p>
+              <p>Copies Tokai into Applications.</p>
             </div>
 
             <div class="tabpanel" role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" data-os="linux" data-label="Linux">
               <div class="command">
-                <code>curl -fsSL https://rsaz.github.io/tokai/install.sh | sh</code>
+                <code><span class="prompt" aria-hidden="true">$</span>curl -fsSL https://rsaz.github.io/tokai/install.sh | sh</code>
                 <button type="button" class="copy" data-copy="curl -fsSL https://rsaz.github.io/tokai/install.sh | sh">Copy</button>
               </div>
               <p>Uses your package manager, or the AppImage elsewhere.</p>
@@ -80,15 +88,15 @@
 
             <div class="tabpanel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" data-os="windows" data-label="Windows">
               <div class="command">
-                <code>irm https://rsaz.github.io/tokai/install.ps1 | iex</code>
+                <code><span class="prompt" aria-hidden="true">&gt;</span>irm https://rsaz.github.io/tokai/install.ps1 | iex</code>
                 <button type="button" class="copy" data-copy="irm https://rsaz.github.io/tokai/install.ps1 | iex">Copy</button>
               </div>
-              <p>Run it in PowerShell. Installs for your user, with no administrator prompt.</p>
+              <p>In PowerShell. No administrator prompt.</p>
             </div>
 
             <p class="install__note">
-              Prefer an installer? Use the <a href="https://github.com/rsaz/tokai/releases/latest">releases page</a>.
-              macOS and Windows builds are unsigned for now, so the first launch may warn.
+              Or grab an installer from the <a href="https://github.com/rsaz/tokai/releases/latest">releases page</a>.
+              Builds are unsigned for now, so the first launch may warn.
             </p>
             <p class="visually-hidden" role="status" id="copy-status"></p>
           </div>
@@ -99,43 +107,12 @@
         <div class="container">
           <div class="showcase__head">
             <h2 id="analytics-title">Every token, by day and model</h2>
-            <p class="lead">Counted from each tool’s own records, today, this week or this month.</p>
+            <p class="lead">Read from each tool’s own records. Nothing is uploaded.</p>
           </div>
-          <figure class="showcase__shot" data-slot="analytics" data-kind="product" data-alt="The Analytics window, Usage view">
+          <figure class="showcase__shot reveal" data-slot="analytics" data-kind="product" data-alt="The Analytics window, Usage view">
             <img src="img/analytics.png" width="1120" height="1300" alt="Analytics: tokens by day stacked by tool, share of tokens, top models and live limits" loading="lazy">
           </figure>
-        </div>
-      </section>
-
-      <section class="limits" aria-labelledby="limits-title">
-        <div class="container limits__grid">
-          <div class="limits__text">
-            <h2 id="limits-title">Catch the limit before it hits</h2>
-            <dl class="facts">
-              <div>
-                <dt>Pace</dt>
-                <dd>A tick marks how much of the window has passed.</dd>
-              </div>
-              <div>
-                <dt>Every plan</dt>
-                <dd>Session, weekly and model caps, credits and on-demand spend.</dd>
-              </div>
-              <div>
-                <dt>Limit resets</dt>
-                <dd>The resets you can spend, and when they expire.</dd>
-              </div>
-            </dl>
-          </div>
-          <figure class="limits__shot" data-slot="limits" data-kind="product" data-alt="The Limits view">
-            <img src="img/limits.png" width="1120" height="860" alt="Limits for Claude Code, Codex and Cursor, each with an even-pace tick" loading="lazy">
-          </figure>
-        </div>
-      </section>
-
-      <section class="trust" aria-labelledby="trust-title">
-        <div class="container trust__grid">
-          <h2 id="trust-title">It reads. It never writes.</h2>
-          <dl class="rows">
+          <dl class="points">
             <div>
               <dt>Nothing to set up</dt>
               <dd>It reads the sign-in each tool already saved.</dd>
@@ -145,46 +122,41 @@
               <dd>It never rewrites a sign-in, so it cannot sign a tool out.</dd>
             </div>
             <div>
-              <dt>Stays on your computer</dt>
-              <dd>Logs are read in place. Nothing is uploaded.</dd>
-            </div>
-            <div>
-              <dt>Open source</dt>
-              <dd>MIT licensed, <a href="https://github.com/rsaz/tokai">on GitHub</a>.</dd>
+              <dt>Every plan</dt>
+              <dd>Session, weekly and model caps, credits and on-demand spend.</dd>
             </div>
           </dl>
         </div>
       </section>
 
-      <section class="close" aria-labelledby="close-title">
-        <div class="container close__grid">
-          <div class="close__text">
-            <h2 id="close-title">Sign in to your tools. Tokai does the rest.</h2>
-            <div class="hero__actions">
-              <a class="button" id="download-again" href="https://github.com/rsaz/tokai/releases/latest">Download Tokai</a>
-              <a class="text-link" href="#install">Install from a terminal</a>
-            </div>
+      <section class="contribute" aria-labelledby="contribute-title">
+        <div class="container contribute__row">
+          <div class="contribute__text">
+            <h2 id="contribute-title">Built in the open</h2>
+            <p class="lead">Add a provider, report a plan that looks wrong, or test it on your system.</p>
           </div>
-          <figure class="close__shot" data-slot="sources" data-kind="product" data-alt="The Sources tab">
-            <img src="img/sources.png" width="1120" height="900" alt="Sources: what Tokai reads for each tool and where it found the sign-in" loading="lazy">
-          </figure>
+          <div class="hero__actions">
+            <a class="button" href="https://github.com/rsaz/tokai/blob/main/CONTRIBUTING.md">Contribute</a>
+            <a class="text-link sponsor" href="https://github.com/sponsors/rsaz">
+              <svg class="heart" width="16" height="16" aria-hidden="true"><use href="#heart"/></svg>
+              Sponsor Tokai
+            </a>
+          </div>
         </div>
       </section>
     </main>
 
     <footer class="footer">
-      <div class="container footer__grid">
-        <a class="wordmark wordmark--large" href="./" aria-label="Tokai home">tokai</a>
+      <div class="container footer__row">
+        <a class="wordmark wordmark--small" href="./" aria-label="Tokai home">tokai</a>
         <ul class="footer__links">
-          <li><a href="https://github.com/rsaz/tokai">Source code</a></li>
+          <li><a href="https://github.com/rsaz/tokai">Source</a></li>
           <li><a href="https://github.com/rsaz/tokai/releases">Releases</a></li>
-          <li><a href="https://github.com/rsaz/tokai/blob/main/docs/platforms.md">Where it reads from</a></li>
-          <li><a href="https://github.com/rsaz/tokai/blob/main/LICENSE">MIT license</a></li>
+          <li><a href="https://github.com/rsaz/tokai/blob/main/CONTRIBUTING.md">Contribute</a></li>
+          <li><a class="sponsor" href="https://github.com/sponsors/rsaz"><svg class="heart" width="12" height="12" aria-hidden="true"><use href="#heart"/></svg>Sponsor</a></li>
+          <li><a href="https://github.com/rsaz/tokai/blob/main/LICENSE">MIT</a></li>
         </ul>
-        <p class="footer__legal">
-          Made by Richard Zampieri. Tokai is independent and not affiliated with Anthropic, OpenAI or Anysphere.
-          Claude, Codex and Cursor are trademarks of their owners.
-        </p>
+        <p class="footer__legal">By Richard Zampieri. Not affiliated with Anthropic, OpenAI or Anysphere.</p>
       </div>
     </footer>
   </body>
