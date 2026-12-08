@@ -1,0 +1,14 @@
+# Secret scan for CI (.github/workflows/ci.yml, job "secrets"). Gitleaks' own
+# rules, plus the cases they miss here.
+[extend]
+useDefault = true
+
+# The stock Telegram rule needs the word "telegram" next to the value. A bot
+# token in a plain constant (TOKEN = "123…:AA…") slipped past it once, while
+# GitHub's scanner caught it. Real tokens are a bot id, a colon, and 35
+# characters that start with "AA".
+[[rules]]
+id = "telegram-bot-token-bare"
+description = "Telegram bot token, with or without a 'telegram' keyword nearby"
+regex = '''\b([0-9]{8,10}:AA[0-9A-Za-z_-]{33})(?:[^0-9A-Za-z_-]|$)'''
+keywords = [":aa"]
