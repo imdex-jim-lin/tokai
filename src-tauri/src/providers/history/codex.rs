@@ -12,19 +12,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    add_to, load_index, read_new_lines, recent_jsonl, save_index, FileCursor, SourceRead, Tokens,
-    Totals,
+    add_to, load_index, read_new_lines, recent_jsonl, save_index, FileCursor, HourBucket,
+    SourceRead, Tokens, Totals,
 };
 use crate::providers::timefmt::parse_iso_to_unix;
 
 const INDEX: &str = "history-codex";
-const VERSION: u32 = 1;
+const VERSION: u32 = 3;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
     version: u32,
-    files: HashMap<String, FileCursor>,
-    totals: Totals,
+    files: HashMap<String, FileEntry>,
+}
+
+/// One log's read position and what it added, kept together so a file that
+/// returns resumes, and a rewritten one replaces its own share only.
+#[derive(Default, Serialize, Deserialize)]
+struct FileEntry {
+    cursor: FileCursor,
+    buckets: Vec<HourBucket>,
 }
 
 /// Carried per file between reads.
@@ -56,16 +63,31 @@ pub fn read(since: i64, _now: i64) -> SourceRead {
     };
     let mut index: Index = load_index(INDEX, VERSION);
     index.version = VERSION;
-    let mut totals = std::mem::take(&mut index.totals).into_map();
+    let (buckets, files) = scan(&dir, &mut index, since);
+    save_index(INDEX, &index);
+    SourceRead::ok("codex", buckets, format!("{files} sessions read"))
+}
 
-    let files = recent_jsonl(&dir, since);
+/// Reads what is new under `dir` into `index`; returns the buckets and the
+/// number of session files read.
+fn scan(dir: &std::path::Path, index: &mut Index, since: i64) -> (Vec<HourBucket>, usize) {
+    let files = recent_jsonl(dir, since);
     for path in &files {
         let key = path.to_string_lossy().to_string();
-        let mut cursor = index.files.remove(&key).unwrap_or_default();
-        let mut state: FileState = serde_json::from_value(cursor.state.clone()).unwrap_or_default();
+        let mut entry = index.files.remove(&key).unwrap_or_default();
+        // Shorter than what was read: rewritten. Drop its share and read it again.
+        if std::fs::metadata(path).is_ok_and(|m| m.len() < entry.cursor.offset) {
+            entry = FileEntry::default();
+        }
+        let mut state: FileState =
+            serde_json::from_value(entry.cursor.state.clone()).unwrap_or_default();
+        let mut added = Totals {
+            buckets: std::mem::take(&mut entry.buckets),
+        }
+        .into_map();
         let _ = read_new_lines(
             path,
-            &mut cursor,
+            &mut entry.cursor,
             &[b"turn_context", b"token_count"],
             |raw| {
                 let Ok(line) = serde_json::from_slice::<Value>(raw) else {
@@ -73,27 +95,41 @@ pub fn read(since: i64, _now: i64) -> SourceRead {
                 };
                 if let Some((at, model, tokens)) = step(&line, &mut state) {
                     if at >= since {
-                        add_to(&mut totals, "codex", &model, at, &tokens);
+                        add_to(&mut added, "codex", &model, at, &tokens);
                     }
                 }
             },
         );
-        cursor.state = serde_json::to_value(&state).unwrap_or(Value::Null);
-        index.files.insert(key, cursor);
+        entry.cursor.state = serde_json::to_value(&state).unwrap_or(Value::Null);
+        entry.buckets = Totals::from_map(added, since).buckets;
+        index.files.insert(key, entry);
     }
 
+    // A log that is gone keeps its entry while it still holds recent usage.
     let live: std::collections::HashSet<String> = files
         .iter()
         .map(|p| p.to_string_lossy().to_string())
         .collect();
-    index.files.retain(|k, _| live.contains(k));
-    index.totals = Totals::from_map(totals, since);
-    save_index(INDEX, &index);
-    SourceRead::ok(
-        "codex",
-        index.totals.buckets,
-        format!("{} sessions read", files.len()),
-    )
+    for entry in index.files.values_mut() {
+        entry.buckets.retain(|b| b.hour >= since);
+    }
+    index
+        .files
+        .retain(|k, e| live.contains(k) || !e.buckets.is_empty());
+
+    let mut totals: HashMap<(i64, String), HourBucket> = HashMap::new();
+    for b in index.files.values().flat_map(|e| &e.buckets) {
+        let tokens = Tokens {
+            input: b.input,
+            output: b.output,
+            cache_read: b.cache_read,
+            cache_write: b.cache_write,
+            requests: b.requests,
+            cents: b.cents,
+        };
+        add_to(&mut totals, "codex", &b.model, b.hour, &tokens);
+    }
+    (totals.into_values().collect(), files.len())
 }
 
 /// Advance one line. Returns the tokens a `token_count` event added.
@@ -147,6 +183,57 @@ mod tests {
         json!({"timestamp": "2026-12-07T07:15:21.972Z", "type": "event_msg",
                "payload": {"type": "token_count", "info": {"total_token_usage": {
                    "input_tokens": input, "cached_input_tokens": cached, "output_tokens": output}}}})
+    }
+
+    fn total(buckets: &[HourBucket]) -> u64 {
+        buckets
+            .iter()
+            .map(|b| b.input + b.cache_read + b.output)
+            .sum()
+    }
+
+    fn log(totals: &[u64]) -> String {
+        totals
+            .iter()
+            .map(|t| {
+                format!("{}\n", json!({"timestamp": "2026-12-07T07:15:21Z", "type": "event_msg",
+                    "payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": t}}}}))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_log_that_returns_or_is_rewritten_is_not_counted_twice() {
+        let dir = std::env::temp_dir().join(format!("tokai-h01-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("rollout.jsonl");
+        let since = parse_iso_to_unix("2026-12-01T00:00:00Z").unwrap();
+        let mut index = Index::default();
+
+        std::fs::write(&file, log(&[100])).unwrap();
+        assert_eq!(total(&scan(&dir, &mut index, since).0), 100);
+        // Moved aside for a while, then back: still 100.
+        let aside = std::env::temp_dir().join(format!("tokai-h01-{}.aside", std::process::id()));
+        std::fs::rename(&file, &aside).unwrap();
+        assert_eq!(total(&scan(&dir, &mut index, since).0), 100);
+        std::fs::rename(&aside, &file).unwrap();
+        assert_eq!(
+            total(&scan(&dir, &mut index, since).0),
+            100,
+            "restored log counted twice"
+        );
+
+        // Grows to 150, then is rewritten shorter with a total of 120.
+        std::fs::write(&file, log(&[100, 150])).unwrap();
+        assert_eq!(total(&scan(&dir, &mut index, since).0), 150);
+        std::fs::write(&file, log(&[120])).unwrap();
+        assert_eq!(
+            total(&scan(&dir, &mut index, since).0),
+            120,
+            "rewrite kept the old count"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

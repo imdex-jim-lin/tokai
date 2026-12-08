@@ -410,7 +410,12 @@ fn map_extra(extra: Option<&ExtraCredits>) -> ExtraView {
         .utilization
         .unwrap_or_else(|| (extra.used_credits / limit) * 100.0);
     ExtraView {
-        percent: Some(raw_pct.round().clamp(0.0, 9999.0) as u32),
+        // Spend can pass the cap; below it, 100 is never shown early.
+        percent: Some(if raw_pct < 100.0 {
+            crate::providers::meter::percent(raw_pct)
+        } else {
+            raw_pct.round().min(9999.0) as u32
+        }),
         detail: Some(format!(
             "{} / {}",
             format_money(used_major, currency),
@@ -429,7 +434,7 @@ fn format_money(major: f64, currency: &str) -> String {
 }
 
 fn normalize_pct(value: f64) -> u32 {
-    value.round().clamp(0.0, 100.0) as u32
+    crate::providers::meter::percent(value)
 }
 
 fn push_model(models: &mut Vec<ModelUsage>, name: &str, percent: Option<u32>) {
@@ -480,6 +485,23 @@ fn resolve_plan_mode(session: Option<u32>, weekly: Option<u32>, credits_usable: 
 mod tests {
     use super::*;
     use crate::providers::IndividualTier;
+
+    #[test]
+    fn extra_credits_below_the_cap_never_show_as_spent() {
+        let extra = |utilization: f64| ExtraCredits {
+            is_enabled: Some(true),
+            user_disabled: false,
+            spend_limit_reached: false,
+            used_credits: 0.0,
+            monthly_limit: Some(40000.0),
+            utilization: Some(utilization),
+            currency: "USD".into(),
+            decimal_places: None,
+        };
+        assert_eq!(map_extra(Some(&extra(99.6))).percent, Some(99));
+        assert_eq!(map_extra(Some(&extra(100.0))).percent, Some(100));
+        assert_eq!(map_extra(Some(&extra(130.4))).percent, Some(130));
+    }
 
     fn sample_ultra_on_credits() -> UsageWindows {
         UsageWindows {

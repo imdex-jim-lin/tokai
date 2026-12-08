@@ -17,6 +17,7 @@ import {
   getUsageHistory,
   inRange,
   modelName,
+  sourceNotes,
   sum,
   weekGrid,
   type Column,
@@ -236,7 +237,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                         ? `Loading analytics. Last update ${ageText(shown().readAt, now())}.`
                         : historyError()
                           ? `Sync failed. Last update ${ageText(shown().readAt, now())}.`
-                          : `Updated ${ageText(shown().readAt, now())}`}
+                          : `Updated ${ageText(shown().readAt, now())}${sourceNotes(shown().sources, NAMES, now())}`}
                     </span>
                   )}
                 </Show>
@@ -354,6 +355,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                 providers={providers()}
                 buckets={history()?.buckets ?? []}
                 now={now()}
+                source={source()}
               />
             </Show>
 

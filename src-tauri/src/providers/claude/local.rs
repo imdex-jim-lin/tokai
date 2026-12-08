@@ -1,10 +1,9 @@
 //! Claude Code local file adapter.
 //!
 //! Reads `~/.claude.json` `cachedUsageUtilization` for reported plan windows.
-//! Uses the same Claude Monitor mapping as the OAuth adapter. Measured
-//! `projects.*.lastModelUsage` is only a fallback when no plan model caps exist.
+//! Uses the same Claude Monitor mapping as the OAuth adapter. Spend per model
+//! (`projects.*.lastModelUsage`) is not a quota, so it never fills model meters.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,7 +15,7 @@ use crate::providers::claude::map::{
     bundle_from_windows, ExtraCredits, LimitRow, UsageWindows, Window,
 };
 use crate::providers::timefmt::{format_system_now, parse_iso_to_unix};
-use crate::providers::{ModelUsage, ProviderBundle, ProviderError, UsageProvider};
+use crate::providers::{ProviderBundle, ProviderError, UsageProvider};
 
 #[derive(Debug, Default)]
 pub struct ClaudeLocalProvider;
@@ -26,71 +25,67 @@ impl UsageProvider for ClaudeLocalProvider {
         let path = claude_json_path()?;
         let raw = fs::read_to_string(&path)
             .map_err(|e| ProviderError::Io(format!("read {}: {e}", path.display())))?;
-        let root: ClaudeJson = serde_json::from_str(&raw)
-            .map_err(|e| ProviderError::Parse(format!("parse {}: {e}", path.display())))?;
-
-        let util = root
-            .cached_usage_utilization
-            .ok_or_else(|| ProviderError::Missing("cachedUsageUtilization missing".into()))?;
-
-        let block = util.utilization.unwrap_or_default();
-        let subscription = root
-            .oauth_account
-            .as_ref()
-            .and_then(|a| a.plan_display_name.as_deref())
-            .unwrap_or("");
-        let rate_tier = root
-            .oauth_account
-            .as_ref()
-            .and_then(|a| a.organization_rate_limit_tier.as_deref());
-
-        let mut note_parts = vec!["Claude local cache (~/.claude.json)".to_string()];
-        if let Some(ms) = util.fetched_at_ms {
-            note_parts.push(format!("fetched {}", format_fetched_ms(ms)));
-        }
-
-        let updated_at = util
-            .fetched_at_ms
-            .map(ms_to_iso)
-            .or_else(|| Some(format_system_now()));
-
-        let mut windows = block.into_windows();
-        let dropped = drop_expired(&mut windows, now_unix_secs());
-        if dropped > 0 {
-            note_parts.push(format!("{dropped} window(s) past reset hidden"));
-        }
-        let stale = dropped > 0
-            || util
-                .fetched_at_ms
-                .is_none_or(|ms| now_unix_secs() - (ms / 1000) as i64 > STALE_AFTER_SECS);
-
-        let mut bundle = bundle_from_windows(
-            windows,
-            subscription,
-            rate_tier,
-            &load_account_signals(),
-            &note_parts.join("; "),
-            updated_at,
-        );
-
-        // A cache is reported data, but it can lag the live meter.
-        if stale || (bundle.weekly_used_percent.is_none() && bundle.session_used_percent.is_none())
-        {
-            bundle.confidence = crate::providers::Confidence::Medium;
-            bundle.provider.confidence = crate::providers::Confidence::Medium;
-        }
-
-        if bundle.models.is_empty() {
-            bundle.models = aggregate_models(&root.projects);
-            if !bundle.models.is_empty() {
-                bundle
-                    .note
-                    .push_str("; model rows from measured spend share");
-            }
-        }
-
-        Ok(bundle)
+        bundle_from_json(&raw)
+            .map_err(|e| ProviderError::Parse(format!("parse {}: {e}", path.display())))
     }
+}
+
+/// The bundle for the text of `~/.claude.json`.
+fn bundle_from_json(raw: &str) -> Result<ProviderBundle, ProviderError> {
+    let root: ClaudeJson =
+        serde_json::from_str(raw).map_err(|e| ProviderError::Parse(e.to_string()))?;
+
+    let util = root
+        .cached_usage_utilization
+        .ok_or_else(|| ProviderError::Missing("cachedUsageUtilization missing".into()))?;
+
+    let block = util.utilization.unwrap_or_default();
+    let subscription = root
+        .oauth_account
+        .as_ref()
+        .and_then(|a| a.plan_display_name.as_deref())
+        .unwrap_or("");
+    let rate_tier = root
+        .oauth_account
+        .as_ref()
+        .and_then(|a| a.organization_rate_limit_tier.as_deref());
+
+    let mut note_parts = vec!["Claude local cache (~/.claude.json)".to_string()];
+    if let Some(ms) = util.fetched_at_ms {
+        note_parts.push(format!("fetched {}", format_fetched_ms(ms)));
+    }
+
+    let updated_at = util
+        .fetched_at_ms
+        .map(ms_to_iso)
+        .or_else(|| Some(format_system_now()));
+
+    let mut windows = block.into_windows();
+    let dropped = drop_expired(&mut windows, now_unix_secs());
+    if dropped > 0 {
+        note_parts.push(format!("{dropped} window(s) past reset hidden"));
+    }
+    let stale = dropped > 0
+        || util
+            .fetched_at_ms
+            .is_none_or(|ms| now_unix_secs() - (ms / 1000) as i64 > STALE_AFTER_SECS);
+
+    let mut bundle = bundle_from_windows(
+        windows,
+        subscription,
+        rate_tier,
+        &load_account_signals(),
+        &note_parts.join("; "),
+        updated_at,
+    );
+
+    // A cache is reported data, but it can lag the live meter.
+    if stale || (bundle.weekly_used_percent.is_none() && bundle.session_used_percent.is_none()) {
+        bundle.confidence = crate::providers::Confidence::Medium;
+        bundle.provider.confidence = crate::providers::Confidence::Medium;
+    }
+
+    Ok(bundle)
 }
 
 /// Cached figures older than this are shown with Medium confidence.
@@ -138,84 +133,6 @@ fn claude_json_path() -> Result<PathBuf, ProviderError> {
     Ok(crate::providers::paths::home()?.join(".claude.json"))
 }
 
-fn aggregate_models(projects: &BTreeMap<String, ProjectEntry>) -> Vec<ModelUsage> {
-    #[derive(Default)]
-    struct Acc {
-        cost: f64,
-        input: u64,
-        output: u64,
-        cache_read: u64,
-        cache_write: u64,
-    }
-
-    let mut by_family: BTreeMap<&'static str, Acc> = BTreeMap::new();
-
-    for project in projects.values() {
-        let Some(usage) = &project.last_model_usage else {
-            continue;
-        };
-        for (model_id, u) in usage {
-            let family = model_family(model_id);
-            let acc = by_family.entry(family).or_default();
-            acc.cost += u.cost_usd.unwrap_or(0.0);
-            acc.input += u.input_tokens.unwrap_or(0);
-            acc.output += u.output_tokens.unwrap_or(0);
-            acc.cache_read += u.cache_read_input_tokens.unwrap_or(0);
-            acc.cache_write += u.cache_creation_input_tokens.unwrap_or(0);
-        }
-    }
-
-    let total_cost: f64 = by_family
-        .values()
-        .map(|a| a.cost)
-        .sum::<f64>()
-        .max(0.000_001);
-
-    let mut models: Vec<ModelUsage> = by_family
-        .into_iter()
-        .map(|(family, acc)| {
-            let share = ((acc.cost / total_cost) * 100.0).round().clamp(0.0, 100.0) as u32;
-            let tokens = acc.input + acc.output + acc.cache_read + acc.cache_write;
-            ModelUsage {
-                id: format!("claude-{}", family.to_lowercase()),
-                name: family.into(),
-                source: "claude".into(),
-                used_percent: share,
-                tokens_label: format_tokens(tokens),
-                remaining_percent: 100u32.saturating_sub(share),
-            }
-        })
-        .collect();
-
-    models.sort_by_key(|m| std::cmp::Reverse(m.used_percent));
-    models
-}
-
-fn model_family(model_id: &str) -> &'static str {
-    let lower = model_id.to_ascii_lowercase();
-    if lower.contains("opus") {
-        "Opus"
-    } else if lower.contains("sonnet") {
-        "Sonnet"
-    } else if lower.contains("haiku") {
-        "Haiku"
-    } else if lower.contains("fable") {
-        "Fable"
-    } else {
-        "Other"
-    }
-}
-
-fn format_tokens(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.2}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}K", n as f64 / 1_000.0)
-    } else {
-        n.to_string()
-    }
-}
-
 fn format_fetched_ms(ms: u64) -> String {
     let secs = (ms / 1000) as i64;
     let now = SystemTime::now()
@@ -248,8 +165,6 @@ fn ms_to_iso(ms: u64) -> String {
 struct ClaudeJson {
     cached_usage_utilization: Option<CachedUsageUtilization>,
     oauth_account: Option<OauthAccount>,
-    #[serde(default)]
-    projects: BTreeMap<String, ProjectEntry>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -366,23 +281,6 @@ struct LimitModel {
     display_name: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ProjectEntry {
-    last_model_usage: Option<BTreeMap<String, ModelCounters>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ModelCounters {
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-    cache_read_input_tokens: Option<u64>,
-    cache_creation_input_tokens: Option<u64>,
-    #[serde(rename = "costUSD")]
-    cost_usd: Option<f64>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +318,30 @@ mod tests {
                 .map(|m| format!("{}={}", m.name, m.used_percent))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn spend_share_never_becomes_a_quota_meter() {
+        // No plan windows, $9 Opus and $1 Sonnet spend: Tokai knows no limit.
+        let raw = r#"{
+            "cachedUsageUtilization": { "utilization": {} },
+            "projects": { "/p": { "lastModelUsage": {
+                "claude-opus-4": { "inputTokens": 10, "costUSD": 9.0 },
+                "claude-sonnet-4": { "inputTokens": 10, "costUSD": 1.0 }
+            } } }
+        }"#;
+        let bundle = bundle_from_json(raw).expect("bundle");
+        assert!(
+            bundle.models.is_empty(),
+            "spend share shown as quota: {:?}",
+            bundle
+                .models
+                .iter()
+                .map(|m| (&m.name, m.used_percent))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(bundle.weekly_used_percent, None);
+        assert_eq!(bundle.session_used_percent, None);
     }
 
     #[test]

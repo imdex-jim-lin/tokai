@@ -18,10 +18,23 @@ if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version)) {
   process.exit(1);
 }
 
+// Every check and every read happens before the first write, so a rejected
+// version leaves the checkout as it was.
+const [, core, pre] = version.match(/^(\d+\.\d+\.\d+)(?:-(.+))?$/);
+// Windows MSI versions are numbers only (major.minor.patch.build), so a
+// pre-release such as 1.0.0-rc.2 gets its own MSI version, 1.0.0.2. A release
+// drops the override and the MSI follows the app version.
+const preNumber = pre ? Number((pre.match(/(\d+)(?!.*\d)/) ?? ["0"])[0]) : null;
+if (preNumber !== null && preNumber > 65535) {
+  console.error(`The pre-release number in ${version} is over 65535, too big for an MSI version.`);
+  process.exit(1);
+}
+
+const writes = [];
 function editJson(path, edit) {
   const data = JSON.parse(readFileSync(path, "utf8"));
   edit(data);
-  writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+  writes.push([path, `${JSON.stringify(data, null, 2)}\n`]);
 }
 
 editJson("package.json", (pkg) => {
@@ -31,16 +44,6 @@ editJson("package-lock.json", (lock) => {
   lock.version = version;
   if (lock.packages?.[""]) lock.packages[""].version = version;
 });
-// Windows MSI versions are numbers only (major.minor.patch.build), so a
-// pre-release such as 1.0.0-rc.2 gets its own MSI version, 1.0.0.2. A release
-// drops the override and the MSI follows the app version.
-const [, core, pre] = version.match(/^(\d+\.\d+\.\d+)(?:-(.+))?$/);
-const preNumber = pre ? Number((pre.match(/(\d+)(?!.*\d)/) ?? ["0"])[0]) : null;
-if (preNumber !== null && preNumber > 65535) {
-  console.error(`The pre-release number in ${version} is over 65535, too big for an MSI version.`);
-  process.exit(1);
-}
-
 editJson("src-tauri/tauri.conf.json", (conf) => {
   conf.version = version;
   conf.bundle ??= {};
@@ -65,6 +68,8 @@ if (updated === cargo && !cargo.includes(`version = "${version}"`)) {
   console.error(`Could not find the [package] version in ${cargoPath}.`);
   process.exit(1);
 }
-writeFileSync(cargoPath, updated);
+writes.push([cargoPath, updated]);
+
+for (const [path, text] of writes) writeFileSync(path, text);
 
 console.log(`Version set to ${version}${preNumber !== null ? ` (MSI ${core}.${preNumber})` : ""}.`);

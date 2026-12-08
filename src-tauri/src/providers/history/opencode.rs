@@ -273,7 +273,10 @@ mod tests {
             (b.input, b.output, b.cache_read, b.cache_write, b.requests),
             (38728, 10, 1792, 3, 1)
         );
-        assert_eq!(b.hour, 1_796_186_520 - 1_796_186_520 % 3600);
+        assert_eq!(
+            b.hour,
+            1_796_186_520 - 1_796_186_520 % super::super::BUCKET_SECS
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

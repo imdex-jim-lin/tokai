@@ -635,7 +635,7 @@ export default function QuickPanel(props: QuickPanelProps) {
                   <span class="panel__badge panel__badge--api">API</span>
                 </Show>
               </div>
-              <Show when={staleLabel(tabProvider()?.fetchedAt)}>
+              <Show when={staleLabel(tabProvider()?.fetchedAt, Date.now(), tabProvider()?.status === "error")}>
               {(label) => (
                 <span class="usage-stale" title="Live data could not be read; these are the last figures">
                   {label()}

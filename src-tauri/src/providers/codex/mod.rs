@@ -36,6 +36,7 @@ const SESSION_FILES: usize = 6;
 /// Snapshots older than this are shown with Low confidence.
 const STALE_AFTER_SECS: i64 = 15 * 60;
 
+#[derive(Default)]
 struct CodexAuth {
     access_token: Option<String>,
     account_id: Option<String>,
@@ -51,7 +52,27 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
             "Install Codex, then run codex login.".into(),
         ));
     }
-    let auth = load_auth(&home)?;
+    collect_with_auth(&home, load_auth(&home))
+}
+
+/// Everything after the sign-in read, so a test can pass the read's outcome.
+fn collect_with_auth(
+    home: &Path,
+    auth: Result<CodexAuth, ProviderError>,
+) -> Result<ProviderBundle, ProviderError> {
+    // A credential store that refused (a denied prompt, a locked keyring) still
+    // leaves the session logs; their limits show, with the sign-in error kept.
+    let (auth, store_err) = match auth {
+        Ok(auth) => (auth, None),
+        Err(ProviderError::Auth(msg)) => (
+            CodexAuth {
+                chatgpt: true,
+                ..Default::default()
+            },
+            Some(msg),
+        ),
+        Err(err) => return Err(err),
+    };
 
     if !auth.chatgpt {
         if auth.has_api_key {
@@ -95,7 +116,10 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
         (Some(_), true) => {
             ProviderError::Auth("Codex sign-in expired. Open Codex once to refresh it.".into())
         }
-        (None, _) => ProviderError::Missing("Codex access token missing".into()),
+        (None, _) => match store_err {
+            Some(msg) => ProviderError::Auth(msg),
+            None => ProviderError::Missing("Codex access token missing".into()),
+        },
     };
     eprintln!("[tokai] codex live usage failed ({live_err}); falling back to session logs");
 
@@ -148,7 +172,13 @@ fn load_auth(home: &Path) -> Result<CodexAuth, ProviderError> {
     if file.exists() {
         return read_auth(&file);
     }
-    if let Some(raw) = crate::providers::secrets::read(KEYRING_SERVICE, &keyring_account(home)) {
+    let stored =
+        crate::providers::secrets::read(KEYRING_SERVICE, &keyring_account(home)).map_err(|e| {
+            ProviderError::Auth(format!(
+                "Could not read Codex's sign-in from the credential store ({e})."
+            ))
+        })?;
+    if let Some(raw) = stored {
         let root: Value = serde_json::from_str(&raw)
             .map_err(|e| ProviderError::Parse(format!("parse Codex keyring entry: {e}")))?;
         return parse_auth(&root);
@@ -252,6 +282,7 @@ fn fetch_live(token: &str, account_id: Option<&str>) -> Result<Value, ProviderEr
 
 const RESET_CREDITS_URL: &str = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const RESET_CREDITS_EVERY_MS: u64 = 60 * 60 * 1000;
+const RESET_CREDITS_RETRY_MS: u64 = 5 * 60 * 1000;
 
 /// Refetched hourly, or as soon as the count changes (a reset spent or granted).
 struct ResetExpiryCache {
@@ -269,17 +300,57 @@ fn reset_grants(
     count: u32,
     now_ms: u64,
 ) -> Vec<crate::providers::ResetGrant> {
-    let account = account_id.unwrap_or("").to_string();
+    reset_grants_with(account_id.unwrap_or(""), count, now_ms, || {
+        fetch_reset_grants(token, account_id, count)
+    })
+}
+
+/// The cache step of [`reset_grants`]; `fetch` is the network read.
+fn reset_grants_with(
+    account: &str,
+    count: u32,
+    now_ms: u64,
+    fetch: impl FnOnce() -> Option<Vec<crate::providers::ResetGrant>>,
+) -> Vec<crate::providers::ResetGrant> {
+    let account = account.to_string();
+    let mut last = Vec::new();
     if let Ok(guard) = RESET_EXPIRY.lock() {
-        if let Some(c) = guard.as_ref() {
-            if c.account == account
-                && c.count == count
-                && now_ms < c.fetched_ms + RESET_CREDITS_EVERY_MS
-            {
+        if let Some(c) = guard
+            .as_ref()
+            .filter(|c| c.account == account && c.count == count)
+        {
+            if now_ms < c.fetched_ms + RESET_CREDITS_EVERY_MS {
                 return c.grants.clone();
             }
+            last = c.grants.clone();
         }
     }
+    // A failed read keeps the last details for the same count and is tried
+    // again after RESET_CREDITS_RETRY_MS instead of a full hour.
+    let (grants, fetched_ms) = match fetch() {
+        Some(fresh) => (fresh, now_ms),
+        None => (
+            last,
+            (now_ms + RESET_CREDITS_RETRY_MS).saturating_sub(RESET_CREDITS_EVERY_MS),
+        ),
+    };
+    if let Ok(mut guard) = RESET_EXPIRY.lock() {
+        *guard = Some(ResetExpiryCache {
+            account,
+            count,
+            fetched_ms,
+            grants: grants.clone(),
+        });
+    }
+    grants
+}
+
+/// The reset credits with their expiry, or None when the read fails.
+fn fetch_reset_grants(
+    token: &str,
+    account_id: Option<&str>,
+    count: u32,
+) -> Option<Vec<crate::providers::ResetGrant>> {
     let mut request = ureq::get(RESET_CREDITS_URL)
         .set("Authorization", &format!("Bearer {token}"))
         .set("User-Agent", USER_AGENT)
@@ -291,26 +362,17 @@ fn reset_grants(
     if let Some(id) = account_id {
         request = request.set("ChatGPT-Account-Id", id);
     }
-    let grants = request
+    request
         .call()
         .map_err(|e| eprintln!("[tokai] codex reset expiries skipped: {e}"))
         .ok()
         .and_then(|r| r.into_json::<Value>().ok())
         .and_then(|list| map::reset_grants(&list, count))
-        .unwrap_or_default();
-    if let Ok(mut guard) = RESET_EXPIRY.lock() {
-        *guard = Some(ResetExpiryCache {
-            account,
-            count,
-            fetched_ms: now_ms,
-            grants: grants.clone(),
-        });
-    }
-    grants
 }
 
 /// Newest `rate_limits` object across the most recent session logs, with the
-/// line's timestamp in unix seconds.
+/// line's timestamp in unix seconds. Modification time picks the files and
+/// breaks ties; the event timestamp picks the snapshot.
 fn latest_session_snapshot(dir: &Path) -> Option<(Value, Option<i64>)> {
     let mut files = Vec::new();
     collect_jsonl(dir, &mut files, 0);
@@ -318,7 +380,11 @@ fn latest_session_snapshot(dir: &Path) -> Option<(Value, Option<i64>)> {
     files
         .into_iter()
         .take(SESSION_FILES)
-        .find_map(|(_, path)| snapshot_in(&path))
+        .filter_map(|(_, path)| snapshot_in(&path))
+        .fold(None, |best: Option<(Value, Option<i64>)>, s| match best {
+            Some(b) if b.1 >= s.1 => Some(b),
+            _ => Some(s),
+        })
 }
 
 fn collect_jsonl(dir: &Path, out: &mut Vec<(u64, PathBuf)>, depth: usize) {
@@ -394,6 +460,121 @@ fn ago(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_credential_store_still_shows_the_session_log_limits() {
+        let home = std::env::temp_dir().join(format!("tokai-a07-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("sessions")).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let line = format!(
+            r#"{{"timestamp":"{}Z","payload":{{"rate_limits":{{"primary":{{"used_percent":42,"window_minutes":10080,"resets_at":{}}}}}}}}}"#,
+            now - 60,
+            now + 86_400
+        );
+        // parse_iso_to_unix wants a date; write it as one.
+        let iso = |t: i64| {
+            let (d, s) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+            let (y, m, dd) = civil(d);
+            format!(
+                "{y:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}Z",
+                s / 3600,
+                s % 3600 / 60,
+                s % 60
+            )
+        };
+        let line = line.replace(&format!("{}Z", now - 60), &iso(now - 60));
+        fs::write(home.join("sessions").join("s.jsonl"), format!("{line}\n")).unwrap();
+        let denied = || {
+            Err(ProviderError::Auth(
+                "Could not read Codex's sign-in (denied).".into(),
+            ))
+        };
+        let got = collect_with_auth(&home, denied());
+        // No session logs: the sign-in error shows.
+        fs::remove_dir_all(home.join("sessions")).unwrap();
+        let empty = collect_with_auth(&home, denied());
+        let _ = fs::remove_dir_all(&home);
+        let bundle = got.expect("the session logs still show the limits");
+        assert!(!bundle.provider.limits.is_empty());
+        assert!(
+            matches!(empty, Err(ProviderError::Auth(ref m)) if m.contains("denied")),
+            "with no session logs the store error shows"
+        );
+    }
+
+    /// Days since 1970-01-01 to (year, month, day).
+    fn civil(z: i64) -> (i64, i64, i64) {
+        let z = z + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        (yoe + era * 400 + i64::from(m <= 2), m, d)
+    }
+
+    #[test]
+    fn a_failed_reset_lookup_is_retried_soon() {
+        let grant = |at| crate::providers::ResetGrant {
+            title: "Full reset".into(),
+            granted_at: None,
+            expires_at: at,
+            count: 1,
+        };
+        let t0 = 5_000_000_000_000;
+        assert!(reset_grants_with("f06-test", 1, t0, || None).is_empty());
+        // Ten minutes later the service is back: the grant shows.
+        let got = reset_grants_with("f06-test", 1, t0 + 10 * 60_000, || Some(vec![grant(9)]));
+        assert_eq!(
+            got.len(),
+            1,
+            "a failed lookup was cached as empty for an hour"
+        );
+        // A later failure keeps the last good details for the same count.
+        let got = reset_grants_with("f06-test", 1, t0 + 2 * 3_600_000, || None);
+        assert_eq!(got.len(), 1);
+    }
+
+    #[test]
+    fn the_newest_limit_event_wins_across_session_files() {
+        let dir = std::env::temp_dir().join(format!("tokai-f15-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let meter = |ts: &str, pct: u32| {
+            format!(
+                r#"{{"timestamp":"{ts}","payload":{{"rate_limits":{{"primary":{{"used_percent":{pct}}}}}}}}}"#
+            )
+        };
+        // Session A: an 08:00 meter, then an 18:00 event with no meter (newest mtime).
+        let a = dir.join("a.jsonl");
+        fs::write(
+            &a,
+            format!(
+                "{}\n{{\"timestamp\":\"2026-12-07T18:00:00Z\",\"payload\":{{}}}}\n",
+                meter("2026-12-07T08:00:00Z", 10)
+            ),
+        )
+        .unwrap();
+        // Session B: a 16:00 meter, written earlier.
+        let b = dir.join("b.jsonl");
+        fs::write(&b, format!("{}\n", meter("2026-12-07T16:00:00Z", 60))).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        File::options()
+            .write(true)
+            .open(&b)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let (_, at) = latest_session_snapshot(&dir).expect("a snapshot");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(at, parse_iso_to_unix("2026-12-07T16:00:00Z"));
+    }
 
     #[test]
     fn snapshot_line_needs_a_rate_limits_object() {

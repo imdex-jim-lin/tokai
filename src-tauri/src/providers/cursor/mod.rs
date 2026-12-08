@@ -113,20 +113,15 @@ fn read_auth() -> Result<CursorAuth, ProviderError> {
 }
 
 fn read_auth_from(path: &std::path::Path) -> Result<CursorAuth, ProviderError> {
-    use rusqlite::{types::ValueRef, Connection, OpenFlags};
+    use rusqlite::types::ValueRef;
 
     let unreadable = |err: rusqlite::Error| {
         ProviderError::Io(format!(
             "could not read Cursor's sign-in from state.vscdb: {err}"
         ))
     };
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(unreadable)?;
-    // Cursor may be writing; wait briefly instead of failing on a busy lock.
-    let _ = db.busy_timeout(std::time::Duration::from_secs(2));
+    // Leaves no -wal/-shm files in Cursor's folder; waits briefly on a busy lock.
+    let db = crate::providers::history::sqlite::open_read_only(path).map_err(unreadable)?;
     let mut query = db
         .prepare("SELECT key, value FROM ItemTable WHERE key IN (?1, ?2)")
         .map_err(unreadable)?;
@@ -211,6 +206,33 @@ fn connect_post(url: &str, access: &str) -> Result<Value, ProviderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_the_sign_in_leaves_no_files_in_cursors_folder() {
+        let dir = std::env::temp_dir().join(format!("tokai-a09-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.vscdb");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; CREATE TABLE ItemTable (key TEXT, value BLOB);
+                 INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', 'tok');",
+            )
+            .unwrap();
+        // Cursor closed cleanly: no sidecar files.
+        let _ = std::fs::remove_file(dir.join("state.vscdb-wal"));
+        let _ = std::fs::remove_file(dir.join("state.vscdb-shm"));
+        let _ = read_auth_from(&path);
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(names, ["state.vscdb"], "the read left files behind");
+    }
 
     #[test]
     fn reads_cursor_sign_in_from_text_or_blob_values() {

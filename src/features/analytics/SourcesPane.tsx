@@ -2,6 +2,7 @@ import { For, Show, createSignal } from "solid-js";
 import InfoTip from "../../components/InfoTip";
 import { ModelMark } from "../../components/icons";
 import { SOURCE_ORDER } from "../../lib/history";
+import { sourceStatus } from "../../lib/usageRows";
 import type { ProviderUsage, SourceId, UsageHistory, UsageSnapshot } from "../../lib/types";
 
 type ProviderSource = Exclude<SourceId, "all">;
@@ -134,6 +135,7 @@ const STATUS: Record<string, { label: string; tip: string }> = {
     tip: "Not installed or not signed in on this computer. Follow the steps below.",
   },
   error: { label: "Needs attention", tip: "Set up, but the last read failed. The reason is below." },
+  checking: { label: "Checking…", tip: "Tokai is reading this tool now." },
 };
 
 function ago(unixSecs: number | null | undefined): string {
@@ -197,13 +199,7 @@ export default function SourcesPane(props: {
       <For each={SOURCE_ORDER}>
         {(id) => {
           const provider = () => props.snapshot.providers.find((p) => p.source === id);
-          // A provider with figures but no status field (older snapshots) is connected;
-          // one missing from a loaded snapshot was never set up.
-          const status = () => {
-            const p = provider();
-            if (p) return p.status ?? "connected";
-            return props.snapshot.providers.length ? "not_set_up" : "connected";
-          };
+          const status = () => sourceStatus(props.snapshot, id);
           const hist = () => props.history?.sources.find((s) => s.source === id);
           return (
             <section class="card source-card">
