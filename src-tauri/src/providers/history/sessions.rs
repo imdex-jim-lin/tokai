@@ -8,8 +8,11 @@
 //! pass stops at a deadline and returns what it has. Message text is read
 //! only to cut a title of at most 80 characters; nothing else leaves here.
 //!
-//! A new source adds one row to `SOURCES`: how to list its candidate files
-//! and how to read one into an `ActiveSession`.
+//! A new source adds one row to `SOURCES`. Transcript sources (Claude, Codex)
+//! give a lister for candidate files and a reader for one file; `from_files`
+//! runs them. Database sources (OpenCode, agy) have their own `active_sessions`
+//! that opens the SQLite read-only (`sqlite.rs`) and reads only the sessions
+//! or conversations whose last event falls in the window.
 
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -20,12 +23,12 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{claude, codex, recent_jsonl};
+use super::{agy, claude, codex, opencode, recent_jsonl};
 use crate::providers::timefmt::{now_unix_ms, parse_iso_to_unix};
 
 /// A session is active when its last event is this recent.
-const ACTIVE_SECS: i64 = 30 * 60;
-const HOUR_SECS: i64 = 3600;
+pub(super) const ACTIVE_SECS: i64 = 30 * 60;
+pub(super) const HOUR_SECS: i64 = 3600;
 const PROBE_BYTES: u64 = 64 << 10;
 const HEAD_BYTES: u64 = 512 << 10;
 const TAIL_BYTES: u64 = 4 << 20;
@@ -33,7 +36,7 @@ const TAIL_BYTES: u64 = 4 << 20;
 const MAX_LINE: usize = 1 << 20;
 /// Codex `token_count` and `turn_context` lines are small; a larger match is something else.
 const MAX_CODEX_EVENT_LINE: usize = 64 << 10;
-const MAX_SESSIONS: usize = 24;
+pub(super) const MAX_SESSIONS: usize = 24;
 const DEADLINE: Duration = Duration::from_secs(5);
 const TITLE_CHARS: usize = 80;
 
@@ -70,9 +73,18 @@ type Lister = fn(since: i64) -> Vec<PathBuf>;
 /// (file, now, last event) -> session.
 type Reader = fn(&Path, i64, i64) -> Option<ActiveSession>;
 
-const SOURCES: &[(&str, Lister, Reader)] = &[
-    ("claude", claude_files, claude_session),
-    ("codex", codex_files, codex_session),
+/// One source's newest sessions, and whether the deadline stopped the read early.
+type Source = fn(now: i64, deadline: Instant) -> (Vec<ActiveSession>, bool);
+
+const SOURCES: &[(&str, Source)] = &[
+    ("claude", |now, deadline| {
+        from_files(now, deadline, claude_files, claude_session)
+    }),
+    ("codex", |now, deadline| {
+        from_files(now, deadline, codex_files, codex_session)
+    }),
+    ("opencode", opencode::active_sessions),
+    ("agy", agy::active_sessions),
 ];
 
 pub fn collect() -> ActiveSessions {
@@ -80,27 +92,12 @@ pub fn collect() -> ActiveSessions {
     let deadline = Instant::now() + DEADLINE;
     let mut partial = false;
     let mut sessions = Vec::new();
-    'sources: for (_, list, read) in SOURCES {
-        // File times can lie (a copy or a sync touches everything), so the
-        // last event inside each file decides, not the file time.
-        let mut live = Vec::new();
-        for path in list(now - ACTIVE_SECS) {
-            if Instant::now() > deadline {
-                partial = true;
-                break 'sources;
-            }
-            let last = last_event(&path).unwrap_or(0);
-            if last >= now - ACTIVE_SECS {
-                live.push((last, path));
-            }
-        }
-        live.sort_by_key(|b| std::cmp::Reverse(b.0));
-        for (last, path) in live.into_iter().take(MAX_SESSIONS) {
-            if Instant::now() > deadline {
-                partial = true;
-                break 'sources;
-            }
-            sessions.extend(read(&path, now, last));
+    for (_, source) in SOURCES {
+        let (found, cut) = source(now, deadline);
+        sessions.extend(found);
+        if cut {
+            partial = true;
+            break;
         }
     }
     sessions.sort_by_key(|b| std::cmp::Reverse((b.hour_tokens, b.last_at)));
@@ -110,6 +107,35 @@ pub fn collect() -> ActiveSessions {
         partial,
         read_at: now,
     }
+}
+
+fn from_files(
+    now: i64,
+    deadline: Instant,
+    list: Lister,
+    read: Reader,
+) -> (Vec<ActiveSession>, bool) {
+    let mut sessions = Vec::new();
+    // File times can lie (a copy or a sync touches everything), so the
+    // last event inside each file decides, not the file time.
+    let mut live = Vec::new();
+    for path in list(now - ACTIVE_SECS) {
+        if Instant::now() > deadline {
+            return (sessions, true);
+        }
+        let last = last_event(&path).unwrap_or(0);
+        if last >= now - ACTIVE_SECS {
+            live.push((last, path));
+        }
+    }
+    live.sort_by_key(|b| std::cmp::Reverse(b.0));
+    for (last, path) in live.into_iter().take(MAX_SESSIONS) {
+        if Instant::now() > deadline {
+            return (sessions, true);
+        }
+        sessions.extend(read(&path, now, last));
+    }
+    (sessions, false)
 }
 
 // --- Claude Code ---------------------------------------------------------
@@ -463,14 +489,14 @@ fn file_stem(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn project_name(cwd: Option<&str>) -> String {
+pub(super) fn project_name(cwd: Option<&str>) -> String {
     cwd.map(|c| c.trim_end_matches(['/', '\\']))
         .and_then(|c| c.rsplit(['/', '\\']).next())
         .unwrap_or_default()
         .to_string()
 }
 
-fn short_title(text: &str) -> String {
+pub(super) fn short_title(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= TITLE_CHARS {
         return flat;
@@ -685,6 +711,16 @@ mod tests {
             started.elapsed().as_secs_f64(),
             found.partial
         );
+        let now = (now_unix_ms() / 1000) as i64;
+        for (id, source) in SOURCES {
+            let began = Instant::now();
+            let (rows, _) = source(now, Instant::now() + DEADLINE);
+            eprintln!(
+                "  source {id}: {} sessions in {:.3}s",
+                rows.len(),
+                began.elapsed().as_secs_f64()
+            );
+        }
         for s in &found.sessions {
             eprintln!(
                 "  {} model={} hour_tokens={} context={} idle={}s title_chars={}",

@@ -2,20 +2,32 @@
 //! Each `gen_metadata` row is one model call with its usage; the first step it
 //! produced carries the time. Files are opened read-only and resumed from the
 //! next unread row, so a refresh reads only new calls.
+//!
+//! The Active agents card (`active_sessions`) opens only the files changed in
+//! its window, takes the last event from the newest steps, and counts the
+//! last hour from the newest calls backward.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Instant, UNIX_EPOCH};
 
+use rusqlite::Statement;
 use serde::{Deserialize, Serialize};
 
 use super::proto::Message;
+use super::sessions::{
+    project_name, short_title, ActiveSession, ACTIVE_SECS, HOUR_SECS, MAX_SESSIONS,
+};
 use super::{add_to, load_index, save_index, HourBucket, SourceRead, Tokens, Totals};
 
 const INDEX: &str = "history-agy";
 const VERSION: u32 = 1;
 /// A conversation changed this recently may still be writing its steps.
 const LIVE_SECS: i64 = 600;
+/// The card reads at most this many of a conversation's newest calls.
+const ACTIVE_CALLS: i64 = 1000;
+/// `step_type` of the person's own message.
+const USER_STEP: i64 = 14;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
@@ -152,16 +164,7 @@ fn read_file(
     while let Some(row) = rows.next()? {
         let idx: i64 = row.get(0)?;
         let data: Vec<u8> = row.get::<_, Option<Vec<u8>>>(1)?.unwrap_or_default();
-        let step_time = |step_idx: u64| match step
-            .query_row([step_idx as i64], |r| r.get::<_, Option<Vec<u8>>>(0))
-        {
-            Ok(meta) => meta
-                .and_then(|m| Some(Message::parse(&m).sub(1)?.int(1) as i64))
-                .filter(|t| *t > 0)
-                .map_or(Step::Untimed, Step::At),
-            Err(_) => Step::NotYet,
-        };
-        match parse_call(&data, step_time) {
+        match parse_call(&data, |step_idx| step_time(&mut step, step_idx)) {
             Call::Turn(at, model, tokens) => {
                 if at >= since {
                     add_to(totals, "agy", &model, at, &tokens);
@@ -173,6 +176,17 @@ fn read_file(
         next = idx + 1;
     }
     Ok(next)
+}
+
+/// The time of one step, by index.
+fn step_time(step: &mut Statement, step_idx: u64) -> Step {
+    match step.query_row([step_idx as i64], |r| r.get::<_, Option<Vec<u8>>>(0)) {
+        Ok(meta) => meta
+            .and_then(|m| Some(Message::parse(&m).sub(1)?.int(1) as i64))
+            .filter(|t| *t > 0)
+            .map_or(Step::Untimed, Step::At),
+        Err(_) => Step::NotYet,
+    }
 }
 
 /// One model call; `step_time` looks up a step by index.
@@ -204,6 +218,116 @@ fn parse_call(data: &[u8], step_time: impl FnOnce(u64) -> Step) -> Call {
             cents: 0.0,
         },
     )
+}
+
+/// Conversations with a step in the last 30 minutes, newest first, and whether
+/// the deadline stopped the read.
+pub(super) fn active_sessions(now: i64, deadline: Instant) -> (Vec<ActiveSession>, bool) {
+    let root = match crate::providers::agy::base_dir() {
+        Ok(base) => base.join("conversations"),
+        Err(_) => return (Vec::new(), false),
+    };
+    let mut sessions = Vec::new();
+    // File times only narrow the candidates; the last step inside decides.
+    for (path, _, _) in recent_conversations(&root, now - ACTIVE_SECS) {
+        if Instant::now() > deadline {
+            return (sessions, true);
+        }
+        if let Ok(Some(session)) = active_in(&path, now) {
+            sessions.push(session);
+        }
+    }
+    sessions.sort_by_key(|s| std::cmp::Reverse(s.last_at));
+    sessions.truncate(MAX_SESSIONS);
+    (sessions, false)
+}
+
+/// The latest time a step reports (created, then the later stage times).
+fn step_secs(meta: &[u8]) -> i64 {
+    let meta = Message::parse(meta);
+    [1, 6, 7, 8]
+        .iter()
+        .filter_map(|f| meta.sub(*f))
+        .map(|t| t.int(1) as i64)
+        .max()
+        .unwrap_or(0)
+}
+
+fn active_in(path: &Path, now: i64) -> rusqlite::Result<Option<ActiveSession>> {
+    let db = super::sqlite::open_read_only(path)?;
+    let blob = |sql: &str| -> rusqlite::Result<Vec<Vec<u8>>> {
+        db.prepare(sql)?
+            .query_map([], |r| {
+                Ok(r.get::<_, Option<Vec<u8>>>(0)?.unwrap_or_default())
+            })?
+            .collect()
+    };
+    let last_at = blob("SELECT metadata FROM steps ORDER BY idx DESC LIMIT 3")?
+        .iter()
+        .map(|m| step_secs(m))
+        .max()
+        .unwrap_or(0);
+    if last_at < now - ACTIVE_SECS {
+        return Ok(None);
+    }
+    let started_at = blob("SELECT metadata FROM steps ORDER BY idx LIMIT 1")?
+        .first()
+        .map_or(0, |m| step_secs(m));
+    // The first message of the person: its text is the prompt, its folder the project.
+    let first = blob(&format!(
+        "SELECT step_payload FROM steps WHERE step_type = {USER_STEP} ORDER BY idx LIMIT 1"
+    ))?;
+    let input = first
+        .first()
+        .map(|p| Message::parse(p))
+        .and_then(|m| m.sub(19));
+    let prompt = input.as_ref().map(|i| i.text(2)).unwrap_or_default();
+    let folder = input
+        .as_ref()
+        .and_then(|i| i.sub(12))
+        .map(|w| w.text(12))
+        .unwrap_or_default();
+
+    let hour_start = now - HOUR_SECS;
+    let mut step = db.prepare("SELECT metadata FROM steps WHERE idx = ?1")?;
+    let mut calls = db.prepare("SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT ?1")?;
+    let mut rows = calls.query([ACTIVE_CALLS])?;
+    let mut hour_tokens = 0;
+    // (model, context) of the newest call.
+    let mut newest: Option<(String, u64)> = None;
+    while let Some(row) = rows.next()? {
+        let data: Vec<u8> = row.get::<_, Option<Vec<u8>>>(0)?.unwrap_or_default();
+        let Call::Turn(at, model, t) = parse_call(&data, |i| step_time(&mut step, i)) else {
+            continue;
+        };
+        if newest.is_none() {
+            newest = Some((model, t.input + t.cache_read + t.cache_write));
+        }
+        // Calls run in time order, so the first one before the hour ends the count.
+        if at < hour_start {
+            break;
+        }
+        hour_tokens += t.input + t.output + t.cache_write;
+    }
+    let (model, context_tokens) = newest.unwrap_or_default();
+    Ok(Some(ActiveSession {
+        source: "agy".into(),
+        id: path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        title: if prompt.trim().is_empty() {
+            "Untitled session".into()
+        } else {
+            short_title(&prompt)
+        },
+        project: project_name(Some(folder.strip_prefix("file://").unwrap_or(&folder))),
+        model,
+        started_at: if started_at > 0 { started_at } else { last_at },
+        last_at,
+        hour_tokens,
+        context_tokens,
+    }))
 }
 
 #[cfg(test)]
@@ -338,6 +462,85 @@ mod tests {
         read_file(&path, 0, 1_796_186_535, false, &mut old).unwrap();
         assert_eq!(sum(&old), (30, 1));
         drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_active_conversation_gives_prompt_folder_model_hour_and_context() {
+        let dir = std::env::temp_dir().join(format!("tokai-agy-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 1_800_000_000_i64;
+        let make = |name: &str, last_age: i64| {
+            let path = dir.join(name);
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB, step_payload BLOB);
+                 CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER);",
+            )
+            .unwrap();
+            let secs = |age: i64| (now - age) as u64;
+            let prompt = bytes_field(
+                19,
+                &[
+                    bytes_field(2, b"Fix   the\nlogin bug"),
+                    bytes_field(12, &bytes_field(12, b"file:///work/my-app")),
+                ]
+                .concat(),
+            );
+            db.execute(
+                "INSERT INTO steps VALUES (0, ?1, ?2, ?3)",
+                (USER_STEP, step_meta(secs(7200)), prompt),
+            )
+            .unwrap();
+            // Three calls: before the hour, then two inside it (steps 1, 2, 3).
+            for (idx, age, usage) in [
+                (1, 5000, [999, 1, 0, 0]),
+                (2, 600.max(last_age + 10), [10, 20, 5, 4000]),
+                (3, last_age, [30, 40, 6, 9000]),
+            ] {
+                db.execute(
+                    "INSERT INTO steps VALUES (?1, 0, ?2, NULL)",
+                    (idx, step_meta(secs(age))),
+                )
+                .unwrap();
+                db.execute(
+                    "INSERT INTO gen_metadata VALUES (?1, ?2, 0)",
+                    (idx, call("gemini-x", usage, &[idx as u64])),
+                )
+                .unwrap();
+            }
+            path
+        };
+
+        let live = make("live.db", 60);
+        let s = active_in(&live, now).unwrap().expect("active");
+        assert_eq!(
+            (
+                s.id.as_str(),
+                s.title.as_str(),
+                s.project.as_str(),
+                s.model.as_str()
+            ),
+            ("live", "Fix the login bug", "my-app", "gemini-x")
+        );
+        // In the hour: (10+20+5) + (30+40+6); the call before the hour is not counted.
+        assert_eq!(s.hour_tokens, 35 + 76);
+        assert_eq!(s.context_tokens, 30 + 9000 + 6);
+        assert_eq!((s.started_at, s.last_at), (now - 7200, now - 60));
+
+        // Its last step is older than the window: idle, whatever the file time says.
+        let idle = make("idle.db", 4000);
+        assert!(active_in(&idle, now).unwrap().is_none());
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names.len(),
+            2,
+            "the reads left no -wal/-shm behind: {names:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
