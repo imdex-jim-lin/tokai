@@ -110,9 +110,10 @@ pub fn bundle_from_cursor(
                 window_secs: None,
             });
         }
+        info.extend(summary_uncapped_spend(summary));
     }
 
-    let confidence = if limits.is_empty() {
+    let confidence = if limits.is_empty() && info.is_empty() {
         Confidence::Unavailable
     } else {
         Confidence::High
@@ -121,7 +122,7 @@ pub fn bundle_from_cursor(
         Some(option) => format!("{} {option}", identity.account_type),
         None => identity.account_type.clone(),
     };
-    let note = if limits.is_empty() {
+    let note = if limits.is_empty() && info.is_empty() {
         format!("Cursor {seat} is signed in, but this period has no usage figures.")
     } else {
         format!("Cursor {seat} usage for this billing period.")
@@ -392,6 +393,32 @@ fn summary_on_demand(summary: &Value) -> Option<(u32, String)> {
         cap_percent(used / limit * 100.0),
         format!("{} / {}", money(used), money(limit)),
     ))
+}
+
+/// Seats on a pooled contract (Enterprise, token based) have no cap of their
+/// own: the summary reports what was spent and a null limit. Spend with no
+/// cap is a value, never a bar.
+fn summary_uncapped_spend(summary: &Value) -> Vec<InfoRow> {
+    let spent = |pointer: &str| {
+        let node = summary.pointer(pointer)?;
+        if json_f64(node, "limit").is_some_and(|limit| limit > 0.0) {
+            return None;
+        }
+        json_f64(node, "used").filter(|cents| *cents > 0.0)
+    };
+    [
+        ("Your usage", "/individualUsage/overall"),
+        ("On-demand spent", "/individualUsage/onDemand"),
+        ("Team on-demand spent", "/teamUsage/onDemand"),
+    ]
+    .into_iter()
+    .filter_map(|(label, pointer)| {
+        Some(InfoRow {
+            label: label.into(),
+            detail: format!("{} this cycle", money(spent(pointer)?)),
+        })
+    })
+    .collect()
 }
 
 fn resets_for(limits: &[UsageLimit]) -> String {
@@ -945,6 +972,71 @@ mod tests {
                 .iter()
                 .all(|l| l.label != "Grok Bot weekly"));
         }
+    }
+
+    #[test]
+    fn a_pooled_enterprise_seat_shows_its_spend_as_values() {
+        // A token-based Enterprise contract: no seat cap, an empty period.
+        let period = json!({
+            "billingCycleStart": "1796756183414",
+            "billingCycleEnd": "1796756183414",
+            "displayThreshold": 100
+        });
+        let summary = json!({
+            "membershipType": "enterprise",
+            "limitType": "team",
+            "individualUsage": {"overall": {"enabled": false, "limit": null, "remaining": null, "used": 45}},
+            "teamUsage": {"onDemand": {"enabled": true, "limit": null, "remaining": null, "used": 373652}}
+        });
+        let bundle = bundle_from_cursor(
+            "enterprise team ORG_TOKEN_BASED_CONTRACT",
+            &plan_named("Enterprise"),
+            &period,
+            &Value::Null,
+            &summary,
+            None,
+        );
+        assert_eq!(bundle.provider.account_type, "Enterprise");
+        assert!(bundle.provider.limits.is_empty(), "no cap, so no bar");
+        assert_eq!(
+            bundle.provider.info,
+            vec![
+                InfoRow {
+                    label: "Your usage".into(),
+                    detail: "$0.45 this cycle".into()
+                },
+                InfoRow {
+                    label: "Team on-demand spent".into(),
+                    detail: "$3736.52 this cycle".into()
+                },
+            ]
+        );
+        assert_eq!(bundle.confidence, Confidence::High);
+        assert!(!bundle.note.contains("no usage figures"), "{}", bundle.note);
+    }
+
+    #[test]
+    fn a_capped_summary_wallet_is_not_repeated_as_a_value() {
+        let summary = json!({
+            "membershipType": "enterprise",
+            "individualUsage": {
+                "plan": {"used": 120, "limit": 500},
+                "onDemand": {"used": 2500, "limit": 10000}
+            }
+        });
+        let bundle = bundle_from_cursor(
+            "enterprise",
+            &plan_named("Enterprise"),
+            &json!({}),
+            &Value::Null,
+            &summary,
+            None,
+        );
+        assert!(
+            bundle.provider.info.is_empty(),
+            "{:?}",
+            bundle.provider.info
+        );
     }
 
     #[test]

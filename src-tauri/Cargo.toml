@@ -39,6 +39,9 @@ sha2 = "0.10"
 memchr = "2"
 # Read-only access to sign-ins other tools keep in the OS credential store.
 keyring = { version = "3.6", default-features = false }
+# Cursor can encrypt its sign-in at rest (Electron safeStorage: AES-256-GCM).
+aes-gcm = "0.10"
+base64 = "0.22"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
@@ -51,6 +54,8 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+# DPAPI: unprotects the key Cursor's encrypted sign-in is stored under (read-only).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [profile.release]
 codegen-units = 1

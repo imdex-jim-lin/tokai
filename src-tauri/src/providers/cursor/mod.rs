@@ -6,6 +6,7 @@
 //! token lasts weeks and Cursor renews it whenever it runs.
 
 mod map;
+mod safe_storage;
 
 use std::path::PathBuf;
 
@@ -109,7 +110,13 @@ fn read_auth() -> Result<CursorAuth, ProviderError> {
     if !path.exists() {
         return Err(ProviderError::Missing("Install Cursor and sign in.".into()));
     }
-    read_auth_from(&path)
+    let mut auth = read_auth_from(&path)?;
+    // Cursor may encrypt the token at rest; `path` is
+    // <Cursor>/User/globalStorage/state.vscdb and the key sits in <Cursor>.
+    if let (Some(stored), Some(cursor_dir)) = (&auth.access_token, path.ancestors().nth(3)) {
+        auth.access_token = Some(safe_storage::token(stored, cursor_dir)?);
+    }
+    Ok(auth)
 }
 
 fn read_auth_from(path: &std::path::Path) -> Result<CursorAuth, ProviderError> {
