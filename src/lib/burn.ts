@@ -161,7 +161,10 @@ export function projectLimit(
 ): Projection | null {
   const weekly = weeklyOf(provider);
   if (weekly && weekly.limit === limit) {
-    return projectWeekly(buckets, weekly, now) ?? projectAverage(limit, now);
+    // Measured tokens decide, even when the last 24 h were idle (no run-out);
+    // the meter's average stands in only when there are none.
+    const measured = tokensBetween(buckets, weekly.source, weekly.start, now) > 0;
+    return measured ? projectWeekly(buckets, weekly, now) : projectAverage(limit, now);
   }
   return projectAverage(limit, now);
 }

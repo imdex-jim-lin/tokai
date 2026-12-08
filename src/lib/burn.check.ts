@@ -5,6 +5,7 @@
 import {
   burnNow,
   projectAverage,
+  projectLimit,
   projectWeekly,
   runOutText,
   spanText,
@@ -116,6 +117,13 @@ const slow = projectWeekly(
 )!;
 check(slow.runsOutAt === null && slow.endAt === w.end && slow.endPct < 100, "resets before running out");
 check(runOutText(slow, now) === null, "no text when the limit lasts");
+
+// A10: tokens measured this week but none in the last 24 h: the measured pace is
+// zero, so no run-out warning. The meter's average (60% in 72 h) must not stand in.
+const idle = projectLimit(provider, weeklyLimit, [bucket(start, 7500)], now);
+check(idle === null, `idle day projects no run-out, got ${idle?.basis} run-out ${idle?.runsOutAt}`);
+// With no measured tokens at all, the average pace still applies.
+check(projectLimit(provider, weeklyLimit, [], now)?.basis === "average", "no history falls back to the average");
 
 // No history needed for the average pace: 60% in 72 h = 0.8333 %/h, 48 h to empty.
 const avg = projectAverage(weeklyLimit, now)!;
