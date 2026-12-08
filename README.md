@@ -1,9 +1,9 @@
 # Tokai
 
-A small desktop panel that shows how much of your **Claude Code**, **Codex** and **Cursor** limits you have left, and an Analytics window with your token usage over time. Local-first, read-only, nothing to configure.
+A desktop monitor for your **Claude Code**, **Codex** and **Cursor** token usage: tokens by model and tool, and how much of each plan is left before it resets. A small panel shows it live, and an Analytics window shows your usage over time. Local-first, read-only, nothing to configure.
 
 <p>
-  <img src="docs/screenshots/panel.png" alt="Tokai quick panel: Claude, Codex and Cursor limits" width="300">
+  <img src="docs/screenshots/panel.png" alt="Tokai quick panel: how much of each Claude, Codex and Cursor plan is used, and when it resets" width="300">
   &nbsp;
   <img src="docs/screenshots/analytics.png" alt="Tokai Analytics: tokens by day, share by tool, top models, live limits" width="520">
 </p>
