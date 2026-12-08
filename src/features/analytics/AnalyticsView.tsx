@@ -236,7 +236,10 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                         ? `Loading analytics. Last update ${ageText(shown().readAt, now())}.`
                         : historyError()
                           ? `Sync failed. Last update ${ageText(shown().readAt, now())}.`
-                          : `Updated ${ageText(shown().readAt, now())}`}
+                          : `Updated ${ageText(shown().readAt, now())}${shown()
+                              .sources.filter((s) => s.readAt)
+                              .map((s) => `. ${NAMES[s.source]} failed, showing its read from ${ageText(s.readAt!, now())}`)
+                              .join("")}`}
                     </span>
                   )}
                 </Show>

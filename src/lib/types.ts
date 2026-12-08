@@ -67,6 +67,8 @@ export type HistorySource = {
   source: Exclude<SourceId, "all">;
   status: "ok" | "not_set_up" | "error";
   note: string;
+  /** Set when this read failed and the source shows the buckets of an earlier read, from this time. */
+  readAt?: number;
 };
 
 export type UsageHistory = {
