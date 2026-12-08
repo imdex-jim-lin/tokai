@@ -148,7 +148,13 @@ fn load_auth(home: &Path) -> Result<CodexAuth, ProviderError> {
     if file.exists() {
         return read_auth(&file);
     }
-    if let Some(raw) = crate::providers::secrets::read(KEYRING_SERVICE, &keyring_account(home)) {
+    let stored =
+        crate::providers::secrets::read(KEYRING_SERVICE, &keyring_account(home)).map_err(|e| {
+            ProviderError::Auth(format!(
+                "Could not read Codex's sign-in from the credential store ({e})."
+            ))
+        })?;
+    if let Some(raw) = stored {
         let root: Value = serde_json::from_str(&raw)
             .map_err(|e| ProviderError::Parse(format!("parse Codex keyring entry: {e}")))?;
         return parse_auth(&root);

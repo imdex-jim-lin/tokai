@@ -403,7 +403,7 @@ fn load_credentials() -> Result<Value, ProviderError> {
     if path.exists() {
         return read_json(&path);
     }
-    if let Some(raw) = keychain_credentials() {
+    if let Some(raw) = keychain_credentials()? {
         return serde_json::from_str(&raw)
             .map_err(|e| ProviderError::Parse(format!("parse Claude Code Keychain item: {e}")));
     }
@@ -416,12 +416,18 @@ fn load_credentials() -> Result<Value, ProviderError> {
 /// Claude Code stores the same JSON as the credentials file under the
 /// `Claude Code-credentials` service, with the login name as the account.
 /// macOS only; compiled everywhere so Linux builds type-check it.
-fn keychain_credentials() -> Option<String> {
+fn keychain_credentials() -> Result<Option<String>, ProviderError> {
     if !cfg!(target_os = "macos") {
-        return None;
+        return Ok(None);
     }
-    let user = std::env::var("USER").ok().filter(|u| !u.is_empty())?;
-    crate::providers::secrets::read("Claude Code-credentials", &user)
+    let Some(user) = std::env::var("USER").ok().filter(|u| !u.is_empty()) else {
+        return Ok(None);
+    };
+    crate::providers::secrets::read("Claude Code-credentials", &user).map_err(|e| {
+        ProviderError::Auth(format!(
+            "Could not read Claude Code's sign-in from the Keychain ({e}). Allow Tokai to use it."
+        ))
+    })
 }
 
 fn token_expired(root: &Value) -> bool {
