@@ -784,6 +784,18 @@
   max-height: 600px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Scrolls with the wheel, trackpad or keys, without a visible scrollbar. */
+  scrollbar-width: none;
+}
+
+.usage-cards::-webkit-scrollbar {
+  display: none;
+}
+
+/* More cards below: fade the bottom edge instead of showing a scrollbar. */
+.usage-cards.has-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
 }
 
 .usage-card__head {

@@ -1,4 +1,4 @@
-import { For, Show, createMemo } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import type { ProviderUsage, SourceId, UsageLimit, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
 import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
@@ -75,7 +75,7 @@ export default function UsageCards(props: {
   snapshot: UsageSnapshot;
   claudeIdentity: CardIdentity;
   claudeNote: string;
-  /** First launch: tools that were not found keep a card, so the user sees what Tokai looks for. */
+  /** First launch: a welcome line while every tool is checked, then which tools were found. */
   firstRun: boolean;
   /** Set while the figures are a previous launch's: when they were saved. */
   savedAt: number | null;
@@ -123,16 +123,38 @@ export default function UsageCards(props: {
 
   /** Tools that are set up, working or failing. */
   const found = () => cards().filter((card) => !card.checking && card.status !== "not_set_up");
-  // Connected and failing tools get a card. A tool that is not set up shows
-  // only in its own tab, except on the first launch, which introduces all of
-  // them. Sources (not card objects) key the list, so a card's element
-  // survives refreshes and reveals itself once.
+  // Only the tools the user has: connected or failing. While a first launch
+  // checks, every tool shows "Checking…"; one that turns out not to be set up
+  // drops out (Analytics → Sources keeps its setup step). Sources (not card
+  // objects) key the list, so a card's element survives refreshes and
+  // reveals itself once.
   const visible = createMemo((): ProviderSource[] => {
     if (!pending().length && !found().length) return [];
     return cards()
-      .filter((card) => props.firstRun || card.checking || card.status !== "not_set_up")
+      .filter((card) => card.checking || card.status !== "not_set_up")
       .map((card) => card.source);
   });
+
+  // The list scrolls without a scrollbar; a fade at the bottom says there is more.
+  const [moreBelow, setMoreBelow] = createSignal(false);
+  const watchScroll = (el: HTMLDivElement) => {
+    const update = () => setMoreBelow(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+    // Re-check when the box resizes, its cards change, a reveal animation ends
+    // (it overflows by a few pixels while running) or the user scrolls.
+    const resized = new ResizeObserver(update);
+    resized.observe(el);
+    const changed = new MutationObserver(() => requestAnimationFrame(update));
+    changed.observe(el, { childList: true, subtree: true });
+    el.addEventListener("scroll", update, { passive: true });
+    el.addEventListener("animationend", update);
+    queueMicrotask(update);
+    onCleanup(() => {
+      resized.disconnect();
+      changed.disconnect();
+      el.removeEventListener("scroll", update);
+      el.removeEventListener("animationend", update);
+    });
+  };
 
   const statusLine = (): string | null => {
     if (props.savedAt !== null) {
@@ -145,7 +167,9 @@ export default function UsageCards(props: {
     if (pending().length) {
       return "Welcome. Tokai is looking for Claude Code, Codex, Cursor, OpenCode and Antigravity on this computer. It only reads what they already store.";
     }
-    return `Found ${found().length} of ${ORDER.length} tools.`;
+    const names = found().map((card) => TOOL_NAMES[card.source]);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+    return `Found ${list}.`;
   };
 
   return (
@@ -156,7 +180,7 @@ export default function UsageCards(props: {
           {statusLine()}
         </p>
       </Show>
-      <div class="usage-cards" data-no-drag>
+      <div class={`usage-cards${moreBelow() ? " has-more" : ""}`} data-no-drag ref={watchScroll}>
         <For each={visible()}>
           {(source) => {
             const card = () => cardFor(source);
