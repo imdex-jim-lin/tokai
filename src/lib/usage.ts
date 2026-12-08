@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { UsageSnapshot } from "./types";
 import { mockUsage } from "../mocks/usage";
+import { isSnapshot } from "./usageRows";
 
 /**
  * Longest a refresh may take before it is treated as failed. Above the slowest
@@ -137,7 +138,7 @@ export type SavedSnapshot = { savedAt: number; snapshot: UsageSnapshot };
 export function savedSnapshot(): SavedSnapshot | null {
   try {
     const saved = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) ?? "null") as SavedSnapshot | null;
-    if (saved && typeof saved.savedAt === "number" && Array.isArray(saved.snapshot?.providers)) {
+    if (saved && typeof saved.savedAt === "number" && isSnapshot(saved.snapshot)) {
       return { savedAt: saved.savedAt, snapshot: { ...saved.snapshot, pending: [] } };
     }
   } catch {

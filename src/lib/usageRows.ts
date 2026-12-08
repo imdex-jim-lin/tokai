@@ -92,3 +92,25 @@ export function expirePending(snapshot: UsageSnapshot, note: string): UsageSnaps
     );
   return { ...snapshot, providers: [...snapshot.providers, ...late], pending: [] };
 }
+
+/** Whether a stored value has the shape the panel reads, so a damaged copy is dropped instead of crashing the first render. */
+export function isSnapshot(value: unknown): value is UsageSnapshot {
+  const v = value as UsageSnapshot | null;
+  const isObject = (x: unknown): x is object => typeof x === "object" && x !== null;
+  // ponytail: checks what the first render reads, not every field; a newer schema bumps the storage key.
+  return (
+    isObject(v) &&
+    isObject(v.account) &&
+    Array.isArray(v.account.pockets) &&
+    isObject(v.kpis) &&
+    Array.isArray(v.models) &&
+    Array.isArray(v.providers) &&
+    v.providers.every(
+      (p) =>
+        isObject(p) &&
+        typeof p.source === "string" &&
+        Array.isArray(p.limits) &&
+        (p.info == null || Array.isArray(p.info)),
+    )
+  );
+}

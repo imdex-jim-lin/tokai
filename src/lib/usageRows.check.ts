@@ -2,7 +2,7 @@
  * Self-check for how the panel keeps and labels provider rows. Run:
  * `node src/lib/usageRows.check.ts` (Node 22.18+ strips the types).
  */
-import { expirePending, keepLastFigures, sourceStatus, staleLabel } from "./usageRows.ts";
+import { expirePending, isSnapshot, keepLastFigures, sourceStatus, staleLabel } from "./usageRows.ts";
 import type { ProviderUsage, UsageSnapshot } from "./types.ts";
 
 const failures: string[] = [];
@@ -62,6 +62,24 @@ assert(late.providers.some((p) => p.source === "cursor" && p.limits[0]?.usedPerc
 assert(!late.pending?.length, "F02: timeout left tools checking");
 const codex = late.providers.find((p) => p.source === "codex");
 assert(codex?.status === "error" && codex.note === "Timed out.", "F02: the tool that did not answer is not marked as failed");
+
+// A05: a saved snapshot the panel cannot render is not a snapshot.
+const good = {
+  updatedAt: "",
+  account: { mode: "unknown", tier: "unknown", planLabel: "", planMode: "unknown", planModeNote: "", pockets: [] },
+  kpis: {},
+  models: [],
+  providers: [cursor42],
+  sources: [],
+  trend: [],
+  heatmap: [],
+};
+assert(isSnapshot(good), "A05: a whole snapshot was rejected");
+assert(!isSnapshot({ providers: [] }), "A05: a snapshot with no account or kpis passes");
+assert(!isSnapshot({ ...good, providers: [null] }), "A05: a null provider row passes");
+assert(!isSnapshot({ ...good, providers: [{ source: "cursor" }] }), "A05: a provider row with no limits passes");
+assert(!isSnapshot({ ...good, account: {} }), "A05: an account with no pockets passes");
+assert(!isSnapshot(null), "A05: null passes");
 
 if (failures.length) throw new Error(`usageRows checks failed:\n${failures.join("\n")}`);
 console.log("usageRows checks passed");
