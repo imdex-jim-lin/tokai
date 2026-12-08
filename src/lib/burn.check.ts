@@ -61,7 +61,16 @@ buckets.push(bucket(now - HOUR, 1_000_000, "codex"));
 const w = weeklyOf(provider)!;
 check(w.limit === weeklyLimit, "weeklyOf picks 'Weekly · all models'");
 check(w.start === start && w.end === start + 7 * DAY, "window bounds");
-check(weeklyOf({ ...provider, limits: [provider.limits[1]] }) === null, "per-model limits are not the weekly limit");
+// A provider with only group limits (Antigravity: "Gemini weekly", "Claude and GPT weekly") uses its most-used one.
+const groups = [
+  { label: "Gemini weekly", usedPercent: 12, resetsIn: "4d", resetsAt: start + 7 * DAY, windowSecs: 7 * DAY },
+  { label: "Claude and GPT weekly", usedPercent: 40, resetsIn: "4d", resetsAt: start + 7 * DAY, windowSecs: 7 * DAY },
+];
+check(weeklyOf({ ...provider, limits: groups })?.limit === groups[1], "with no plan-wide weekly limit, the most-used weekly group");
+check(weeklyOf({ ...provider, limits: [provider.limits[0]] }) === null, "a 5-hour window is never the weekly limit");
+// A provider whose plan runs monthly (Cursor) keeps a side weekly pool ("Grok Bot weekly") out of the chart.
+const monthly = { label: "Cursor models", usedPercent: 30, resetsIn: "18d", resetsAt: start + 30 * DAY, windowSecs: 30 * DAY };
+check(weeklyOf({ ...provider, limits: [monthly, groups[0]] }) === null, "a monthly plan has no weekly fallback");
 
 // Calibration: 7500 tokens measured = 60%, so 400 tokens in the last hour = 3.2 %/h.
 const burn = burnNow(buckets, w, now)!;

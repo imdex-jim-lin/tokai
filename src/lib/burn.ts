@@ -28,17 +28,22 @@ export type Weekly = {
 /**
  * A provider's overall weekly limit: a ~7-day window whose label starts with
  * "Weekly" ("Weekly · all models", "Weekly limit"). Per-model limits such as
- * "Fable weekly" count only some tokens, so they are left out.
+ * "Fable weekly" count only some tokens, so they are left out. A provider with
+ * only group limits (Antigravity: "Gemini weekly", "Claude and GPT weekly")
+ * uses its most-used weekly group: the rate is a ratio of its own tokens, so a
+ * steady model mix keeps it fair. A monthly plan (Cursor) has no fallback: its
+ * weekly pools are side products.
  */
 export function weeklyOf(provider: ProviderUsage): Weekly | null {
-  const limit = provider.limits.find(
-    (l) =>
-      /^weekly/i.test(l.label) &&
-      l.resetsAt &&
-      l.windowSecs &&
-      l.windowSecs >= WEEK_MIN &&
-      l.windowSecs <= WEEK_MAX,
+  const weekly = provider.limits.filter(
+    (l) => l.resetsAt && l.windowSecs && l.windowSecs >= WEEK_MIN && l.windowSecs <= WEEK_MAX,
   );
+  const monthlyPlan = provider.limits.some((l) => l.windowSecs && l.windowSecs > WEEK_MAX);
+  const limit =
+    weekly.find((l) => /^weekly/i.test(l.label)) ??
+    (monthlyPlan
+      ? undefined
+      : weekly.reduce<UsageLimit | undefined>((top, l) => (!top || l.usedPercent > top.usedPercent ? l : top), undefined));
   if (!limit || !limit.resetsAt || !limit.windowSecs) return null;
   return {
     source: provider.source,
