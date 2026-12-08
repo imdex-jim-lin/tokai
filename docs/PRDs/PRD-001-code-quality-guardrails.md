@@ -97,7 +97,7 @@ flowchart LR
 - [x] AC-2 [local]: Frontend passes Biome check (SolidJS domain + TypeScript/CSS lint & format), Knip dead-code audit, plus jscpd duplication gate with zero errors — proof: `npm run lint && npm run check:dead-code && npm run check:dup` — Evidence: 2026-12-08, Node 20.19.6: Biome 73 files clean, Knip clean, jscpd 0.67% (threshold 1%). Red check: a 92-line function fails Biome, an unused file fails Knip.
 - [x] AC-3 [local]: Architecture guard catches size-ratchet growth, hardcoded theme hex leaks, mock-import leaks, plus banned Rust path/sqlite/suppression patterns — proof: `node --test scripts/check-arch.test.mjs && npm run check:arch` — Evidence: 2026-12-08: 10/10 tests pass, `check:arch` ok; a planted `#ff0000` in a component fails it.
 - [x] AC-4 [local]: Unified local quality command runs typecheck, linters, burn math check, plus production Vite build cleanly on Node 20+ — proof: `npm run check` — Evidence: 2026-12-08, Node 20.19.6: exit 0; `check:unit` runs all 6 `src/lib/*.check.ts` (burn included) plus the arch tests, 16/16 pass; Vite build ok.
-- [ ] AC-5 [shared]: GitHub Actions CI enforces the quality job (Biome, Knip, jscpd, arch guard, burn check, cargo-machete) alongside the 3-OS Rust check matrix on a pull request — proof: GitHub Actions `CI` workflow green on PR — Evidence: pending.
+- [ ] AC-5 [shared]: GitHub Actions CI enforces the quality job (Biome, Knip, jscpd, arch guard, burn check, cargo-machete) alongside the 3-OS Rust check matrix on a pull request — proof: GitHub Actions `CI` workflow green on PR — Evidence: 2026-12-08, local run of the job's steps on Node 20.19.6 (`npm ci`, `npm run check`, `cargo machete`): all exit 0. The GitHub run on rsaz/tokai#9 is not yet confirmed.
 
 ## Integration Ledger
 
@@ -156,7 +156,11 @@ flowchart LR
 
 #### Phase 3: CI Pipeline Integration & Contributor Docs
 
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-08)
+
+**Notes:**
+- The `quality` job runs on Node 20 (the lowest supported) and installs `cargo-machete` with `taiki-e/install-action` (prebuilt). `cargo-machete` 0.10.1 does not compile on Rust 1.96. Locally, 0.9.x reports no unused crates.
+- `dead_code`, `unused_imports` and `unused_variables` are `warn`, not `deny`. With `deny`, they would fail macOS and Windows builds (release included) on platform-gated code, against the Non-Goal. Linux CI still fails on them through `-D warnings`. Red check: a planted unused function fails `cargo clippy --all-targets -- -D warnings`.
 **Files:** `.github/workflows/ci.yml`, `CONTRIBUTING.md`
 **Implementation:**
 1. Add a `quality` job to `.github/workflows/ci.yml` running on `ubuntu-latest` (`npm ci`, `npm run check`, and `cargo-machete` check on `src-tauri`) in parallel with the 3-OS `check` matrix.

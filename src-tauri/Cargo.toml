@@ -64,11 +64,12 @@ opt-level = 3
 panic = "abort"
 strip = true
 
-# Guardrails (PRD-001). Warnings become errors in CI's Linux `cargo clippy -- -D warnings`.
+# Guardrails (PRD-001). Warnings become errors in CI's Linux `cargo clippy -- -D warnings`;
+# macOS and Windows report them without failing until those targets are audited.
 [lints.rust]
-dead_code = "deny"
-unused_imports = "deny"
-unused_variables = "deny"
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
 unreachable_pub = "warn"
 
 [lints.clippy]
