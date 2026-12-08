@@ -559,13 +559,20 @@ mod tests {
         };
         let bad = serde_json::json!({ "seven_day": { "utilization": "forty" } });
         let live = accept_usage(&mut cache, bad, 9_000);
-        assert_eq!(cache.usage, Some(good.clone()), "bad body replaced the cache");
+        assert_eq!(
+            cache.usage,
+            Some(good.clone()),
+            "bad body replaced the cache"
+        );
         assert_eq!(cache.fetched_ms, 1_000);
         assert!(matches!(live, Ok(Live::Cached(v, 1_000)) if v == good));
         // With nothing cached the error surfaces.
         let mut empty = LiveCache::default();
         let bad = serde_json::json!({ "seven_day": { "utilization": "forty" } });
-        assert!(matches!(accept_usage(&mut empty, bad, 9_000), Err(ProviderError::Parse(_))));
+        assert!(matches!(
+            accept_usage(&mut empty, bad, 9_000),
+            Err(ProviderError::Parse(_))
+        ));
         assert!(empty.usage.is_none());
     }
 
