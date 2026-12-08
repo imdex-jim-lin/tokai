@@ -51,6 +51,19 @@ pub fn fit_panel_height(app: AppHandle, height: f64) -> Result<(), String> {
     window::fit_panel_height(&app, height).map_err(|e| e.to_string())
 }
 
+/// Cut the panel window to the panel's rounded rectangle (Linux; see `window::set_panel_shape`).
+#[tauri::command]
+pub fn set_panel_shape(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+) -> Result<(), String> {
+    window::set_panel_shape(&app, x, y, width, height, radius).map_err(|e| e.to_string())
+}
+
 /// Translucency on Linux: blend the whole window (see `window::set_window_opacity`).
 #[tauri::command]
 pub fn set_window_opacity(app: AppHandle, opacity: f64) -> Result<(), String> {

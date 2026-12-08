@@ -121,14 +121,30 @@ install_linux() {
   fi
 
   # Everything else (Arch, NixOS, Void, ...): the AppImage, per user, no root.
+  # It is unpacked rather than mounted, so it needs no FUSE.
   url="$(pick '_amd64.AppImage')"
   [ -n "$url" ] || fail "release $tag has no Linux build."
   bin="$HOME/.local/bin"
+  home="$HOME/.local/share/tokai"
   apps="$HOME/.local/share/applications"
   icons="$HOME/.local/share/icons/hicolor/256x256/apps"
-  run mkdir -p "$bin" "$apps" "$icons"
-  download "$url" "$bin/tokai"
-  run chmod +x "$bin/tokai"
+  run mkdir -p "$bin" "$home" "$apps" "$icons"
+  download "$url" "$tmp/tokai.AppImage"
+  run chmod +x "$tmp/tokai.AppImage"
+  say "Unpacking"
+  if [ -z "$DRY_RUN" ]; then
+    (cd "$tmp" && ./tokai.AppImage --appimage-extract >/dev/null) ||
+      fail "could not unpack the AppImage."
+  fi
+  run rm -rf "$home/app"
+  run mv "$tmp/squashfs-root" "$home/app"
+  if [ -n "$DRY_RUN" ]; then
+    say "would write: $bin/tokai (starts $home/app/AppRun)"
+  else
+    rm -f "$bin/tokai"
+    printf '#!/bin/sh\nexec "%s/app/AppRun" "$@"\n' "$home" >"$bin/tokai"
+    chmod +x "$bin/tokai"
+  fi
   run curl -fsSL -o "$icons/tokai.png" "https://rsaz.github.io/tokai/icon.png" || true
   if [ -n "$DRY_RUN" ]; then
     say "would write: $apps/tokai.desktop"
@@ -146,12 +162,12 @@ Categories=Development;Utility;
 Terminal=false
 DESKTOP
   fi
-  say "Tokai $tag installed to $bin/tokai and added to your applications menu."
+  say "Tokai $tag installed to $home and added to your applications menu."
   case ":$PATH:" in
     *":$bin:"*) ;;
     *) say "Add $bin to your PATH to start it as 'tokai' from a terminal." ;;
   esac
-  say "AppImages need FUSE 2. If it does not start, install libfuse2 (or fuse2)."
+  say "To remove it: rm -rf $home $bin/tokai $apps/tokai.desktop $icons/tokai.png"
 }
 
 case "$(uname -s)" in

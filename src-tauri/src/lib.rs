@@ -9,8 +9,33 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+/// Run the panel through XWayland on Linux unless the user chose a backend.
+///
+/// GNOME (and other Wayland compositors) do not let a native Wayland client
+/// place its own window or keep it above others, so the panel opened mid-screen
+/// and Pin could not stay on top. Under X11 both work, and the window can be
+/// shaped to its rounded corners. `x11,wayland` falls back to Wayland where
+/// there is no XWayland. The WebKit switches avoid blank or flickering frames
+/// on some GPU drivers; all three match `npm run tauri:dev`.
+#[cfg(target_os = "linux")]
+fn linux_display_defaults() {
+    for (key, value) in [
+        ("GDK_BACKEND", "x11,wayland"),
+        ("WEBKIT_DISABLE_DMABUF_RENDERER", "1"),
+        ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+    ] {
+        if std::env::var_os(key).is_none() {
+            // Safe: runs first thing in run(), before GTK or any thread starts.
+            std::env::set_var(key, value);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    linux_display_defaults();
+
     tauri::Builder::default()
         // Must be first so a second launch can hand off before other setup runs.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -43,6 +68,7 @@ pub fn run() {
             commands::reposition_panel,
             commands::fit_panel_height,
             commands::set_panel_pinned,
+            commands::set_panel_shape,
             commands::get_usage_snapshot,
             commands::get_usage_history,
             commands::set_window_opacity

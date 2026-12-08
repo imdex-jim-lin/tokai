@@ -400,6 +400,7 @@ pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
 
     PANEL_DISMISSED.store(false, Ordering::SeqCst);
     cancel_panel_snap();
+    clear_shape(&window);
     window.set_always_on_top(false)?;
     window.set_resizable(true)?;
     window.set_size(LogicalSize::new(ANALYTICS_WIDTH, ANALYTICS_HEIGHT))?;
@@ -407,6 +408,85 @@ pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
     let _ = position_center_monitor(&window);
     schedule_reposition(window.clone(), "analytics");
     Ok(())
+}
+
+/// One-pixel rows (and a middle block) covering a rounded rectangle, for an X11
+/// window shape. Corners are stepped per row, which at a 20px radius reads as a
+/// clean curve.
+fn rounded_rect_rows(x: i32, y: i32, w: i32, h: i32, r: i32) -> Vec<(i32, i32, i32, i32)> {
+    if w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let r = r.clamp(0, w.min(h) / 2);
+    let mut rows = Vec::with_capacity(2 * r as usize + 1);
+    for dy in 0..r {
+        let fy = f64::from(r) - f64::from(dy) - 0.5;
+        let inset = (f64::from(r) - (f64::from(r * r) - fy * fy).max(0.0).sqrt()).round() as i32;
+        rows.push((x + inset, y + dy, w - 2 * inset, 1));
+        rows.push((x + inset, y + h - 1 - dy, w - 2 * inset, 1));
+    }
+    if h > 2 * r {
+        rows.push((x, y + r, w, h - 2 * r));
+    }
+    rows
+}
+
+/// Linux: shape the opaque panel window to the panel's rounded rectangle, so it
+/// has round outside corners instead of square ones. A transparent WebKitGTK
+/// window would do this with CSS but does not repaint reliably; an X11 shape
+/// needs no transparency. Ignored under native Wayland. macOS and Windows use
+/// transparent windows, so CSS already rounds them.
+pub fn set_panel_shape(
+    app: &AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    // Only the compact panel is shaped; Analytics is a normal window.
+    if window.outer_size().map(|s| s.width > 900).unwrap_or(false) {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::cairo::{RectangleInt, Region};
+        use gtk::prelude::WidgetExt;
+        let rects: Vec<RectangleInt> = rounded_rect_rows(
+            x.round() as i32,
+            y.round() as i32,
+            width.round() as i32,
+            height.round() as i32,
+            radius.round() as i32,
+        )
+        .into_iter()
+        .map(|(x, y, w, h)| RectangleInt::new(x, y, w, h))
+        .collect();
+        if rects.is_empty() {
+            return Ok(());
+        }
+        if let Ok(gtk_window) = window.gtk_window() {
+            gtk_window.shape_combine_region(Some(&Region::create_rectangles(&rects)));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (&window, x, y, width, height, radius);
+    Ok(())
+}
+
+fn clear_shape(window: &WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        if let Ok(gtk_window) = window.gtk_window() {
+            gtk_window.shape_combine_region(None);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
 }
 
 /// Whole-window opacity for the translucency setting on Linux. A transparent
@@ -433,7 +513,31 @@ pub fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{focus_action, FocusAction};
+    use super::{focus_action, rounded_rect_rows, FocusAction};
+
+    #[test]
+    fn rounded_rect_covers_the_middle_and_narrows_at_the_corners() {
+        let rows = rounded_rect_rows(4, 4, 376, 700, 20);
+        // Middle block spans the full width between the corner rows.
+        assert!(rows.contains(&(4, 24, 376, 660)));
+        // The first row is inset the most, the last corner row hardly at all.
+        let top = rows.iter().find(|r| r.1 == 4).unwrap();
+        let near_middle = rows.iter().find(|r| r.1 == 23).unwrap();
+        assert!(top.0 > near_middle.0 && top.2 < near_middle.2);
+        // Top and bottom corners mirror each other.
+        let bottom = rows.iter().find(|r| r.1 == 4 + 700 - 1).unwrap();
+        assert_eq!((top.0, top.2), (bottom.0, bottom.2));
+        // Every pixel row of the rectangle is covered exactly once.
+        let covered: i32 = rows.iter().map(|r| r.3).sum();
+        assert_eq!(covered, 700);
+    }
+
+    #[test]
+    fn rounded_rect_handles_tiny_and_empty_sizes() {
+        assert!(rounded_rect_rows(0, 0, 0, 10, 20).is_empty());
+        let rows = rounded_rect_rows(0, 0, 10, 10, 20); // radius clamps to 5
+        assert_eq!(rows.iter().map(|r| r.3).sum::<i32>(), 10);
+    }
 
     #[test]
     fn unpinned_panel_hides_when_focus_leaves() {

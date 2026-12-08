@@ -24,7 +24,7 @@ curl -fsSL https://rsaz.github.io/tokai/install.sh | sh
 irm https://rsaz.github.io/tokai/install.ps1 | iex
 ```
 
-Or download an installer from the [latest release](https://github.com/rsaz/tokai/releases/latest): `.dmg` (macOS, Apple Silicon and Intel), `-setup.exe` or `.msi` (Windows), `.deb`, `.rpm` or `.AppImage` (Linux, x64). The download page is at **[rsaz.github.io/tokai](https://rsaz.github.io/tokai/)**.
+Or download an installer from the [latest release](https://github.com/rsaz/tokai/releases/latest): `.dmg` (macOS, Apple Silicon and Intel), `-setup.exe` or `.msi` (Windows), `.deb`, `.rpm` or `.AppImage` (Linux, x64). The install script unpacks the AppImage, so it does not need FUSE. The download page is at **[rsaz.github.io/tokai](https://rsaz.github.io/tokai/)**.
 
 The install scripts are in [`site/`](site/); read them before you pipe them to a shell. `TOKAI_DRY_RUN=1` prints what they would do.
 
@@ -78,7 +78,7 @@ npm run tauri:dev      # develop
 npm run tauri build    # release build
 ```
 
-On Linux, `npm run tauri:dev` sets `GDK_BACKEND=x11` so the panel can sit at the bottom-right and be dragged; pure Wayland compositors ignore app-driven window moves.
+On Linux, Tokai runs through XWayland by default (`GDK_BACKEND=x11,wayland`, set at startup unless you set it yourself): Wayland compositors such as GNOME do not let an app place its own window or keep it on top, so the panel could not sit at the bottom-right or stay pinned. Under X11 the window is also shaped to the panel's rounded corners.
 
 ### Toggle shortcut
 

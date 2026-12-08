@@ -62,5 +62,6 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Prefer native CSS + theme tokens over heavy UI libraries
 - Background colors come from theme variables set in `src/lib/theme.ts` (`--tokai-panel-bg`, `--tokai-window-bg`, …), never hard-coded hex, so translucency and themes apply everywhere
 - Never make the Linux window transparent: WebKitGTK stops repainting. Linux translucency is whole-window opacity (`set_window_opacity`); only macOS/Windows configs set `transparent: true`
+- Linux runs through XWayland (`linux_display_defaults` in `lib.rs`): native Wayland cannot place the panel or keep it on top. Round corners come from an X11 window shape (`set_panel_shape`), not transparency
 - Linux is the verified target for Milestone A
 - Do not expand scope into SQLite history, notifications, auth, or packaging unless asked

@@ -46,6 +46,17 @@ export async function setPanelPinned(pinned: boolean): Promise<void> {
   await call("set_panel_pinned", { pinned });
 }
 
+/** Linux: cut the window to the panel's rounded rectangle (CSS pixels). */
+export async function setPanelShape(rect: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}): Promise<void> {
+  await call("set_panel_shape", rect);
+}
+
 /** Start a native window drag from the panel surface. */
 export async function startWindowDrag(): Promise<void> {
   try {

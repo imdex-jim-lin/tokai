@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { SourceId, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
-import { fitPanelHeight, setPanelPinned, startWindowDrag } from "../lib/windowMode";
+import { fitPanelHeight, setPanelPinned, setPanelShape, startWindowDrag } from "../lib/windowMode";
 import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import UsageCards from "./UsageCards";
@@ -368,11 +368,29 @@ export default function QuickPanel(props: QuickPanelProps) {
   }
 
   let lastFitHeight = 0;
+  let lastShape = "";
+
+  /** Round the window's outside corners to match the panel (Linux; no-op elsewhere). */
+  function syncPanelShape(el: HTMLElement, style: CSSStyleDeclaration) {
+    const box = el.getBoundingClientRect();
+    const rect = {
+      x: Math.round(box.left),
+      y: Math.round(box.top),
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+      radius: parseFloat(style.borderTopLeftRadius) || 0,
+    };
+    const key = JSON.stringify(rect);
+    if (rect.width <= 0 || rect.height <= 0 || key === lastShape) return;
+    lastShape = key;
+    void setPanelShape(rect);
+  }
 
   function syncPanelHeight() {
     const el = panelEl;
     if (!el) return;
     const style = getComputedStyle(el);
+    syncPanelShape(el, style);
     const marginY =
       (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
     // offsetHeight = content + padding + border; margins sit outside and must
@@ -435,11 +453,27 @@ export default function QuickPanel(props: QuickPanelProps) {
     });
   });
 
+  /** Drag the window from the header, but only once the pointer moves: a plain
+   *  click must not start a window-manager move, which can take focus away
+   *  and fold an unpinned panel. */
   function onHeaderMouseDown(e: MouseEvent) {
     const target = e.target as HTMLElement;
     if (target.closest("button, a, input, textarea, select, [data-no-drag]")) return;
     if (e.button !== 0) return;
-    void startWindowDrag();
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const stop = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", stop);
+    };
+    const onMove = (move: MouseEvent) => {
+      if ((move.buttons & 1) === 0) return stop();
+      if (Math.hypot(move.screenX - startX, move.screenY - startY) < 4) return;
+      stop();
+      void startWindowDrag();
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", stop);
   }
 
   return (
