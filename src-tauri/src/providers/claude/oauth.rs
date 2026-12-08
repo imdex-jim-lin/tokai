@@ -56,12 +56,7 @@ impl UsageProvider for ClaudeOauthProvider {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let account = root
-            .pointer("/claudeAiOauth/accountUuid")
-            .or_else(|| root.pointer("/claudeAiOauth/organizationUuid"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let account = cache_identity(&root);
 
         let (raw, fetched_ms) = match live_or_cached(&access, &account, expired)? {
             Live::Fetched(raw, at) | Live::Cached(raw, at) => (raw, at),
@@ -369,6 +364,28 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
     }
 }
 
+/// Whose figures the on-disk cache holds: the account id. Older logins have
+/// none, and an organization id is shared by every seat of a Team, so they
+/// key on a hash of their own refresh (else access) token instead; a refresh
+/// then costs one cache miss. The token itself is never written.
+fn cache_identity(root: &Value) -> String {
+    use std::hash::{Hash, Hasher};
+    let field = |name: &str| {
+        root.pointer(&format!("/claudeAiOauth/{name}"))
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+    };
+    if let Some(account) = field("accountUuid") {
+        return account.to_string();
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    field("refreshToken")
+        .or_else(|| field("accessToken"))
+        .unwrap_or("")
+        .hash(&mut hasher);
+    format!("token:{:016x}", hasher.finish())
+}
+
 /// Records a fresh usage body in `cache` only when it decodes, so a malformed
 /// reply never replaces the last good figures.
 fn accept_usage(cache: &mut LiveCache, raw: Value, now: u64) -> Result<Live, ProviderError> {
@@ -553,6 +570,30 @@ struct LimitModel {
 mod tests {
     use super::*;
     use crate::providers::UsageProvider;
+
+    #[test]
+    fn two_seats_never_share_a_cache_identity() {
+        let creds = |account: Option<&str>, org: &str, refresh: &str| {
+            let mut o = serde_json::json!({ "organizationUuid": org, "refreshToken": refresh, "accessToken": "a" });
+            if let Some(a) = account {
+                o["accountUuid"] = a.into();
+            }
+            serde_json::json!({ "claudeAiOauth": o })
+        };
+        // The account id wins and is stable across token refreshes.
+        assert_eq!(
+            cache_identity(&creds(Some("acc-1"), "org", "r1")),
+            cache_identity(&creds(Some("acc-1"), "org", "r2"))
+        );
+        // Without an account id, two seats in one Team organization differ.
+        assert_ne!(
+            cache_identity(&creds(None, "org", "seat-a")),
+            cache_identity(&creds(None, "org", "seat-b")),
+            "two seats of one organization share a cache"
+        );
+        // The bare organization id never matches an account's figures.
+        assert_ne!(cache_identity(&creds(None, "org", "r")), "org");
+    }
 
     #[test]
     fn a_malformed_usage_body_keeps_the_last_good_one() {
