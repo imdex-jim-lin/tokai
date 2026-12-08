@@ -43,7 +43,17 @@ pub fn parse_iso_to_unix(iso: &str) -> Option<i64> {
     let month: i64 = date_parts.next()?.parse().ok()?;
     let day: i64 = date_parts.next()?.parse().ok()?;
 
-    let time = rest.split(['+', '-']).next().unwrap_or(rest);
+    // "12:00:00.5+05:30": the wall time, then an optional numeric offset.
+    let (time, offset_secs) = match rest.find(['+', '-']) {
+        Some(at) => {
+            let sign = if rest[at..].starts_with('-') { -1 } else { 1 };
+            let mut parts = rest[at + 1..].split(':');
+            let h: i64 = parts.next()?.parse().ok()?;
+            let m: i64 = parts.next().unwrap_or("0").parse().ok()?;
+            (&rest[..at], sign * (h * 3_600 + m * 60))
+        }
+        None => (rest, 0),
+    };
     let mut time_parts = time.split(':');
     let hour: i64 = time_parts.next()?.parse().ok()?;
     let minute: i64 = time_parts.next()?.parse().ok()?;
@@ -57,7 +67,7 @@ pub fn parse_iso_to_unix(iso: &str) -> Option<i64> {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second - offset_secs)
 }
 
 pub fn now_unix_ms() -> u64 {
@@ -72,4 +82,23 @@ pub fn format_system_now() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| format!("{}Z", d.as_secs()))
         .unwrap_or_else(|_| "0Z".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_iso_to_unix;
+
+    #[test]
+    fn iso_offsets_are_applied() {
+        let utc = parse_iso_to_unix("2026-12-07T06:30:00Z").unwrap();
+        assert_eq!(parse_iso_to_unix("2026-12-07T06:30:00+00:00"), Some(utc));
+        assert_eq!(parse_iso_to_unix("2026-12-07T12:00:00+05:30"), Some(utc));
+        assert_eq!(parse_iso_to_unix("2026-12-06T22:30:00-08:00"), Some(utc));
+        assert_eq!(
+            parse_iso_to_unix("2026-12-07T12:00:00.959678+05:30"),
+            Some(utc)
+        );
+        assert_eq!(parse_iso_to_unix("2026-12-07T06:30:00.001Z"), Some(utc));
+        assert_eq!(parse_iso_to_unix("2026-12-07T06:30:00"), Some(utc));
+    }
 }

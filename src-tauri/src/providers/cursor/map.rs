@@ -127,14 +127,18 @@ pub fn bundle_from_cursor(
         format!("Cursor {seat} usage for this billing period.")
     };
 
-    // Everything but Grok Bot runs on the billing cycle.
+    // Everything but Grok Bot runs on the billing cycle. A row that already
+    // knows its window (Grok's week) keeps it even without a reset time.
     let cycle_start = json_i64(period, "billingCycleStart").map(|raw| to_unix_ms(raw) / 1000);
     let cycle_end_secs = cycle_end.map(|raw| to_unix_ms(raw) / 1000);
     let cycle_secs = match (cycle_start, cycle_end_secs) {
         (Some(start), Some(end)) if end > start => Some(end - start),
         _ => None,
     };
-    for limit in limits.iter_mut().filter(|l| l.resets_at.is_none()) {
+    for limit in limits
+        .iter_mut()
+        .filter(|l| l.resets_at.is_none() && l.window_secs.is_none())
+    {
         limit.resets_at = cycle_end_secs;
         limit.window_secs = cycle_secs;
     }
@@ -596,6 +600,30 @@ fn money(cents: f64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn grok_weekly_keeps_its_own_window_without_a_reset_time() {
+        let plan = json!({"planInfo": {"planName": "Ultra"}});
+        let period = json!({
+            "billingCycleStart": "1767225600000",
+            "billingCycleEnd": "1769817600000",
+            "planUsage": { "includedSpend": 100, "limit": 40000, "totalPercentUsed": 1, "apiPercentUsed": 2 }
+        });
+        let grok =
+            json!({ "usagePercent": 35, "isUnified": false, "hasNonZeroIncludedLimit": true });
+        let bundle = bundle_from_cursor("ultra", &plan, &period, &grok, &Value::Null, None);
+        let grok = bundle
+            .provider
+            .limits
+            .iter()
+            .find(|l| l.label == "Grok Bot weekly")
+            .expect("grok row");
+        assert_eq!(grok.window_secs, Some(7 * 86_400));
+        assert_eq!(
+            grok.resets_at, None,
+            "weekly row took the monthly billing reset"
+        );
+    }
 
     #[test]
     fn ultra_period_keeps_pools_separate() {
