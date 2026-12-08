@@ -1,6 +1,6 @@
 # Tokai
 
-A desktop monitor for your **Claude Code**, **Codex** and **Cursor** token usage: tokens by model and tool, and how much of each plan is left before it resets. A small panel shows it live, and an Analytics window shows your usage over time. Local-first, read-only, nothing to configure.
+A desktop monitor for your **Claude Code**, **Codex**, **Cursor**, **OpenCode** and **Antigravity** token usage: tokens by model and tool, and how much of each plan is left before it resets. A small panel shows it live, and an Analytics window shows your usage over time. Local-first, read-only, nothing to configure.
 
 <p>
   <img src="docs/screenshots/panel.png" alt="Tokai quick panel: how much of each Claude, Codex and Cursor plan is used, and when it resets" width="300">
@@ -32,19 +32,20 @@ The install scripts are in [`site/`](site/); read them before you pipe them to a
 
 ## What it shows
 
-- **Every limit, per tool:** Claude's session, weekly and per-model caps, Extra Credits; Codex's 5-hour and weekly windows; Cursor's included pools, on-demand spend and Grok Bot. Each with its reset time.
+- **Every limit, per tool:** Claude's session, weekly and per-model caps, Extra Credits; Codex's 5-hour and weekly windows; Cursor's included pools, on-demand spend and Grok Bot; OpenCode Go's 5-hour, weekly and monthly meters; Antigravity's weekly Google AI limits. Each with its reset time.
 - **Pace:** how much of a window has passed against how much you have used, with a warning when you are burning faster than an even pace.
 - **Limit resets** you can spend, and when they expire.
 - **Notifications** (off until you turn them on in Settings): your desktop's own notification when a limit passes a level you pick (80% by default) or reaches 100%, when a window resets, and when a limit reset appears or is about to expire. They are checked on every refresh, also while Tokai sits in the tray, and nothing leaves your computer.
 - **Analytics:** tokens by day or hour, share by tool, every model's input, output and cache usage, and when you work, for today, 7 or 30 days.
-- **Plans** for each account type: Claude Free, Pro, Max, Ultra, Team, Enterprise and API; Codex Free through Pro, Business and Enterprise; Cursor Free through Ultra, Teams and Enterprise.
+- **Plans** for each account type: Claude Free, Pro, Max, Ultra, Team, Enterprise and API; Codex Free through Pro, Business and Enterprise; Cursor Free through Ultra, Teams and Enterprise; OpenCode Go; Antigravity on a Google AI plan.
 
 ## How it connects
 
-There is nothing to set up. Tokai reads the sign-in each tool already saved on your computer and asks that tool's own usage service for the same numbers the tool shows you (Claude Code's `/usage`, Codex's `/status`, Cursor's dashboard). Sign in to a tool and it appears on the next refresh.
+There is nothing to set up. Tokai reads the sign-in each tool already saved on your computer and asks that tool's own usage service for the same numbers the tool shows you (Claude Code's `/usage`, Codex's `/status`, Cursor's dashboard, OpenCode Go's usage service, Antigravity's `/usage`). Sign in to a tool and it appears on the next refresh.
 
 - **Read-only.** Tokai never refreshes, rewrites or deletes another tool's sign-in, so it can never sign that tool out.
-- **Local.** Token history comes from the tools' own records: Claude Code transcripts and Codex session logs are read in place on your computer; Cursor's usage events come from your Cursor account. Nothing is uploaded anywhere.
+- **Local.** Token history comes from the tools' own records: Claude Code transcripts, Codex session logs, OpenCode's `opencode.db` and Antigravity's conversation files are read in place on your computer; Cursor's usage events come from your Cursor account. Nothing is uploaded anywhere.
+- **OpenCode and Antigravity.** OpenCode Go's meters use the `opencode-go` key OpenCode already saved (or `OPENCODE_API_KEY`). Antigravity's meters come from running `agy -p /usage` (no model call), at most every 5 minutes, with agy's own sign-in: no Antigravity token ever reaches Tokai. Both history databases are opened read-only.
 - **macOS:** the first read of Claude Code's sign-in asks to use its Keychain item. Choose **Always Allow**.
 
 Where each sign-in is read on Linux, macOS and Windows: [docs/platforms.md](docs/platforms.md).
@@ -130,7 +131,7 @@ If Tokai is useful to you, you can [sponsor it on GitHub](https://github.com/spo
 
 ## Disclaimer
 
-Tokai is an independent project. It is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI or Anysphere (Cursor). Claude, Codex, ChatGPT and Cursor are trademarks of their owners; their names and marks appear only to identify the tools Tokai reads.
+Tokai is an independent project. It is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI, Anysphere (Cursor), Anomaly (OpenCode) or Google. Claude, Codex, ChatGPT, Cursor, OpenCode, Antigravity and Google are trademarks of their owners; their names and marks appear only to identify the tools Tokai reads.
 
 Tokai uses the same usage endpoints the official tools use. They are not public APIs and can change without notice, so a provider may stop showing until Tokai is updated.
 

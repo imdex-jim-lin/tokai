@@ -6,6 +6,7 @@ import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/us
 import ProgressBar from "./ProgressBar";
 import UsageCards from "./UsageCards";
 import {
+  AgyIcon,
   ChartIcon,
   ClaudeIcon,
   CloseIcon,
@@ -13,6 +14,7 @@ import {
   CursorIcon,
   ExternalIcon,
   ModelMark,
+  OpenCodeIcon,
   PinIcon,
   RefreshIcon,
 } from "./icons";
@@ -48,7 +50,7 @@ function resetCaption(resetsIn: string | null | undefined): string | null {
   return `Resets in ${resetsIn}`;
 }
 
-type ProviderTab = "codex" | "cursor";
+type ProviderTab = "codex" | "cursor" | "opencode" | "agy";
 
 const PROVIDER_COPY: Record<ProviderTab, { name: string; signIn: string; empty: string; api: string }> = {
   codex: {
@@ -63,6 +65,18 @@ const PROVIDER_COPY: Record<ProviderTab, { name: string; signIn: string; empty: 
     empty: "Cursor is signed in, but this billing period has no usage figures yet.",
     api: API_SEPARATE,
   },
+  opencode: {
+    name: "OpenCode",
+    signIn: "OpenCode usage is not available. Run opencode auth login and choose OpenCode Go.",
+    empty: "OpenCode Go is signed in, but no usage meters were reported yet.",
+    api: API_SEPARATE,
+  },
+  agy: {
+    name: "Antigravity",
+    signIn: "Antigravity usage is not available. Run agy and sign in with Google.",
+    empty: "Antigravity is signed in, but agy reported no weekly limits yet.",
+    api: API_SEPARATE,
+  },
 };
 
 type ProviderSource = Exclude<SourceId, "all">;
@@ -71,10 +85,12 @@ const PROVIDER_NAMES: Record<ProviderSource, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
+  opencode: "OpenCode",
+  agy: "Antigravity",
 };
 
 function isProviderTab(id: SourceId): id is ProviderTab {
-  return id === "codex" || id === "cursor";
+  return id === "codex" || id === "cursor" || id === "opencode" || id === "agy";
 }
 
 /** Fallback for snapshots from before Rust sent `heroLabel`. */
@@ -92,6 +108,8 @@ const TABS: { id: SourceId; label: string }[] = [
   { id: "claude", label: "Claude" },
   { id: "codex", label: "Codex" },
   { id: "cursor", label: "Cursor" },
+  { id: "opencode", label: "OpenCode" },
+  { id: "agy", label: "agy" },
 ];
 
 export default function QuickPanel(props: QuickPanelProps) {
@@ -146,7 +164,7 @@ export default function QuickPanel(props: QuickPanelProps) {
       label: string;
       usedPercent: number | null;
       detail: string | null;
-      source: "claude" | "codex" | "cursor";
+      source: ProviderSource;
       /** A count or balance with no cap: shown as a value, never a bar. */
       info?: boolean;
       /** Clicking the row opens this tab. */
@@ -157,7 +175,7 @@ export default function QuickPanel(props: QuickPanelProps) {
 
     /** Value rows go last, below a divider, with limit resets closing the list. */
     const pushBottom = (
-      source: "claude" | "codex" | "cursor",
+      source: ProviderSource,
       info: readonly { label: string; detail: string }[],
     ) => {
       bottomRows(info).forEach((row, index) => {
@@ -539,6 +557,16 @@ export default function QuickPanel(props: QuickPanelProps) {
               <Show when={tab.id === "cursor"}>
                 <span class="panel__tab-icon cursor">
                   <CursorIcon />
+                </span>
+              </Show>
+              <Show when={tab.id === "opencode"}>
+                <span class="panel__tab-icon opencode">
+                  <OpenCodeIcon />
+                </span>
+              </Show>
+              <Show when={tab.id === "agy"}>
+                <span class="panel__tab-icon agy">
+                  <AgyIcon />
                 </span>
               </Show>
               {tab.label}

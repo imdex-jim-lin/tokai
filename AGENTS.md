@@ -21,11 +21,17 @@ src-tauri/src/providers/
   codex/mod.rs         # live GET chatgpt.com/backend-api/wham/usage, session-log fallback
   codex/map.rs         # 5-hour / weekly windows, credits, ChatGPT plan -> account type
   cursor/              # local state.vscdb session + GetCurrentPeriodUsage; Stripe view + credit grants for credits and plan status
+  opencode/            # OpenCode Go meters: auth.json key -> opencode.ai/zen/go/v1/usage
+  agy/                 # Antigravity: agy -p /usage (no model call), cached 5 minutes
+  meter.rs             # shared bundle for plans that report only percent meters
   history/             # measured token history for Analytics (get_usage_history)
     claude.rs          #   Claude Code transcripts, deduped by message id + request id
     codex.rs           #   Codex session logs, deltas of running totals
     cursor.rs          #   Cursor dashboard usage events
     sessions.rs        #   get_active_sessions: bounded head/tail reads of recent transcripts, one row per source in SOURCES
+    opencode.rs        #   OpenCode assistant messages (opencode.db, read-only)
+    agy.rs             #   Antigravity conversations (SQLite + protobuf, resumed by row)
+    sqlite.rs          #   read-only opens that create no -wal/-shm files
 ```
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
@@ -33,7 +39,7 @@ Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merg
 Human-facing Claude account / plan / API setup lives in [`docs/claude-accounts.md`](docs/claude-accounts.md). Keep that doc in sync when pockets or credentials change.
 Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-accounts.md). Where each sign-in lives on Linux, macOS, and Windows is in [`docs/platforms.md`](docs/platforms.md).
 
-**Read-only sign-ins.** Tokai never refreshes, rewrites, or deletes another tool's credentials (Claude Code, Codex, Cursor). Rotating a refresh token can sign that tool out; OpenAI's are single use. An expired token means: show the last figures with their age and ask the user to open the tool. `read_only_tests` in `providers/mod.rs` guards this.
+**Read-only sign-ins.** Tokai never refreshes, rewrites, or deletes another tool's credentials (Claude Code, Codex, Cursor, OpenCode, Antigravity). Rotating a refresh token can sign that tool out; OpenAI's are single use. An expired token means: show the last figures with their age and ask the user to open the tool. `read_only_tests` in `providers/mod.rs` guards this.
 
 **Paths.** Use `providers::paths` (home, config, cache per OS), never `$HOME` directly: Windows has no `HOME`. OS credential stores go through `providers::secrets` (read-only). Cursor's database is read with the bundled SQLite (`rusqlite`), not a `sqlite3` binary.
 

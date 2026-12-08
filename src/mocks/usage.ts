@@ -2,7 +2,7 @@ import type { ProviderUsage, UsageSnapshot } from "../lib/types";
 
 /**
  * Browser-preview snapshot only (never inside the app): made-up figures for
- * all three tools, used for layout work and the README screenshots.
+ * all five tools, used for layout work and the README screenshots.
  */
 const now = Math.floor(Date.now() / 1000);
 const HOUR = 3600;
@@ -69,6 +69,41 @@ const cursor: ProviderUsage = {
   ],
 };
 
+const opencode: ProviderUsage = {
+  id: "opencode",
+  name: "OpenCode",
+  symbol: "Oc",
+  plan: "Go",
+  accountType: "Personal",
+  source: "opencode",
+  confidence: "high",
+  status: "connected",
+  fetchedAt: now,
+  heroLabel: "Monthly limit",
+  limits: [
+    { label: "5-hour limit", usedPercent: 12, resetsIn: "3h 40m", resetsAt: now + 3 * HOUR + 2400, windowSecs: 5 * HOUR },
+    { label: "Weekly limit", usedPercent: 31, resetsIn: "5d 20h", resetsAt: now + 5 * DAY + 20 * HOUR, windowSecs: 7 * DAY },
+    { label: "Monthly limit", usedPercent: 64, resetsIn: "25d 1h", resetsAt: now + 25 * DAY + HOUR, windowSecs: 30 * DAY },
+  ],
+};
+
+const agy: ProviderUsage = {
+  id: "agy",
+  name: "Antigravity",
+  symbol: "Ag",
+  plan: "Google AI",
+  accountType: "Personal",
+  source: "agy",
+  confidence: "high",
+  status: "connected",
+  fetchedAt: now,
+  heroLabel: "Gemini weekly",
+  limits: [
+    { label: "Gemini weekly", usedPercent: 36, resetsIn: "4d 19h", resetsAt: now + 4 * DAY + 19 * HOUR, windowSecs: 7 * DAY },
+    { label: "Claude and GPT weekly", usedPercent: 0, resetsIn: "n/a", windowSecs: 7 * DAY },
+  ],
+};
+
 export const mockUsage: UsageSnapshot = {
   updatedAt: new Date().toISOString(),
   account: {
@@ -110,7 +145,7 @@ export const mockUsage: UsageSnapshot = {
       remainingPercent: 62,
     },
   ],
-  providers: [claude, codex, cursor],
+  providers: [claude, codex, cursor, opencode, agy],
   sources: [],
   trend: [],
   heatmap: [],

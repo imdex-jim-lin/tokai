@@ -146,6 +146,12 @@
 .side__dot.cursor {
   background: var(--series-cursor);
 }
+.side__dot.opencode {
+  background: var(--series-opencode);
+}
+.side__dot.agy {
+  background: var(--series-agy);
+}
 
 .analytics__main {
   min-width: 0;
@@ -401,15 +407,20 @@
 }
 
 /* ---- Series colors: validated for every dark theme surface (dataviz validator,
-   adjacent CVD ΔE 12.8, normal-vision ΔE 19.4). Color follows the source. ---- */
+   adjacent CVD ΔE 12.8, normal-vision ΔE 19.4). Color follows the source. Order: Claude, Codex,
+   Cursor, OpenCode, Antigravity. ---- */
 .analytics {
   --series-claude: #e76624;
   --series-codex: #00a888;
   --series-cursor: #338ced;
+  --series-opencode: #aba232;
+  --series-agy: #ac61cb;
 }
 .series-claude { background: var(--series-claude); }
 .series-codex { background: var(--series-codex); }
 .series-cursor { background: var(--series-cursor); }
+.series-opencode { background: var(--series-opencode); }
+.series-agy { background: var(--series-agy); }
 
 .analytics__status {
   margin: 0 0 14px;

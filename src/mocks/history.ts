@@ -13,6 +13,8 @@ export function sampleHistory(): UsageHistory {
     ["claude", "claude-fable-5-2", 120_000],
     ["codex", "gpt-6.1-terra", 260_000],
     ["cursor", "default", 80_000],
+    ["opencode", "opencode-go/deepseek-v4.1-flash", 110_000],
+    ["agy", "gemini-4-neon", 190_000],
   ];
   for (let t = start - (start % 3600); t <= now; t += 3600) {
     const d = new Date(t * 1000);
@@ -42,6 +44,8 @@ export function sampleHistory(): UsageHistory {
       { source: "claude", status: "ok", note: "Sample data (browser preview)" },
       { source: "codex", status: "ok", note: "Sample data (browser preview)" },
       { source: "cursor", status: "ok", note: "Sample data (browser preview)" },
+      { source: "opencode", status: "ok", note: "Sample data (browser preview)" },
+      { source: "agy", status: "ok", note: "Sample data (browser preview)" },
     ],
     readAt: now,
   };

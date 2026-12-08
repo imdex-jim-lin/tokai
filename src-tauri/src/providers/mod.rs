@@ -3,11 +3,14 @@
 //! Each provider can expose multiple sources (live API, local cache, measured
 //! reconstruction). Prefer live reported data; fall back without inventing numbers.
 
+mod agy;
 mod claude;
 mod codex;
 mod cursor;
 pub mod history;
 mod jwt;
+mod meter;
+mod opencode;
 pub(crate) mod paths;
 mod secrets;
 mod snapshot;
@@ -70,7 +73,9 @@ struct ProviderDef {
     collect: fn() -> Collected,
 }
 
-const PROVIDERS: [ProviderDef; 3] = [
+const PROVIDER_COUNT: usize = 5;
+
+const PROVIDERS: [ProviderDef; PROVIDER_COUNT] = [
     ProviderDef {
         source: "claude",
         name: "Claude Code",
@@ -89,6 +94,18 @@ const PROVIDERS: [ProviderDef; 3] = [
         symbol: "Cu",
         collect: cursor::collect_cursor,
     },
+    ProviderDef {
+        source: "opencode",
+        name: "OpenCode",
+        symbol: "Oc",
+        collect: opencode::collect_opencode,
+    },
+    ProviderDef {
+        source: "agy",
+        name: "Antigravity",
+        symbol: "Ag",
+        collect: agy::collect_agy,
+    },
 ];
 
 /// Collects every provider side by side, so the slowest one sets the refresh
@@ -96,7 +113,7 @@ const PROVIDERS: [ProviderDef; 3] = [
 /// `on_partial` gets the snapshot so far, with the rest listed in `pending`:
 /// a first launch fills in tool by tool.
 pub fn collect_usage_snapshot_with(on_partial: impl Fn(&UsageSnapshot)) -> UsageSnapshot {
-    let mut results: [Option<Collected>; 3] = [None, None, None];
+    let mut results: [Option<Collected>; PROVIDER_COUNT] = Default::default();
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Collected)>();
     std::thread::scope(|scope| {
         for (index, def) in PROVIDERS.iter().enumerate() {
@@ -136,7 +153,7 @@ fn log_result(source: &str, result: &Collected) {
 }
 
 /// One snapshot from the providers that have answered; the others are `pending`.
-fn merge_results(results: &[Option<Collected>; 3]) -> UsageSnapshot {
+fn merge_results(results: &[Option<Collected>; PROVIDER_COUNT]) -> UsageSnapshot {
     let mut bundles = Vec::new();
     let mut notes = Vec::new();
     let mut pending = Vec::new();
@@ -461,6 +478,8 @@ mod read_only_tests {
             include_str!("claude/account.rs"),
             include_str!("codex/mod.rs"),
             include_str!("cursor/mod.rs"),
+            include_str!("opencode/mod.rs"),
+            include_str!("agy/mod.rs"),
         ];
         for source in sources {
             let code: String = source
@@ -527,11 +546,17 @@ mod partial_tests {
     #[test]
     fn a_partial_snapshot_lists_the_providers_still_working() {
         let missing = ProviderError::Missing("Install Codex, then run codex login.".into());
-        let results: [Option<Collected>; 3] = [None, Some(Err(missing)), None];
+        let results: [Option<Collected>; PROVIDER_COUNT] =
+            [None, Some(Err(missing)), None, None, None];
         let snap = merge_results(&results);
         assert_eq!(
             snap.pending,
-            vec!["claude".to_string(), "cursor".to_string()]
+            vec![
+                "claude".to_string(),
+                "cursor".to_string(),
+                "opencode".to_string(),
+                "agy".to_string()
+            ]
         );
         assert_eq!(snap.providers.len(), 1);
         assert_eq!(snap.providers[0].status, ProviderStatus::NotSetUp);
@@ -540,14 +565,11 @@ mod partial_tests {
     #[test]
     fn a_complete_snapshot_has_nothing_pending() {
         let err = ProviderError::Missing("not here".into());
-        let results: [Option<Collected>; 3] = [
-            Some(Err(err.clone())),
-            Some(Err(err.clone())),
-            Some(Err(err)),
-        ];
+        let results: [Option<Collected>; PROVIDER_COUNT] =
+            std::array::from_fn(|_| Some(Err(err.clone())));
         let snap = merge_results(&results);
         assert!(snap.pending.is_empty());
-        assert_eq!(snap.providers.len(), 3);
+        assert_eq!(snap.providers.len(), PROVIDER_COUNT);
         assert!(snap
             .account
             .plan_mode_note
