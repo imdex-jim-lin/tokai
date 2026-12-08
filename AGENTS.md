@@ -25,6 +25,7 @@ src-tauri/src/providers/
     claude.rs          #   Claude Code transcripts, deduped by message id + request id
     codex.rs           #   Codex session logs, deltas of running totals
     cursor.rs          #   Cursor dashboard usage events
+    sessions.rs        #   get_active_sessions: bounded head/tail reads of recent transcripts, one row per source in SOURCES
 ```
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.

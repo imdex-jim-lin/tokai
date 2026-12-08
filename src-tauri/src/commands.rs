@@ -85,6 +85,15 @@ pub async fn get_usage_history(days: u32) -> Result<providers::history::UsageHis
         .map_err(|e| format!("history read failed: {e}"))
 }
 
+/// Sessions with activity in the last half hour, read from the tail of each
+/// transcript (bounded reads; see `history::sessions`).
+#[tauri::command]
+pub async fn get_active_sessions() -> Result<providers::history::sessions::ActiveSessions, String> {
+    tauri::async_runtime::spawn_blocking(providers::history::sessions::collect)
+        .await
+        .map_err(|e| format!("session read failed: {e}"))
+}
+
 /// Collection makes several network calls (seconds). Run it off the main
 /// thread so the panel keeps painting and handling window events meanwhile.
 /// While it runs, each provider that answers is sent as a `usage-partial`

@@ -1,9 +1,11 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import SettingsPane from "../settings/SettingsPane";
 import SourcesPane from "./SourcesPane";
+import LiveView from "./LiveView";
 import { ChartIcon, ModelMark, RefreshIcon } from "../../components/icons";
 import { dragFromBar } from "../../lib/windowMode";
 import { usageTone } from "../../lib/usageTone";
+import { projectLimit, runOutText } from "../../lib/burn";
 import { staleLabel } from "../../lib/usageRows";
 import {
   SOURCE_ORDER,
@@ -25,6 +27,7 @@ import type { Appearance } from "../../lib/theme";
 import type {
   AnalyticsSection,
   AnalyticsTab,
+  HourBucket,
   ProviderUsage,
   ResetGrant,
   SourceId,
@@ -74,7 +77,9 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
   // Browser preview only: `?section=models` or `?section=limits` opens that view.
   const previewSection = new URLSearchParams(window.location.search).get("section");
   const [section, setSection] = createSignal<AnalyticsSection>(
-    previewSection === "models" || previewSection === "limits" ? previewSection : "usage",
+    previewSection === "live" || previewSection === "models" || previewSection === "limits"
+      ? previewSection
+      : "usage",
   );
   const [range, setRange] = createSignal<RangeKey>("7d");
   // Open on the last read (this session's or a saved one) while a fresh read runs.
@@ -189,6 +194,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
               each={
                 [
                   ["usage", "Usage"],
+                  ["live", "Live"],
                   ["models", "Models"],
                   ["limits", "Limits"],
                 ] as [AnalyticsSection, string][]
@@ -242,7 +248,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                   <RefreshIcon />
                   {syncing() ? "Syncing" : "Sync"}
                 </button>
-                <Show when={section() !== "limits"}>
+                <Show when={section() !== "limits" && section() !== "live"}>
                   <div class="range" role="group" aria-label="Range">
                     <For each={RANGES}>
                       {(item) => (
@@ -334,11 +340,19 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                   <div class="stack">
                     <section class="card">
                       <h2 class="card__title">Limits now</h2>
-                      <LimitsList providers={providers()} />
+                      <LimitsList providers={providers()} buckets={history()?.buckets} />
                     </section>
                   </div>
                 </div>
               </div>
+            </Show>
+
+            <Show when={section() === "live"}>
+              <LiveView
+                providers={providers()}
+                buckets={history()?.buckets ?? []}
+                now={now()}
+              />
             </Show>
 
             <Show when={section() === "models"}>
@@ -353,7 +367,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                 <For each={providers()}>
                   {(provider) => (
                     <section class="card">
-                      <LimitsList providers={[provider]} />
+                      <LimitsList providers={[provider]} buckets={history()?.buckets} />
                     </section>
                   )}
                 </For>
@@ -683,7 +697,7 @@ function until(unixSecs: number): string {
 }
 
 /** Live limits per provider: a meter per limit with an even-pace tick, resets as expiry bars, values last. */
-function LimitsList(props: { providers: ProviderUsage[] }) {
+function LimitsList(props: { providers: ProviderUsage[]; buckets?: HourBucket[] }) {
   return (
     <div class="limits">
       <For each={props.providers}>
@@ -702,7 +716,17 @@ function LimitsList(props: { providers: ProviderUsage[] }) {
             <Show when={provider.status === "error" || (!provider.limits.length && !(provider.info ?? []).length)}>
               <p class="limits__note">{provider.note}</p>
             </Show>
-            <For each={provider.limits}>{(limit) => <LimitMeter limit={limit} />}</For>
+            <For each={provider.limits}>
+              {(limit) => (
+                <LimitMeter
+                  limit={limit}
+                  runOut={runOutText(
+                    projectLimit(provider, limit, props.buckets ?? [], Date.now() / 1000),
+                    Date.now() / 1000,
+                  )}
+                />
+              )}
+            </For>
             <For each={provider.resets ?? []}>{(grant) => <ResetMeter grant={grant} />}</For>
             <For each={(provider.info ?? []).filter((row) => !(provider.resets?.length && row.label === "Limit resets"))}>
               {(row) => (
@@ -722,7 +746,7 @@ function LimitsList(props: { providers: ProviderUsage[] }) {
   );
 }
 
-function LimitMeter(props: { limit: UsageLimit }) {
+function LimitMeter(props: { limit: UsageLimit; runOut: string | null }) {
   const p = () => pace(props.limit);
   const reset = () =>
     props.limit.resetsIn && !["n/a", "unknown"].includes(props.limit.resetsIn)
@@ -759,6 +783,9 @@ function LimitMeter(props: { limit: UsageLimit }) {
           )}
         </Show>
       </div>
+      <Show when={p()?.ahead && props.runOut}>
+        {(text) => <div class="limit__runout">{text()}</div>}
+      </Show>
     </div>
   );
 }

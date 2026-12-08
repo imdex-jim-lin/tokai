@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::providers::timefmt::now_unix_ms;
 
+pub mod sessions;
+
 /// The widest range the UI asks for (30 days), plus a day of slack for time zones.
 pub const MAX_DAYS: u32 = 31;
 

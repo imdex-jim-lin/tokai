@@ -52,7 +52,7 @@ struct Usage {
 
 /// Where Claude Code keeps transcripts: `CLAUDE_CONFIG_DIR`, `~/.claude`, and
 /// the XDG-style `~/.config/claude` newer versions use.
-fn roots() -> Vec<PathBuf> {
+pub(super) fn roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
         roots.push(PathBuf::from(dir).join("projects"));
@@ -126,7 +126,7 @@ pub fn read(since: i64, _now: i64) -> SourceRead {
 }
 
 /// (dedup hash, unix seconds, model, tokens) for one assistant reply.
-fn parse(raw: &[u8], since: i64) -> Option<(Option<u64>, i64, String, Tokens)> {
+pub(super) fn parse(raw: &[u8], since: i64) -> Option<(Option<u64>, i64, String, Tokens)> {
     let line: Line = serde_json::from_slice(raw).ok()?;
     let message = line.message?;
     let usage = message.usage?;

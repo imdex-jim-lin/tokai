@@ -17,9 +17,12 @@ export function sampleHistory(): UsageHistory {
   for (let t = start - (start % 3600); t <= now; t += 3600) {
     const d = new Date(t * 1000);
     const working = d.getHours() >= 9 && d.getHours() <= 19 && d.getDay() % 6 !== 0;
-    if (!working) continue;
+    // Work hours, plus a lighter last few hours so the live views always have a recent rate.
+    const recent = t >= now - 6 * 3600;
+    if (!working && !recent) continue;
+    const quiet = recent ? 0.15 : 1;
     for (const [i, [source, model, base]] of models.entries()) {
-      const wave = 0.5 + 0.5 * Math.sin(t / 50_000 + i);
+      const wave = (0.5 + 0.5 * Math.sin(t / 50_000 + i)) * quiet;
       buckets.push({
         source,
         model,
