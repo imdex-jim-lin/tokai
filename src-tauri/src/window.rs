@@ -239,9 +239,12 @@ pub fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     let scale = window.scale_factor().unwrap_or(1.0);
     match show_route(in_analytics(), current_h, scale) {
         ShowRoute::Analytics => {
-            // Same size, layer and place as when it was hidden.
+            // Same size, layer and place as when it was hidden. The window
+            // manager can map it back on top, so set the layer again after.
             let _ = window.set_skip_taskbar(false);
+            let _ = window.set_resizable(true);
             present_window(&window);
+            let _ = window.set_always_on_top(false);
             eprintln!("[tokai] show_panel -> analytics");
             return Ok(());
         }
