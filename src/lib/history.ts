@@ -9,13 +9,55 @@ export const HISTORY_DAYS = 30;
 /**
  * Measured token history from the tools' own records. The first read scans
  * the local logs once (it can take a while); later reads only add new lines.
+ * Each result is kept (see `cachedHistory`) so Analytics opens on it.
  */
 export async function getUsageHistory(days = HISTORY_DAYS): Promise<UsageHistory> {
   if (!isTauri()) {
     const { sampleHistory } = await import("../mocks/history");
     return sampleHistory();
   }
-  return invoke<UsageHistory>("get_usage_history", { days });
+  const history = await invoke<UsageHistory>("get_usage_history", { days });
+  rememberHistory(history);
+  return history;
+}
+
+const CACHE_KEY = "tokai.history.v1";
+let lastHistory: UsageHistory | null = null;
+
+/**
+ * The last history read, from this session or a previous one: Analytics shows
+ * it while a fresh read runs. It is Tokai's copy of the last answer, not a
+ * record of its own; the tools' logs stay the source.
+ */
+export function cachedHistory(): UsageHistory | null {
+  if (lastHistory) return lastHistory;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null") as UsageHistory | null;
+    if (parsed && Array.isArray(parsed.buckets) && typeof parsed.readAt === "number") {
+      lastHistory = { ...parsed, sources: Array.isArray(parsed.sources) ? parsed.sources : [] };
+    }
+  } catch {
+    // A damaged or missing copy only means Analytics waits for the read.
+  }
+  return lastHistory;
+}
+
+function rememberHistory(history: UsageHistory) {
+  lastHistory = history;
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(history));
+  } catch {
+    // Storage full or blocked: the in-memory copy still covers this session.
+  }
+}
+
+/** How old a read is: "just now", "12m ago", "3h ago", "2d ago". */
+export function ageText(readAt: number, nowMs = Date.now()): string {
+  const age = Math.max(0, Math.floor(nowMs / 1000) - readAt);
+  if (age < 60) return "just now";
+  if (age < 3600) return `${Math.floor(age / 60)}m ago`;
+  if (age < 86_400) return `${Math.floor(age / 3600)}h ago`;
+  return `${Math.floor(age / 86_400)}d ago`;
 }
 
 export type RangeKey = "today" | "7d" | "30d";

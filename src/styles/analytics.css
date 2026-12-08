@@ -1174,3 +1174,68 @@
   width: auto;
   min-width: 96px;
 }
+
+/* ---- Sync: last update, loading state and the Sync button ---- */
+.analytics__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.sync-status {
+  color: var(--tokai-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.sync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--tokai-border-soft);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--tokai-fg);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.sync-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+.sync-btn:focus-visible {
+  outline: 2px solid var(--tokai-accent);
+  outline-offset: 1px;
+}
+.sync-btn:disabled {
+  cursor: default;
+  color: var(--tokai-muted);
+}
+.sync-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.sync-btn.is-syncing svg,
+.analytics__spinner {
+  animation: tokai-spin 0.8s linear infinite;
+}
+.analytics__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.analytics__spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--tokai-border-soft);
+  border-top-color: var(--tokai-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sync-btn.is-syncing svg,
+  .analytics__spinner {
+    animation: none;
+  }
+}

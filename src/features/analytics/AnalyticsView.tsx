@@ -1,12 +1,14 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import SettingsPane from "../settings/SettingsPane";
 import SourcesPane from "./SourcesPane";
-import { ChartIcon, ModelMark } from "../../components/icons";
+import { ChartIcon, ModelMark, RefreshIcon } from "../../components/icons";
 import { usageTone } from "../../lib/usageTone";
 import { staleLabel } from "../../lib/usageRows";
 import {
   SOURCE_ORDER,
+  ageText,
   byModel,
+  cachedHistory,
   columns,
   compact,
   getUsageHistory,
@@ -74,9 +76,17 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
     previewSection === "models" || previewSection === "limits" ? previewSection : "usage",
   );
   const [range, setRange] = createSignal<RangeKey>("7d");
-  const [history, setHistory] = createSignal<UsageHistory | null>(null);
+  // Open on the last read (this session's or a saved one) while a fresh read runs.
+  const [history, setHistory] = createSignal<UsageHistory | null>(cachedHistory());
   const [reading, setReading] = createSignal(false);
   const [historyError, setHistoryError] = createSignal<string | null>(null);
+  const [now, setNow] = createSignal(Date.now());
+  const syncing = () => reading() || props.refreshing;
+
+  /** Re-read limits and token history now. */
+  function syncNow() {
+    void Promise.all([props.onRefresh(), loadHistory()]);
+  }
 
   async function loadHistory() {
     if (reading()) return;
@@ -88,13 +98,19 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
       setHistoryError(String(err));
     } finally {
       setReading(false);
+      setNow(Date.now());
     }
   }
 
   onMount(() => {
     void loadHistory();
     const timer = window.setInterval(() => void loadHistory(), HISTORY_REFRESH_MS);
-    onCleanup(() => window.clearInterval(timer));
+    // Keeps "Updated 3m ago" current.
+    const clock = window.setInterval(() => setNow(Date.now()), 30_000);
+    onCleanup(() => {
+      window.clearInterval(timer);
+      window.clearInterval(clock);
+    });
   });
 
   const slice = createMemo(() => inRange(history()?.buckets ?? [], range(), source()));
@@ -199,34 +215,70 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                   Limits are live from each provider. Tokens are measured from the tools' own records.
                 </p>
               </div>
-              <Show when={section() !== "limits"}>
-                <div class="range" role="group" aria-label="Range">
-                  <For each={RANGES}>
-                    {(item) => (
-                      <button
-                        class={`range__btn${range() === item.id ? " is-active" : ""}`}
-                        type="button"
-                        aria-pressed={range() === item.id}
-                        onClick={() => setRange(item.id)}
-                      >
-                        {item.label}
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </Show>
+              <div class="analytics__actions">
+                <Show when={section() !== "limits" && history()}>
+                  {(shown) => (
+                    <span
+                      class="sync-status"
+                      role="status"
+                      title={historyError() ? `Last sync failed: ${historyError()}` : undefined}
+                    >
+                      {reading()
+                        ? `Loading analytics. Last update ${ageText(shown().readAt, now())}.`
+                        : historyError()
+                          ? `Sync failed. Last update ${ageText(shown().readAt, now())}.`
+                          : `Updated ${ageText(shown().readAt, now())}`}
+                    </span>
+                  )}
+                </Show>
+                <button
+                  class={`sync-btn${syncing() ? " is-syncing" : ""}`}
+                  type="button"
+                  disabled={syncing()}
+                  onClick={syncNow}
+                  title="Read limits and token history again now"
+                >
+                  <RefreshIcon />
+                  {syncing() ? "Syncing" : "Sync"}
+                </button>
+                <Show when={section() !== "limits"}>
+                  <div class="range" role="group" aria-label="Range">
+                    <For each={RANGES}>
+                      {(item) => (
+                        <button
+                          class={`range__btn${range() === item.id ? " is-active" : ""}`}
+                          type="button"
+                          aria-pressed={range() === item.id}
+                          onClick={() => setRange(item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
+              </div>
             </div>
 
             <Show when={!history() && section() !== "limits"}>
-              <p class="analytics__status">
-                {historyError()
-                  ? `Could not read usage history. ${historyError()}`
-                  : "Reading local logs. The first read scans every recent session once and can take a minute."}
+              <p class="analytics__status" role="status">
+                <Show
+                  when={historyError()}
+                  fallback={
+                    <>
+                      <span class="analytics__spinner" aria-hidden="true" />
+                      Loading analytics. The first read scans every recent session once and can take a
+                      minute.
+                    </>
+                  }
+                >
+                  Could not read usage history. {historyError()}
+                </Show>
               </p>
             </Show>
 
             <Show when={section() === "usage"}>
-              <div class={`analytics__content${reading() && history() ? " is-refreshing" : ""}`}>
+              <div class={`analytics__content${reading() || !history() ? " is-refreshing" : ""}`}>
                 <div class="stat-grid">
                   <StatTile
                     label={`Tokens, ${rangeText()}`}
@@ -289,7 +341,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
             </Show>
 
             <Show when={section() === "models"}>
-              <section class={`card${reading() && history() ? " is-refreshing" : ""}`}>
+              <section class={`card${reading() || !history() ? " is-refreshing" : ""}`}>
                 <h2 class="card__title">Models, {rangeText()}</h2>
                 <ModelsTable rows={models()} total={totals().tokens} />
               </section>
