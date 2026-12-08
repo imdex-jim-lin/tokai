@@ -514,6 +514,7 @@ mod read_only_tests {
             include_str!("claude/account.rs"),
             include_str!("codex/mod.rs"),
             include_str!("cursor/mod.rs"),
+            include_str!("cursor/safe_storage.rs"),
             include_str!("opencode/mod.rs"),
             include_str!("agy/mod.rs"),
         ];

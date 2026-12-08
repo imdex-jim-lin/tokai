@@ -21,6 +21,7 @@ src-tauri/src/providers/
   codex/mod.rs         # live GET chatgpt.com/backend-api/wham/usage, session-log fallback
   codex/map.rs         # 5-hour / weekly windows, credits, ChatGPT plan -> account type
   cursor/              # local state.vscdb session + GetCurrentPeriodUsage; Stripe view + credit grants for credits and plan status
+    safe_storage.rs    #   token encrypted at rest (cursor-safe-storage:v1): AES-256-GCM, key from Local State via DPAPI, Windows only, read-only
   opencode/            # OpenCode Go meters: auth.json key -> opencode.ai/zen/go/v1/usage
   agy/                 # Antigravity: agy -p /usage (no model call), cached 5 minutes
   meter.rs             # shared bundle for plans that report only percent meters
