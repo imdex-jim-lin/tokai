@@ -10,7 +10,16 @@ import {
   type Appearance,
 } from "./lib/theme";
 import type { AppView, UsageSnapshot } from "./lib/types";
-import { emptySnapshot, getUsageSnapshot, isBrowserPreview } from "./lib/usage";
+import {
+  checkingSnapshot,
+  emptySnapshot,
+  getUsageSnapshot,
+  isBrowserPreview,
+  isPreviewFirstRun,
+  onUsagePartial,
+  saveSnapshot,
+  savedSnapshot,
+} from "./lib/usage";
 import {
   enterAnalyticsMode,
   quitApp,
@@ -49,7 +58,16 @@ export default function App() {
       ? "analytics"
       : "panel",
   );
-  const [snapshot, setSnapshot] = createSignal<UsageSnapshot>(emptySnapshot("Loading usage…"));
+  // A first launch has no saved snapshot: it shows every tool being checked and
+  // fills in each as it answers. Later launches open on the saved figures.
+  const saved = isPreviewFirstRun ? null : savedSnapshot();
+  const firstRun = !saved;
+  const [snapshot, setSnapshot] = createSignal<UsageSnapshot>(
+    saved ? saved.snapshot : checkingSnapshot(),
+  );
+  /** When the shown figures were saved, while they are a previous launch's. */
+  const [savedAt, setSavedAt] = createSignal<number | null>(saved?.savedAt ?? null);
+  const [refreshFailed, setRefreshFailed] = createSignal(false);
   let haveLiveSnapshot = false;
   const [refreshing, setRefreshing] = createSignal(false);
   const [refreshMs, setRefreshMs] = createSignal(readRefreshInterval());
@@ -65,12 +83,17 @@ export default function App() {
       if (!refreshCancelled) {
         setSnapshot(next);
         haveLiveSnapshot = true;
+        setSavedAt(null);
+        setRefreshFailed(false);
+        saveSnapshot(next);
       }
     } catch (err) {
       console.error("[tokai] usage refresh failed", err);
-      // Keep the last real snapshot; only replace the loading state.
+      // Keep the last real snapshot (this launch's or a saved one); only
+      // replace the loading state.
       if (!refreshCancelled && !haveLiveSnapshot) {
-        setSnapshot(emptySnapshot(`Could not load usage. ${String(err)}`));
+        if (savedAt() !== null) setRefreshFailed(true);
+        else setSnapshot(emptySnapshot(`Could not load usage. ${String(err)}`));
       }
     } finally {
       refreshInFlight = false;
@@ -84,9 +107,14 @@ export default function App() {
     void showPanel();
 
     refreshCancelled = false;
+    // Tool by tool, only while a first launch is still filling in.
+    const stopPartials = onUsagePartial((partial) => {
+      if (firstRun && !haveLiveSnapshot && !refreshCancelled) setSnapshot(partial);
+    });
     void refreshSnapshot();
     onCleanup(() => {
       refreshCancelled = true;
+      stopPartials();
     });
   });
 
@@ -132,6 +160,9 @@ export default function App() {
       fallback={
         <QuickPanel
           snapshot={snapshot()}
+          firstRun={firstRun}
+          savedAt={savedAt()}
+          refreshFailed={refreshFailed()}
           refreshing={refreshing()}
           refreshMs={refreshMs()}
           refreshOptions={REFRESH_OPTIONS}

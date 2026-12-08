@@ -904,32 +904,6 @@
   opacity: 0.45;
 }
 
-.usage-cards__missing {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 2px 4px 0;
-  color: var(--tokai-muted);
-  font-size: 11.5px;
-}
-
-.usage-cards__missing-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--tokai-fg);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.usage-cards__missing-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .usage-card__note--error {
   color: var(--tokai-warn);
 }
@@ -991,4 +965,88 @@
 .usage-welcome__step {
   color: var(--tokai-muted);
   font-size: 11.5px;
+}
+
+/* ---- First launch and saved figures ---- */
+.usage-cards__status {
+  margin: 0 0 10px;
+  padding: 0 4px;
+  color: var(--tokai-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* A previous launch's figures, shown until the refresh lands. */
+.usage-card.is-saved .usage-card__body {
+  opacity: 0.72;
+}
+
+.usage-card__checking {
+  gap: 10px;
+}
+
+.usage-card__checking-label {
+  color: var(--tokai-muted);
+  font-size: 12px;
+}
+
+.usage-skel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 34px;
+  gap: 10px;
+  align-items: center;
+}
+
+.usage-skel i {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--tokai-border);
+  animation: tokai-pulse 1.4s ease-in-out infinite;
+}
+
+.usage-skel i:nth-child(2) {
+  height: 6px;
+  animation-delay: 0.15s;
+}
+
+.usage-skel i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.usage-skel + .usage-skel i {
+  animation-delay: 0.2s;
+}
+
+@keyframes tokai-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+/* On a first launch each card settles in as its tool answers. */
+.usage-card__body--reveal {
+  animation: tokai-reveal 0.4s ease-out both;
+}
+
+@keyframes tokai-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-skel i,
+  .usage-card__body--reveal {
+    animation: none;
+  }
 }

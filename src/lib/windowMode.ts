@@ -57,6 +57,32 @@ export async function setPanelShape(rect: {
   await call("set_panel_shape", rect);
 }
 
+/**
+ * Mouse-down handler for a bar that moves the window (the panel header, the
+ * Analytics top bar). The drag starts only once the pointer moves: a plain
+ * click must not start a window-manager move, which can take focus away and
+ * fold an unpinned panel. Controls inside the bar keep their clicks.
+ */
+export function dragFromBar(e: MouseEvent): void {
+  const target = e.target as HTMLElement;
+  if (target.closest("button, a, input, textarea, select, [data-no-drag]")) return;
+  if (e.button !== 0) return;
+  const startX = e.screenX;
+  const startY = e.screenY;
+  const stop = () => {
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", stop);
+  };
+  const onMove = (move: MouseEvent) => {
+    if ((move.buttons & 1) === 0) return stop();
+    if (Math.hypot(move.screenX - startX, move.screenY - startY) < 4) return;
+    stop();
+    void startWindowDrag();
+  };
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", stop);
+}
+
 /** Start a native window drag from the panel surface. */
 export async function startWindowDrag(): Promise<void> {
   try {

@@ -2,6 +2,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-j
 import SettingsPane from "../settings/SettingsPane";
 import SourcesPane from "./SourcesPane";
 import { ChartIcon, ModelMark, RefreshIcon } from "../../components/icons";
+import { dragFromBar } from "../../lib/windowMode";
 import { usageTone } from "../../lib/usageTone";
 import { staleLabel } from "../../lib/usageRows";
 import {
@@ -137,7 +138,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
 
   return (
     <div class="analytics">
-      <header class="analytics__topbar">
+      <header class="analytics__topbar" onMouseDown={dragFromBar}>
         <div class="analytics__brand">
           <span class="analytics__brand-mark">
             <ChartIcon />

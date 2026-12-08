@@ -39,7 +39,7 @@ pub struct ProviderBundle {
     pub updated_at: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum ProviderError {
     Io(String),
     Parse(String),
@@ -60,103 +60,116 @@ pub trait UsageProvider: Send + Sync {
 }
 
 /// Collect from every registered adapter and merge into one snapshot.
-pub fn collect_usage_snapshot() -> UsageSnapshot {
+type Collected = Result<ProviderBundle, ProviderError>;
+
+/// A provider as the panel orders it.
+struct ProviderDef {
+    source: &'static str,
+    name: &'static str,
+    symbol: &'static str,
+    collect: fn() -> Collected,
+}
+
+const PROVIDERS: [ProviderDef; 3] = [
+    ProviderDef {
+        source: "claude",
+        name: "Claude Code",
+        symbol: "*",
+        collect: claude::collect_claude,
+    },
+    ProviderDef {
+        source: "codex",
+        name: "Codex",
+        symbol: "Cx",
+        collect: codex::collect_codex,
+    },
+    ProviderDef {
+        source: "cursor",
+        name: "Cursor",
+        symbol: "Cu",
+        collect: cursor::collect_cursor,
+    },
+];
+
+/// Collects every provider side by side, so the slowest one sets the refresh
+/// time, not the sum. Each time one answers while others are still working,
+/// `on_partial` gets the snapshot so far, with the rest listed in `pending`:
+/// a first launch fills in tool by tool.
+pub fn collect_usage_snapshot_with(on_partial: impl Fn(&UsageSnapshot)) -> UsageSnapshot {
+    let mut results: [Option<Collected>; 3] = [None, None, None];
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Collected)>();
+    std::thread::scope(|scope| {
+        for (index, def) in PROVIDERS.iter().enumerate() {
+            let (source, collect) = (def.source, def.collect);
+            let tx = tx.clone();
+            scope.spawn(move || {
+                let result = std::panic::catch_unwind(collect).unwrap_or_else(|_| {
+                    Err(ProviderError::Io(format!("{source} collector panicked")))
+                });
+                let _ = tx.send((index, result));
+            });
+        }
+        drop(tx);
+        for (index, result) in rx {
+            log_result(PROVIDERS[index].source, &result);
+            results[index] = Some(result);
+            if results.iter().any(Option::is_none) {
+                on_partial(&merge_results(&results));
+            }
+        }
+    });
+    merge_results(&results)
+}
+
+fn log_result(source: &str, result: &Collected) {
+    match result {
+        Ok(bundle) => eprintln!(
+            "[tokai] provider {source} ok plan={:?} type={:?} limits={} models={} confidence={:?}",
+            bundle.provider.plan,
+            bundle.provider.account_type,
+            bundle.provider.limits.len(),
+            bundle.models.len(),
+            bundle.confidence
+        ),
+        Err(err) => eprintln!("[tokai] provider {source} failed: {err}"),
+    }
+}
+
+/// One snapshot from the providers that have answered; the others are `pending`.
+fn merge_results(results: &[Option<Collected>; 3]) -> UsageSnapshot {
     let mut bundles = Vec::new();
     let mut notes = Vec::new();
+    let mut pending = Vec::new();
     let mut worst = Confidence::High;
     let mut updated_at: Option<String> = None;
     let mut claude_error: Option<String> = None;
 
-    // Providers are independent; collect them side by side so the slowest one
-    // sets the refresh time, not the sum of all three.
-    let (claude_result, codex_result, cursor_result) = std::thread::scope(|scope| {
-        let claude = scope.spawn(claude::collect_claude);
-        let codex = scope.spawn(codex::collect_codex);
-        let cursor = scope.spawn(cursor::collect_cursor);
-        let panicked = |name: &str| Err(ProviderError::Io(format!("{name} collector panicked")));
-        (
-            claude.join().unwrap_or_else(|_| panicked("claude")),
-            codex.join().unwrap_or_else(|_| panicked("codex")),
-            cursor.join().unwrap_or_else(|_| panicked("cursor")),
-        )
-    });
-
-    match claude_result {
-        Ok(bundle) => {
-            eprintln!(
-                "[tokai] provider {} ok tier={:?} mode={:?} session={:?} weekly={:?} models={}",
-                bundle.provider.id,
-                bundle.account.tier,
-                bundle.account.plan_mode,
-                bundle.session_used_percent,
-                bundle.weekly_used_percent,
-                bundle.models.len()
-            );
-            worst = worse_confidence(worst, bundle.confidence.clone());
-            if bundle.updated_at.is_some() {
-                updated_at = bundle.updated_at.clone();
+    for (def, result) in PROVIDERS.iter().zip(results) {
+        let source = def.source;
+        match result {
+            None => pending.push(source.to_string()),
+            Some(Ok(bundle)) => {
+                worst = worse_confidence(worst, bundle.confidence.clone());
+                // Claude's time wins; otherwise the first provider that has one.
+                if updated_at.is_none() && bundle.updated_at.is_some() {
+                    updated_at = bundle.updated_at.clone();
+                }
+                notes.push(bundle.note.clone());
+                bundles.push(bundle.clone());
             }
-            notes.push(bundle.note.clone());
-            bundles.push(bundle);
-        }
-        Err(err) => {
-            eprintln!("[tokai] provider claude failed: {err}");
-            notes.push(format!("claude unavailable ({err})"));
-            claude_error = Some(err.to_string());
-            worst = worse_for(worst, &err);
-            bundles.push(unavailable_bundle("claude", "Claude Code", "*", &err));
-        }
-    }
-
-    match codex_result {
-        Ok(bundle) => {
-            eprintln!(
-                "[tokai] provider {} ok plan={} type={} limits={} confidence={:?}",
-                bundle.provider.id,
-                bundle.provider.plan,
-                bundle.provider.account_type,
-                bundle.provider.limits.len(),
-                bundle.confidence
-            );
-            worst = worse_confidence(worst, bundle.confidence.clone());
-            if updated_at.is_none() && bundle.updated_at.is_some() {
-                updated_at = bundle.updated_at.clone();
+            Some(Err(err)) => {
+                notes.push(format!("{source} unavailable ({err})"));
+                if source == "claude" {
+                    claude_error = Some(err.to_string());
+                }
+                worst = worse_for(worst, err);
+                bundles.push(unavailable_bundle(source, def.name, def.symbol, err));
             }
-            notes.push(bundle.note.clone());
-            bundles.push(bundle);
-        }
-        Err(err) => {
-            eprintln!("[tokai] provider codex failed: {err}");
-            notes.push(format!("codex unavailable ({err})"));
-            worst = worse_for(worst, &err);
-            bundles.push(unavailable_bundle("codex", "Codex", "Cx", &err));
-        }
-    }
-
-    match cursor_result {
-        Ok(bundle) => {
-            eprintln!(
-                "[tokai] provider {} ok plan={} limits={}",
-                bundle.provider.id,
-                bundle.provider.plan,
-                bundle.provider.limits.len()
-            );
-            worst = worse_confidence(worst, bundle.confidence.clone());
-            if updated_at.is_none() && bundle.updated_at.is_some() {
-                updated_at = bundle.updated_at.clone();
-            }
-            notes.push(bundle.note.clone());
-            bundles.push(bundle);
-        }
-        Err(err) => {
-            eprintln!("[tokai] provider cursor failed: {err}");
-            notes.push(format!("cursor unavailable ({err})"));
-            worst = worse_for(worst, &err);
-            bundles.push(unavailable_bundle("cursor", "Cursor", "Cu", &err));
         }
     }
 
     let mut snapshot = merge_bundles(bundles, notes, worst, updated_at);
+    snapshot.pending = pending;
     if let Some(err) = claude_error {
         snapshot.account.plan_mode_note = format!("Claude usage is not available. {err}");
     }
@@ -384,6 +397,7 @@ fn merge_bundles(
         };
 
     UsageSnapshot {
+        pending: Vec::new(),
         updated_at: updated_at.unwrap_or_else(chrono_now_iso),
         account,
         kpis: PanelKpis {
@@ -507,13 +521,48 @@ mod status_tests {
 }
 
 #[cfg(test)]
+mod partial_tests {
+    use super::*;
+
+    #[test]
+    fn a_partial_snapshot_lists_the_providers_still_working() {
+        let missing = ProviderError::Missing("Install Codex, then run codex login.".into());
+        let results: [Option<Collected>; 3] = [None, Some(Err(missing)), None];
+        let snap = merge_results(&results);
+        assert_eq!(
+            snap.pending,
+            vec!["claude".to_string(), "cursor".to_string()]
+        );
+        assert_eq!(snap.providers.len(), 1);
+        assert_eq!(snap.providers[0].status, ProviderStatus::NotSetUp);
+    }
+
+    #[test]
+    fn a_complete_snapshot_has_nothing_pending() {
+        let err = ProviderError::Missing("not here".into());
+        let results: [Option<Collected>; 3] = [
+            Some(Err(err.clone())),
+            Some(Err(err.clone())),
+            Some(Err(err)),
+        ];
+        let snap = merge_results(&results);
+        assert!(snap.pending.is_empty());
+        assert_eq!(snap.providers.len(), 3);
+        assert!(snap
+            .account
+            .plan_mode_note
+            .starts_with("Claude usage is not available."));
+    }
+}
+
+#[cfg(test)]
 mod snapshot_ipc_tests {
     #[test]
     fn live_snapshot_serializes_for_ipc() {
         if !crate::providers::live_tests_enabled() {
             return;
         }
-        let snap = super::collect_usage_snapshot();
+        let snap = super::collect_usage_snapshot_with(|_| {});
         let json = serde_json::to_string(&snap).expect("snapshot serializes");
         eprintln!(
             "snapshot json bytes={} providers={}",

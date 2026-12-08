@@ -145,6 +145,8 @@ export type HeatDay = {
 };
 
 export type UsageSnapshot = {
+  /** Providers still being collected (a partial snapshot during a refresh). */
+  pending?: string[];
   updatedAt: string;
   account: AccountInfo;
   kpis: PanelKpis;

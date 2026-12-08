@@ -100,52 +100,42 @@ fn position_center_monitor(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Re-applies a placement a few times while the window manager settles. A
+/// user drag (`cancel_panel_snap`) or a newer placement stops it, so a moved
+/// panel or Analytics window stays where the user put it.
 fn schedule_reposition(window: WebviewWindow, kind: &'static str) {
-    let gen = if kind == "panel" {
-        CANCEL_PANEL_SNAP.store(false, Ordering::SeqCst);
-        PANEL_SNAP_GEN.fetch_add(1, Ordering::SeqCst) + 1
-    } else {
-        0
+    CANCEL_PANEL_SNAP.store(false, Ordering::SeqCst);
+    let gen = PANEL_SNAP_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let superseded = move || {
+        CANCEL_PANEL_SNAP.load(Ordering::SeqCst) || PANEL_SNAP_GEN.load(Ordering::SeqCst) != gen
     };
 
     std::thread::spawn(move || {
         for delay_ms in [80_u64, 200, 450] {
             std::thread::sleep(Duration::from_millis(delay_ms));
-            if kind == "panel" {
-                if CANCEL_PANEL_SNAP.load(Ordering::SeqCst) {
-                    eprintln!("[tokai] delayed panel position cancelled (user drag)");
-                    return;
-                }
-                if PANEL_SNAP_GEN.load(Ordering::SeqCst) != gen {
-                    return;
-                }
+            if superseded() {
+                eprintln!("[tokai] delayed {kind} position cancelled");
+                return;
             }
             let win = window.clone();
-            let label = kind;
-            let snap_gen = gen;
             let _ = window.run_on_main_thread(move || {
-                if label == "panel" {
-                    if CANCEL_PANEL_SNAP.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    if PANEL_SNAP_GEN.load(Ordering::SeqCst) != snap_gen {
-                        return;
-                    }
+                if superseded() {
+                    return;
                 }
-                let result = if label == "panel" {
+                let result = if kind == "panel" {
                     position_bottom_right(&win)
                 } else {
                     position_center_monitor(&win)
                 };
                 if let Err(err) = result {
-                    eprintln!("[tokai] delayed {label} position skipped: {err}");
+                    eprintln!("[tokai] delayed {kind} position skipped: {err}");
                 }
             });
         }
     });
 }
 
-/// Stop delayed bottom-right snaps; call when the user starts dragging the panel.
+/// Stop delayed placements; call when the user starts dragging the window.
 pub fn cancel_panel_snap() {
     CANCEL_PANEL_SNAP.store(true, Ordering::SeqCst);
 }

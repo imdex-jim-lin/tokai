@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { SourceId, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
-import { fitPanelHeight, setPanelPinned, setPanelShape, startWindowDrag } from "../lib/windowMode";
+import { dragFromBar, fitPanelHeight, setPanelPinned, setPanelShape } from "../lib/windowMode";
 import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
 import ProgressBar from "./ProgressBar";
 import UsageCards from "./UsageCards";
@@ -29,6 +29,12 @@ type QuickPanelProps = {
   onRefreshInterval: (ms: number) => void;
   onRefresh: () => void;
   onOpenAnalytics: () => void;
+  /** This launch is the first: All also shows the tools that were not found. */
+  firstRun: boolean;
+  /** Set while the figures shown are a previous launch's: when they were saved. */
+  savedAt: number | null;
+  /** The refresh after launch failed, so the saved figures stay. */
+  refreshFailed: boolean;
   onClose: () => void;
 };
 
@@ -122,6 +128,7 @@ export default function QuickPanel(props: QuickPanelProps) {
   /** A loaded snapshot with no figures for this provider because it is not set up. */
   const tabDisconnected = (id: SourceId) => {
     if (id === "all" || props.snapshot.providers.length === 0) return false;
+    if (props.snapshot.pending?.includes(id)) return false;
     const provider = providerFor(id);
     return !provider || provider.status === "not_set_up";
   };
@@ -453,32 +460,9 @@ export default function QuickPanel(props: QuickPanelProps) {
     });
   });
 
-  /** Drag the window from the header, but only once the pointer moves: a plain
-   *  click must not start a window-manager move, which can take focus away
-   *  and fold an unpinned panel. */
-  function onHeaderMouseDown(e: MouseEvent) {
-    const target = e.target as HTMLElement;
-    if (target.closest("button, a, input, textarea, select, [data-no-drag]")) return;
-    if (e.button !== 0) return;
-    const startX = e.screenX;
-    const startY = e.screenY;
-    const stop = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", stop);
-    };
-    const onMove = (move: MouseEvent) => {
-      if ((move.buttons & 1) === 0) return stop();
-      if (Math.hypot(move.screenX - startX, move.screenY - startY) < 4) return;
-      stop();
-      void startWindowDrag();
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", stop);
-  }
-
   return (
     <div class="panel" ref={panelEl}>
-      <header class="panel__header" onMouseDown={onHeaderMouseDown}>
+      <header class="panel__header" onMouseDown={dragFromBar}>
         <div class="panel__brand">
           <span class="panel__mark">
             <ChartIcon />
@@ -570,6 +554,9 @@ export default function QuickPanel(props: QuickPanelProps) {
             snapshot={props.snapshot}
             claudeIdentity={claudeIdentity()}
             claudeNote={props.snapshot.account.planModeNote}
+            firstRun={props.firstRun}
+            savedAt={props.savedAt}
+            refreshFailed={props.refreshFailed}
             onOpen={setSource}
           />
         }

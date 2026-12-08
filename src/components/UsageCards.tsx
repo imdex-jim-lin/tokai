@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { ProviderUsage, SourceId, UsageLimit, UsageSnapshot } from "../lib/types";
 import { usageTone } from "../lib/usageTone";
 import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
@@ -24,6 +24,8 @@ type Card = {
   status: "connected" | "not_set_up" | "error";
   /** Setup step or failure reason straight from the provider. */
   reason: string;
+  /** Still being collected: the card shows "Checking…". */
+  checking: boolean;
 };
 
 const ORDER: { source: ProviderSource; name: string }[] = [
@@ -71,11 +73,17 @@ export default function UsageCards(props: {
   snapshot: UsageSnapshot;
   claudeIdentity: CardIdentity;
   claudeNote: string;
+  /** First launch: tools that were not found keep a card, so the user sees what Tokai looks for. */
+  firstRun: boolean;
+  /** Set while the figures are a previous launch's: when they were saved. */
+  savedAt: number | null;
+  refreshFailed: boolean;
   onOpen: (source: ProviderSource) => void;
 }) {
-  const loading = () => props.snapshot.providers.length === 0;
+  const pending = () => props.snapshot.pending ?? [];
+  const loading = () => props.snapshot.providers.length === 0 && pending().length === 0;
 
-  const cards = (): Card[] =>
+  const cards = createMemo((): Card[] =>
     ORDER.map(({ source, name }) => {
       const provider = props.snapshot.providers.find((p) => p.source === source);
       const identity = source === "claude" ? props.claudeIdentity : providerIdentity(provider);
@@ -105,52 +113,85 @@ export default function UsageCards(props: {
         stale: staleLabel(provider?.fetchedAt),
         status,
         reason,
+        checking: pending().includes(source),
       };
-    });
+    }),
+  );
+  const cardFor = (source: ProviderSource) => cards().find((card) => card.source === source)!;
 
-  // Connected and failing providers get a card; ones that are not set up
-  // collapse into one line, so a single account is never buried.
-  const shownCards = () => cards().filter((card) => card.status !== "not_set_up");
-  const notConnected = () => cards().filter((card) => card.status === "not_set_up");
+  /** Tools that are set up, working or failing. */
+  const found = () => cards().filter((card) => !card.checking && card.status !== "not_set_up");
+  // Connected and failing tools get a card. A tool that is not set up shows
+  // only in its own tab, except on the first launch, which introduces all of
+  // them. Sources (not card objects) key the list, so a card's element
+  // survives refreshes and reveals itself once.
+  const visible = createMemo((): ProviderSource[] => {
+    if (!pending().length && !found().length) return [];
+    return cards()
+      .filter((card) => props.firstRun || card.checking || card.status !== "not_set_up")
+      .map((card) => card.source);
+  });
+
+  const statusLine = (): string | null => {
+    if (props.savedAt !== null) {
+      const age = figuresAge(props.savedAt);
+      return props.refreshFailed
+        ? `Couldn't refresh. Showing figures from ${age}.`
+        : `Showing figures from ${age}. Refreshing…`;
+    }
+    if (!props.firstRun) return null;
+    if (pending().length) {
+      return "Welcome. Tokai is looking for Claude Code, Codex and Cursor on this computer. It only reads what they already store.";
+    }
+    return `Found ${found().length} of ${ORDER.length} tools.`;
+  };
 
   return (
     <Show when={!loading()} fallback={<p class="panel__empty">{props.snapshot.account.planModeNote}</p>}>
-      <Show when={shownCards().length} fallback={<Welcome cards={cards()} onOpen={props.onOpen} />}>
+      <Show when={visible().length} fallback={<Welcome cards={cards()} onOpen={props.onOpen} />}>
+      <Show when={statusLine()}>
+        <p class="usage-cards__status" role="status">
+          {statusLine()}
+        </p>
+      </Show>
       <div class="usage-cards" data-no-drag>
-        <For each={shownCards()}>
-          {(card) => (
-            <section class="usage-card">
+        <For each={visible()}>
+          {(source) => {
+            const card = () => cardFor(source);
+            return (
+            <section class={`usage-card${props.savedAt !== null ? " is-saved" : ""}`}>
               <button
                 type="button"
                 class="usage-card__head"
-                title={`Open the ${card.name} tab`}
-                onClick={() => props.onOpen(card.source)}
+                title={`Open the ${card().name} tab`}
+                onClick={() => props.onOpen(card().source)}
               >
-                <span class="usage-card__name">{card.name}</span>
-                <ModelMark source={card.source} />
+                <span class="usage-card__name">{card().name}</span>
+                <ModelMark source={card().source} />
               </button>
-              <div class="usage-card__body">
-                <Show when={card.identity.type || card.identity.option || card.stale}>
+              <Show when={!card().checking} fallback={<CheckingBody name={TOOL_NAMES[source]} />}>
+              <div class={`usage-card__body${props.firstRun ? " usage-card__body--reveal" : ""}`}>
+                <Show when={card().identity.type || card().identity.option || card().stale}>
                   <div class="usage-card__account">
-                    <span class="usage-card__type">{card.identity.type}</span>
+                    <span class="usage-card__type">{card().identity.type}</span>
                     <span class="usage-card__account-end">
-                      <Show when={card.stale}>
+                      <Show when={card().stale}>
                         <span class="usage-stale" title="Live data could not be read; these are the last figures">
-                          {card.stale}
+                          {card().stale}
                         </span>
                       </Show>
-                      <Show when={card.identity.option}>
-                        <span class="usage-card__plan">{card.identity.option}</span>
+                      <Show when={card().identity.option}>
+                        <span class="usage-card__plan">{card().identity.option}</span>
                       </Show>
                     </span>
                   </div>
                 </Show>
-                <Show when={card.note}>
-                  <p class={`usage-card__note${card.status === "error" ? " usage-card__note--error" : ""}`}>
-                    {card.note}
+                <Show when={card().note}>
+                  <p class={`usage-card__note${card().status === "error" ? " usage-card__note--error" : ""}`}>
+                    {card().note}
                   </p>
                 </Show>
-                <For each={card.limits}>
+                <For each={card().limits}>
                   {(limit) => (
                     <div class="usage-line" title={limit.detail ?? undefined}>
                       <span class="usage-line__label">{limit.label}</span>
@@ -162,7 +203,7 @@ export default function UsageCards(props: {
                     </div>
                   )}
                 </For>
-                <Show when={card.api}>
+                <Show when={card().api}>
                   {(api) => (
                     <div class="usage-line" title={api().detail}>
                       <span class="usage-line__label">API</span>
@@ -175,10 +216,10 @@ export default function UsageCards(props: {
                     </div>
                   )}
                 </Show>
-                <Show when={card.info.length && (card.limits.length || card.api)}>
+                <Show when={card().info.length && (card().limits.length || card().api)}>
                   <div class="usage-card__divider" role="separator" />
                 </Show>
-                <For each={card.info}>
+                <For each={card().info}>
                   {(row) => (
                     <div class="usage-line usage-line--value">
                       <span class="usage-line__label">{row.label}</span>
@@ -187,34 +228,48 @@ export default function UsageCards(props: {
                   )}
                 </For>
               </div>
+              </Show>
             </section>
-          )}
+            );
+          }}
         </For>
-        <Show when={notConnected().length}>
-          <p class="usage-cards__missing">
-            <span>Not connected:</span>
-            <For each={notConnected()}>
-              {(card, index) => (
-                <>
-                  <Show when={index() > 0}>
-                    <span aria-hidden="true">·</span>
-                  </Show>
-                  <button
-                    type="button"
-                    class="usage-cards__missing-link"
-                    title={card.reason}
-                    onClick={() => props.onOpen(card.source)}
-                  >
-                    {card.name}
-                  </button>
-                </>
-              )}
-            </For>
-          </p>
-        </Show>
       </div>
       </Show>
     </Show>
+  );
+}
+
+const TOOL_NAMES: Record<ProviderSource, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+};
+
+/** "a moment ago", "12m ago", "3h ago", "2d ago". */
+function figuresAge(savedAt: number, nowMs = Date.now()): string {
+  const secs = Math.max(0, Math.floor((nowMs - savedAt) / 1000));
+  if (secs < 60) return "a moment ago";
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+  if (secs < 86_400) return `${Math.floor(secs / 3600)}h ago`;
+  return `${Math.floor(secs / 86_400)}d ago`;
+}
+
+/** A card whose tool has not answered yet. */
+function CheckingBody(props: { name: string }) {
+  return (
+    <div class="usage-card__body usage-card__checking" aria-busy="true">
+      <span class="usage-card__checking-label">Checking {props.name}…</span>
+      <span class="usage-skel" aria-hidden="true">
+        <i style={{ width: "70%" }} />
+        <i />
+        <i />
+      </span>
+      <span class="usage-skel" aria-hidden="true">
+        <i style={{ width: "52%" }} />
+        <i />
+        <i />
+      </span>
+    </div>
   );
 }
 

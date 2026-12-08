@@ -210,6 +210,9 @@ pub struct HeatDay {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSnapshot {
+    /// Providers still being collected (a partial snapshot); empty once complete.
+    #[serde(default)]
+    pub pending: Vec<String>,
     pub updated_at: String,
     pub account: AccountInfo,
     pub kpis: PanelKpis,

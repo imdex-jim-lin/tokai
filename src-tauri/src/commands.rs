@@ -1,4 +1,4 @@
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 use crate::providers::{self, UsageSnapshot};
 use crate::window;
@@ -87,9 +87,15 @@ pub async fn get_usage_history(days: u32) -> Result<providers::history::UsageHis
 
 /// Collection makes several network calls (seconds). Run it off the main
 /// thread so the panel keeps painting and handling window events meanwhile.
+/// While it runs, each provider that answers is sent as a `usage-partial`
+/// event, so a first launch can fill in tool by tool.
 #[tauri::command]
-pub async fn get_usage_snapshot() -> Result<UsageSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(providers::collect_usage_snapshot)
-        .await
-        .map_err(|e| format!("usage collection failed: {e}"))
+pub async fn get_usage_snapshot(app: AppHandle) -> Result<UsageSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        providers::collect_usage_snapshot_with(|partial| {
+            let _ = app.emit("usage-partial", partial);
+        })
+    })
+    .await
+    .map_err(|e| format!("usage collection failed: {e}"))
 }

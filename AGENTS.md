@@ -45,6 +45,7 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Support provider-specific windows and pools
 - Distinguish reported / measured / estimated / unavailable data when real collectors exist
 - Show last successful sync time when live data arrives
+- The panel saves the last complete snapshot (`tokai.snapshot.v1` in localStorage) and opens on it, dimmed, until the refresh lands. No saved snapshot means a first launch: every tool shows "Checking…" and fills in as `get_usage_snapshot` emits `usage-partial` events (snapshots with `pending` providers). Only the first launch shows tools that are not set up on All; later launches keep them to their own tab
 - Every request has a timeout, and providers collect in parallel: one slow provider must not stall the others
 - Counts and balances with no cap (credits, limit resets, uncapped spend) are values, never bars, in the quick panel. Analytics draws limit resets as expiry bars
 - Token history is read from the tools' own records, never stored by Tokai as its own history. Logs are large (gigabytes): readers resume from a per-file offset kept in `~/.cache/tokai/history-*.json` and read only appended lines

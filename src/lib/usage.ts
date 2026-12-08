@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { UsageSnapshot } from "./types";
 import { mockUsage } from "../mocks/usage";
 
@@ -15,7 +16,8 @@ export const isBrowserPreview = !isTauri();
 export async function getUsageSnapshot(): Promise<UsageSnapshot> {
   if (isBrowserPreview) {
     const { scenario } = await import("../mocks/scenarios");
-    return scenario(new URLSearchParams(window.location.search).get("mock")) ?? mockUsage;
+    const snapshot = scenario(new URLSearchParams(window.location.search).get("mock")) ?? mockUsage;
+    return previewFirstRun ? previewArrivals(snapshot) : snapshot;
   }
   let timer = 0;
   const timeout = new Promise<never>((_, reject) => {
@@ -70,4 +72,79 @@ export function emptySnapshot(note: string): UsageSnapshot {
     confidenceNote: note,
     trendDeltaLabel: "n/a",
   };
+}
+
+/** Every provider, in panel order: what a first launch shows as "Checking…". */
+export const ALL_SOURCES = ["claude", "codex", "cursor"] as const;
+
+/** The first launch's starting state: every provider still being checked. */
+export function checkingSnapshot(): UsageSnapshot {
+  return { ...emptySnapshot("Looking for your coding tools…"), pending: [...ALL_SOURCES] };
+}
+
+type PartialHandler = (snapshot: UsageSnapshot) => void;
+const previewHandlers = new Set<PartialHandler>();
+
+/**
+ * While a refresh runs, each provider that answers arrives here as a snapshot
+ * with the others still `pending`. Returns the unsubscribe.
+ */
+export function onUsagePartial(handler: PartialHandler): () => void {
+  if (isBrowserPreview) {
+    previewHandlers.add(handler);
+    return () => previewHandlers.delete(handler);
+  }
+  const stop = listen<UsageSnapshot>("usage-partial", (event) => handler(event.payload));
+  return () => void stop.then((unlisten) => unlisten());
+}
+
+/** Browser preview only: `?firstRun` replays a first launch, tool by tool. */
+const previewFirstRun =
+  isBrowserPreview && new URLSearchParams(window.location.search).has("firstRun");
+export const isPreviewFirstRun = previewFirstRun;
+
+async function previewArrivals(full: UsageSnapshot): Promise<UsageSnapshot> {
+  const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+  const arrived: string[] = [];
+  for (const [source, ms] of [["claude", 1100], ["codex", 700]] as const) {
+    await wait(ms);
+    arrived.push(source);
+    const partial: UsageSnapshot = {
+      ...full,
+      providers: full.providers.filter((p) => arrived.includes(p.source)),
+      pending: ALL_SOURCES.filter((s) => !arrived.includes(s)),
+    };
+    previewHandlers.forEach((handler) => handler(partial));
+  }
+  await wait(800);
+  return full;
+}
+
+const SNAPSHOT_KEY = "tokai.snapshot.v1";
+
+export type SavedSnapshot = { savedAt: number; snapshot: UsageSnapshot };
+
+/**
+ * The last complete snapshot, kept so the panel opens on figures instead of a
+ * spinner; it is replaced by every successful refresh. None means this is the
+ * first launch.
+ */
+export function savedSnapshot(): SavedSnapshot | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) ?? "null") as SavedSnapshot | null;
+    if (saved && typeof saved.savedAt === "number" && Array.isArray(saved.snapshot?.providers)) {
+      return { savedAt: saved.savedAt, snapshot: { ...saved.snapshot, pending: [] } };
+    }
+  } catch {
+    // A damaged copy means the panel loads as on a first launch.
+  }
+  return null;
+}
+
+export function saveSnapshot(snapshot: UsageSnapshot) {
+  try {
+    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ savedAt: Date.now(), snapshot }));
+  } catch {
+    // Storage full or blocked: the next launch loads as on a first launch.
+  }
 }
