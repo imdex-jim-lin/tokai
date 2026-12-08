@@ -31,6 +31,8 @@ const ROLLED_SHIFT_SECS: i64 = 600;
 const ROLLED_DROP: u32 = 10;
 /// Finished limit resets stay in the state this long, then are forgotten.
 const GRANT_KEEP_SECS: i64 = 86_400;
+/// A notification the OS refuses is tried again on this many refreshes in all.
+const MAX_TRIES: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -76,6 +78,16 @@ impl AlertSettings {
 pub struct AlertState {
     limits: BTreeMap<String, LimitState>,
     grants: BTreeMap<String, GrantState>,
+    /// Alerts the OS refused, sent again on the next refreshes.
+    #[serde(default)]
+    pending: Vec<PendingAlert>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingAlert {
+    title: String,
+    body: String,
+    tries: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -319,7 +331,11 @@ pub fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
         .unwrap_or(0);
     let mut state: AlertState = read_json(state_path());
     let seed = !SEEDED.load(Ordering::SeqCst);
-    let alerts = evaluate(&mut state, snapshot, &load_settings(), now, seed);
+    let settings = load_settings();
+    let alerts = evaluate(&mut state, snapshot, &settings, now, seed);
+    if !settings.enabled {
+        state.pending.clear();
+    }
     // A launch with every tool failing seeds nothing; wait for one that reads.
     if snapshot
         .providers
@@ -328,12 +344,34 @@ pub fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
     {
         SEEDED.store(true, Ordering::SeqCst);
     }
+    deliver(&mut state, alerts, |title, body| notify(app, title, body));
     if let Err(err) = write_json(state_path(), &state) {
         eprintln!("[tokai] alert state not saved: {err}");
     }
-    for alert in alerts {
-        if let Err(err) = notify(app, &alert.title, &alert.body) {
+}
+
+/// Sends earlier refused alerts and then `alerts` through `send`. `evaluate`
+/// already marked them fired, so a refused one stays in `state.pending` and is
+/// tried again on the next refresh, [`MAX_TRIES`] times in all.
+fn deliver(
+    state: &mut AlertState,
+    alerts: Vec<Alert>,
+    mut send: impl FnMut(&str, &str) -> Result<(), String>,
+) {
+    let queue = std::mem::take(&mut state.pending).into_iter().chain(
+        alerts.into_iter().map(|a| PendingAlert {
+            title: a.title,
+            body: a.body,
+            tries: 0,
+        }),
+    );
+    for mut alert in queue {
+        if let Err(err) = send(&alert.title, &alert.body) {
             eprintln!("[tokai] notification failed: {err}");
+            alert.tries += 1;
+            if alert.tries < MAX_TRIES {
+                state.pending.push(alert);
+            }
         }
     }
 }
@@ -570,6 +608,40 @@ mod tests {
         let a = evaluate(&mut st, &undated(5), &on(), NOW + 60, false);
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].kind, AlertKind::WindowReset);
+    }
+
+    #[test]
+    fn a_failed_notification_is_retried_on_the_next_refresh() {
+        let mut st = AlertState::default();
+        let mut sent = Vec::new();
+        evaluate(&mut st, &weekly(50), &on(), NOW, false);
+        let a = evaluate(&mut st, &weekly(85), &on(), NOW + 60, false);
+        deliver(&mut st, a, |_, _| Err("notification daemon down".into()));
+        let a = evaluate(&mut st, &weekly(85), &on(), NOW + 120, false);
+        deliver(&mut st, a, |t, _| {
+            sent.push(t.to_string());
+            Ok(())
+        });
+        assert_eq!(sent, vec!["Codex weekly limit at 85%"]);
+        // Delivered: nothing more to send.
+        let a = evaluate(&mut st, &weekly(85), &on(), NOW + 180, false);
+        deliver(&mut st, a, |t, _| {
+            sent.push(t.to_string());
+            Ok(())
+        });
+        assert_eq!(sent.len(), 1);
+        // A notifier that keeps failing gives up after a few refreshes.
+        let mut st = AlertState::default();
+        evaluate(&mut st, &weekly(50), &on(), NOW, false);
+        let mut tries = 0;
+        for i in 1..10 {
+            let a = evaluate(&mut st, &weekly(85), &on(), NOW + i * 60, false);
+            deliver(&mut st, a, |_, _| {
+                tries += 1;
+                Err("down".into())
+            });
+        }
+        assert_eq!(tries, MAX_TRIES);
     }
 
     #[test]
