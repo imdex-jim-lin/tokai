@@ -62,7 +62,7 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 
 ## Releases and the site
 
-- The git tag is the version. `.github/workflows/release.yml` stamps it into every file with `scripts/set-version.mjs`, builds all three platforms into a draft release and undrafts it when all succeed. Never hand-edit versions in one file only.
+- The git tag is the version. `.github/workflows/release.yml` stamps it into every file with `scripts/set-version.mjs`, builds all three platforms into a draft release and undrafts it when all succeed. Never hand-edit versions in one file only. Before tagging, run `npm run version:set <version>` and commit the result, so a build from the checkout (`tauri dev`) shows the same version as the release.
 - The download page and the install scripts live in `site/` and deploy to GitHub Pages (`.github/workflows/pages.yml`, assembled by `scripts/build-site.mjs`). The install scripts pick assets by name (`_universal.dmg`, `_x64-setup.exe`, `_amd64.deb`, `.x86_64.rpm`, `_amd64.AppImage`); change them together with the bundle targets.
 - The app identifier is `io.github.rsaz.tokai`. Changing it moves every user's settings and data.
 

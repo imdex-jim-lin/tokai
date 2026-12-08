@@ -1,6 +1,6 @@
 [package]
 name = "tokai"
-version = "0.1.0"
+version = "1.2.1"
 description = "Local-first monitor for Claude Code, Codex and Cursor usage limits"
 authors = ["Richard Zampieri"]
 license = "MIT"
