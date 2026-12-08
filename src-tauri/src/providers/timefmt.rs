@@ -47,9 +47,18 @@ pub fn parse_iso_to_unix(iso: &str) -> Option<i64> {
     let (time, offset_secs) = match rest.find(['+', '-']) {
         Some(at) => {
             let sign = if rest[at..].starts_with('-') { -1 } else { 1 };
-            let mut parts = rest[at + 1..].split(':');
-            let h: i64 = parts.next()?.parse().ok()?;
-            let m: i64 = parts.next().unwrap_or("0").parse().ok()?;
+            // "+05:30", "+0530" or "+05".
+            let digits: String = rest[at + 1..].chars().filter(|c| *c != ':').collect();
+            if digits.len() != 2 && digits.len() != 4 {
+                return None;
+            }
+            let h: i64 = digits[..2].parse().ok()?;
+            let m: i64 = digits
+                .get(2..)
+                .filter(|d| !d.is_empty())
+                .unwrap_or("0")
+                .parse()
+                .ok()?;
             (&rest[..at], sign * (h * 3_600 + m * 60))
         }
         None => (rest, 0),
@@ -100,5 +109,7 @@ mod tests {
         );
         assert_eq!(parse_iso_to_unix("2026-12-07T06:30:00.001Z"), Some(utc));
         assert_eq!(parse_iso_to_unix("2026-12-07T06:30:00"), Some(utc));
+        assert_eq!(parse_iso_to_unix("2026-12-07T12:00:00+0530"), Some(utc));
+        assert_eq!(parse_iso_to_unix("2026-12-07T11:30:00+05"), Some(utc));
     }
 }
