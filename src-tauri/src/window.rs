@@ -59,33 +59,54 @@ pub fn position_bottom_right(window: &WebviewWindow) -> tauri::Result<()> {
     let screen = monitor.size();
     let scale = monitor.scale_factor();
     let win = window.outer_size()?;
+    let win_scale = window.scale_factor().unwrap_or(scale);
 
-    if win.width == 0 || win.height == 0 {
-        return Err(tauri::Error::WindowNotFound);
-    }
-
-    // Ignore first-map garbage sizes (often huge or tiny) so we do not flash mid-screen.
-    // Height is content-driven, so only guard width + a coarse min height.
-    let expected_w = (PANEL_WIDTH * scale).round() as u32;
-    if win.width > expected_w + 120 || win.height < 200 {
+    let Some((x, y)) = bottom_right_target(
+        (origin.x, origin.y),
+        (screen.width, screen.height),
+        scale,
+        (win.width, win.height),
+        win_scale,
+    ) else {
         eprintln!(
-            "[tokai] panel position skipped: unstable size {}x{} (expect width ~{})",
-            win.width, win.height, expected_w
+            "[tokai] panel position skipped: unstable size {}x{} at scale {win_scale:.2}",
+            win.width, win.height
         );
         return Err(tauri::Error::WindowNotFound);
-    }
-
-    let margin = (MARGIN_LOGICAL * scale).round() as i32;
-    let x = origin.x + screen.width as i32 - win.width as i32 - margin;
-    let y = origin.y + screen.height as i32 - win.height as i32 - margin;
-
+    };
     eprintln!(
-        "[tokai] panel bottom-right monitor=({},{}) screen={}x{} win={}x{} -> ({},{}) scale={:.2}",
-        origin.x, origin.y, screen.width, screen.height, win.width, win.height, x, y, scale
+        "[tokai] panel bottom-right monitor=({},{}) screen={}x{} win={}x{} -> ({x},{y}) scale={scale:.2}",
+        origin.x, origin.y, screen.width, screen.height, win.width, win.height
     );
-
-    window.set_position(PhysicalPosition::new(x.max(origin.x), y.max(origin.y)))?;
+    window.set_position(PhysicalPosition::new(x, y))?;
     Ok(())
+}
+
+/// Bottom-right corner position on a monitor, in its pixels. The window size is
+/// in the pixels of the monitor it is on now (`win_scale`), which can differ.
+/// None for first-map garbage sizes, so the panel does not flash mid-screen.
+fn bottom_right_target(
+    origin: (i32, i32),
+    screen: (u32, u32),
+    scale: f64,
+    win: (u32, u32),
+    win_scale: f64,
+) -> Option<(i32, i32)> {
+    if win.0 == 0 || win.1 == 0 {
+        return None;
+    }
+    // The size it will have on the target monitor.
+    let to_target = |px: u32| (f64::from(px) / win_scale.max(0.1) * scale).round() as u32;
+    let win = (to_target(win.0), to_target(win.1));
+    // Height is content-driven, so only guard width + a coarse min height.
+    let expected_w = (PANEL_WIDTH * scale).round() as u32;
+    if win.0 > expected_w + 120 || win.1 < 200 {
+        return None;
+    }
+    let margin = (MARGIN_LOGICAL * scale).round() as i32;
+    let x = origin.0 + screen.0 as i32 - win.0 as i32 - margin;
+    let y = origin.1 + screen.1 as i32 - win.1 as i32 - margin;
+    Some((x.max(origin.0), y.max(origin.1)))
 }
 
 fn position_center_monitor(window: &WebviewWindow) -> tauri::Result<()> {
@@ -571,7 +592,9 @@ pub fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{focus_action, rounded_rect_rows, show_route, FocusAction, ShowRoute};
+    use super::{
+        bottom_right_target, focus_action, rounded_rect_rows, show_route, FocusAction, ShowRoute,
+    };
 
     #[test]
     fn rounded_rect_covers_the_middle_and_narrows_at_the_corners() {
@@ -595,6 +618,34 @@ mod tests {
         assert!(rounded_rect_rows(0, 0, 0, 10, 20).is_empty());
         let rows = rounded_rect_rows(0, 0, 10, 10, 20); // radius clamps to 5
         assert_eq!(rows.iter().map(|r| r.3).sum::<i32>(), 10);
+    }
+
+    #[test]
+    fn bottom_right_uses_the_target_monitor_scale() {
+        // Same scale: 384x640 panel on a 1920x1080 monitor.
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (384, 640), 1.0),
+            Some((1520, 424))
+        );
+        // The panel sits on a 2x monitor (768x1280 px) and goes back to the 1x primary.
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (768, 1280), 2.0),
+            Some((1520, 424))
+        );
+        // The reverse: on a 1x monitor (384x640 px), placed on a 2x primary.
+        assert_eq!(
+            bottom_right_target((0, 0), (3840, 2160), 2.0, (384, 640), 1.0),
+            Some((3840 - 768 - 32, 2160 - 1280 - 32))
+        );
+        // Analytics-sized or unmapped frames are skipped.
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (1120, 760), 1.0),
+            None
+        );
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (0, 0), 1.0),
+            None
+        );
     }
 
     #[test]
