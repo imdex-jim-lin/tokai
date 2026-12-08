@@ -339,11 +339,9 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
             let raw: Value = response
                 .into_json()
                 .map_err(|e| ProviderError::Parse(format!("oauth usage json: {e}")))?;
-            cache.fetched_ms = now;
-            cache.backoff_until_ms = 0;
-            cache.usage = Some(raw.clone());
+            let live = accept_usage(&mut cache, raw, now);
             save_live_cache(&cache);
-            Ok(Live::Fetched(raw, now))
+            live
         }
         Err(ureq::Error::Status(401 | 403, _)) => {
             remembered(&cache).ok_or_else(|| ProviderError::Auth(EXPIRED.into()))
@@ -369,6 +367,23 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
                 .ok_or_else(|| ProviderError::Io(format!("oauth usage request failed: {other}")))
         }
     }
+}
+
+/// Records a fresh usage body in `cache` only when it decodes, so a malformed
+/// reply never replaces the last good figures.
+fn accept_usage(cache: &mut LiveCache, raw: Value, now: u64) -> Result<Live, ProviderError> {
+    if let Err(e) = serde_json::from_value::<OauthUsage>(raw.clone()) {
+        eprintln!("[tokai] claude oauth usage body rejected: {e}");
+        return cache
+            .usage
+            .clone()
+            .map(|u| Live::Cached(u, cache.fetched_ms))
+            .ok_or_else(|| ProviderError::Parse(format!("oauth usage json: {e}")));
+    }
+    cache.fetched_ms = now;
+    cache.backoff_until_ms = 0;
+    cache.usage = Some(raw.clone());
+    Ok(Live::Fetched(raw, now))
 }
 
 fn ago(secs: u64) -> String {
@@ -532,6 +547,27 @@ struct LimitModel {
 mod tests {
     use super::*;
     use crate::providers::UsageProvider;
+
+    #[test]
+    fn a_malformed_usage_body_keeps_the_last_good_one() {
+        let good = serde_json::json!({ "seven_day": { "utilization": 40.0 } });
+        let mut cache = LiveCache {
+            account: "a".into(),
+            fetched_ms: 1_000,
+            usage: Some(good.clone()),
+            ..Default::default()
+        };
+        let bad = serde_json::json!({ "seven_day": { "utilization": "forty" } });
+        let live = accept_usage(&mut cache, bad, 9_000);
+        assert_eq!(cache.usage, Some(good.clone()), "bad body replaced the cache");
+        assert_eq!(cache.fetched_ms, 1_000);
+        assert!(matches!(live, Ok(Live::Cached(v, 1_000)) if v == good));
+        // With nothing cached the error surfaces.
+        let mut empty = LiveCache::default();
+        let bad = serde_json::json!({ "seven_day": { "utilization": "forty" } });
+        assert!(matches!(accept_usage(&mut empty, bad, 9_000), Err(ProviderError::Parse(_))));
+        assert!(empty.usage.is_none());
+    }
 
     #[test]
     fn expiry_reads_milliseconds_or_seconds() {
