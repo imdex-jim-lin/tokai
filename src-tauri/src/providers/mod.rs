@@ -113,28 +113,58 @@ const PROVIDERS: [ProviderDef; PROVIDER_COUNT] = [
 /// `on_partial` gets the snapshot so far, with the rest listed in `pending`:
 /// a first launch fills in tool by tool.
 pub fn collect_usage_snapshot_with(on_partial: impl Fn(&UsageSnapshot)) -> UsageSnapshot {
+    collect_all(
+        PROVIDERS.map(|def| def.collect),
+        COLLECT_DEADLINE,
+        on_partial,
+    )
+}
+
+/// The panel waits 60 s for a refresh; collection stops waiting before that.
+const COLLECT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(50);
+
+fn collect_all(
+    collects: [fn() -> Collected; PROVIDER_COUNT],
+    deadline: std::time::Duration,
+    on_partial: impl Fn(&UsageSnapshot),
+) -> UsageSnapshot {
     let mut results: [Option<Collected>; PROVIDER_COUNT] = Default::default();
     let (tx, rx) = std::sync::mpsc::channel::<(usize, Collected)>();
-    std::thread::scope(|scope| {
-        for (index, def) in PROVIDERS.iter().enumerate() {
-            let (source, collect) = (def.source, def.collect);
-            let tx = tx.clone();
-            scope.spawn(move || {
-                let result = std::panic::catch_unwind(collect).unwrap_or_else(|_| {
-                    Err(ProviderError::Io(format!("{source} collector panicked")))
-                });
-                let _ = tx.send((index, result));
-            });
+    for (index, collect) in collects.into_iter().enumerate() {
+        let source = PROVIDERS[index].source;
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(collect)
+                .unwrap_or_else(|_| Err(ProviderError::Io(format!("{source} collector panicked"))));
+            let _ = tx.send((index, result));
+        });
+    }
+    drop(tx);
+    let start = std::time::Instant::now();
+    while results.iter().any(Option::is_none) {
+        let left = deadline.saturating_sub(start.elapsed());
+        let Ok((index, result)) = rx.recv_timeout(left) else {
+            break;
+        };
+        log_result(PROVIDERS[index].source, &result);
+        results[index] = Some(result);
+        if results.iter().any(Option::is_none) {
+            on_partial(&merge_results(&results));
         }
-        drop(tx);
-        for (index, result) in rx {
-            log_result(PROVIDERS[index].source, &result);
-            results[index] = Some(result);
-            if results.iter().any(Option::is_none) {
-                on_partial(&merge_results(&results));
-            }
+    }
+    // Tools still working at the deadline count as failed for this refresh;
+    // their threads finish on their own and their answers are dropped.
+    for (index, slot) in results.iter_mut().enumerate() {
+        if slot.is_none() {
+            let source = PROVIDERS[index].source;
+            eprintln!("[tokai] provider {source} timed out");
+            *slot = Some(Err(ProviderError::Io(format!(
+                "{} did not answer in {} s",
+                PROVIDERS[index].name,
+                deadline.as_secs()
+            ))));
         }
-    });
+    }
     merge_results(&results)
 }
 
@@ -565,6 +595,31 @@ mod partial_tests {
         );
         assert_eq!(snap.providers.len(), 1);
         assert_eq!(snap.providers[0].status, ProviderStatus::NotSetUp);
+    }
+
+    #[test]
+    fn one_slow_tool_cannot_hold_the_refresh_past_the_deadline() {
+        fn quick() -> Collected {
+            Err(ProviderError::Missing("not here".into()))
+        }
+        fn slow() -> Collected {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            Err(ProviderError::Missing("not here".into()))
+        }
+        let start = std::time::Instant::now();
+        let snap = collect_all(
+            [quick, quick, quick, quick, slow],
+            std::time::Duration::from_millis(300),
+            |_| {},
+        );
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "waited {:?}",
+            start.elapsed()
+        );
+        assert!(snap.pending.is_empty());
+        let agy = snap.providers.iter().find(|p| p.source == "agy").unwrap();
+        assert_eq!(agy.status, ProviderStatus::Error);
     }
 
     #[test]
