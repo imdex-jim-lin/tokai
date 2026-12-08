@@ -358,13 +358,13 @@ fn deliver(
     alerts: Vec<Alert>,
     mut send: impl FnMut(&str, &str) -> Result<(), String>,
 ) {
-    let queue = std::mem::take(&mut state.pending).into_iter().chain(
-        alerts.into_iter().map(|a| PendingAlert {
+    let queue = std::mem::take(&mut state.pending)
+        .into_iter()
+        .chain(alerts.into_iter().map(|a| PendingAlert {
             title: a.title,
             body: a.body,
             tries: 0,
-        }),
-    );
+        }));
     for mut alert in queue {
         if let Err(err) = send(&alert.title, &alert.body) {
             eprintln!("[tokai] notification failed: {err}");
@@ -598,11 +598,22 @@ mod tests {
         // Live 85%, then an older log fallback reads 74% for the same window.
         let mut st = AlertState::default();
         assert!(evaluate(&mut st, &weekly(79), &on(), NOW, false).is_empty());
-        assert_eq!(evaluate(&mut st, &weekly(85), &on(), NOW + 60, false).len(), 1);
+        assert_eq!(
+            evaluate(&mut st, &weekly(85), &on(), NOW + 60, false).len(),
+            1
+        );
         assert!(evaluate(&mut st, &weekly(74), &on(), NOW + 120, false).is_empty());
         assert!(evaluate(&mut st, &weekly(85), &on(), NOW + 180, false).is_empty());
         // An undated window still treats a big drop as a reset.
-        let undated = |used| snap(vec![UsageLimit { resets_at: None, ..limit("Daily", used, 0) }], vec![]);
+        let undated = |used| {
+            snap(
+                vec![UsageLimit {
+                    resets_at: None,
+                    ..limit("Daily", used, 0)
+                }],
+                vec![],
+            )
+        };
         let mut st = AlertState::default();
         evaluate(&mut st, &undated(90), &on(), NOW, false);
         let a = evaluate(&mut st, &undated(5), &on(), NOW + 60, false);
