@@ -31,6 +31,8 @@ export default function NotificationsSection() {
     try {
       setOverride(await setAlertSettings({ ...current, ...patch }));
     } catch (err) {
+      // The save did not land: show what is really saved again.
+      setOverride(current);
       setNote(`Could not save: ${String(err)}`);
     }
   }
