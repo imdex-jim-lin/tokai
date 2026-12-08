@@ -199,6 +199,7 @@
       "includes": [
         "src/components/QuickPanel.tsx",
         "src/components/UsageCards.tsx",
+        "src/features/analytics/ActiveAgents.tsx",
         "src/features/analytics/AnalyticsView.tsx",
         "src/features/analytics/LiveView.tsx",
         "src/features/analytics/SourcesPane.tsx"

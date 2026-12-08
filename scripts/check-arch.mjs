@@ -11,7 +11,7 @@
 // 2. Theme tokens: no raw #hex colors in src/ outside tokens, themes, mocks and
 //    theme.ts. Legacy files keep a ceiling count in the ratchet that may only fall.
 // 3. Boundaries: HOME/USERPROFILE only through providers/paths.rs, no sqlite3
-//    binary, src/mocks/ imported only by src/lib/{usage,history,sessions}.ts.
+//    binary, src/mocks/ imported only by src/lib/{usage,history,sessions,checkup}.ts.
 // 4. Suppressions: every Rust #[allow]/#[expect] carries `reason = "..."` (or a
 //    `// JUSTIFIED:` line above it); every biome-ignore states a reason after `:`.
 
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 export const CAPS = { code: 350, css: 500 };
 const RATCHET = "scripts/size-ratchet.json";
 const HEX_ALLOWED = [/^src\/styles\/tokens\.css$/, /^src\/themes\//, /^src\/mocks\//, /^src\/lib\/theme\.ts$/];
-const MOCK_IMPORTERS = new Set(["src/lib/usage.ts", "src/lib/history.ts", "src/lib/sessions.ts"]);
+const MOCK_IMPORTERS = new Set(["src/lib/usage.ts", "src/lib/history.ts", "src/lib/sessions.ts", "src/lib/checkup.ts"]);
 const HEX = /(?<![\w&])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b/g;
 
 function walk(root, dir, out) {

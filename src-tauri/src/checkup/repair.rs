@@ -37,12 +37,12 @@ fn repairs() -> [Repair; 9] {
         detail,
     };
     [
-        r("claude-context", "claude", format!("Context limit: {} tokens", CLAUDE_CONTEXT), "Sets autoCompactWindow, and the saved CLAUDE_CODE_AUTO_COMPACT_WINDOW if there is one."),
+        r("claude-context", "claude", format!("Context limit: {}k tokens", CLAUDE_CONTEXT / 1000), "Sets autoCompactWindow, and the saved CLAUDE_CODE_AUTO_COMPACT_WINDOW if there is one."),
         r("claude-workers", "claude", format!("Concurrent subagents: at most {SUBAGENT_CAP}"), KEEP_LOWER),
         r("claude-tools", "claude", format!("Parallel tool calls: at most {TOOL_CONCURRENCY}"), KEEP_LOWER),
         r("claude-model", "claude", "Worker model: sonnet if unset".into(), "A pinned model stays."),
         r("claude-depth", "claude", format!("Subagent nesting depth: at most {SUBAGENT_DEPTH}"), DEPTH_NOTE),
-        r("codex-context", "codex", format!("Context limit: {} tokens", CODEX_CONTEXT), "Sets model_auto_compact_token_limit."),
+        r("codex-context", "codex", format!("Context limit: {}k tokens", CODEX_CONTEXT / 1000), "Sets model_auto_compact_token_limit."),
         r("codex-workers", "codex", format!("Concurrent subagents: at most {SUBAGENT_CAP}"), KEEP_LOWER),
         r("codex-effort", "codex", "Worker reasoning: medium or lower".into(), "An existing lower effort stays."),
         r("codex-depth", "codex", format!("Agent nesting depth: at most {SUBAGENT_DEPTH}"), DEPTH_NOTE),
@@ -90,26 +90,17 @@ pub(super) fn plan(inputs: &Inputs, ids: &[String]) -> Result<Vec<Change>, Strin
         return Err(format!("unknown repair {bad}"));
     }
     let on = |id: &str| ids.iter().any(|s| s == id);
+    type Writer = fn(Option<&str>, &dyn Fn(&str) -> bool) -> Result<Option<String>, String>;
+    let tools: [(&str, Option<&super::ConfigFile>, Writer); 2] = [
+        ("claude-", inputs.claude.as_ref(), claude),
+        ("codex-", inputs.codex.as_ref(), codex),
+    ];
     let mut changes = Vec::new();
-    if let Some(file) = inputs
-        .claude
-        .as_ref()
-        .filter(|_| ids.iter().any(|id| id.starts_with("claude-")))
-    {
-        let after = claude(file.text.as_deref(), &on)
-            .map_err(|e| format!("{}: {e}", file.path.display()))?;
-        changes.extend(after.map(|after| Change {
-            path: file.path.clone(),
-            before: file.text.clone(),
-            after,
-        }));
-    }
-    if let Some(file) = inputs
-        .codex
-        .as_ref()
-        .filter(|_| ids.iter().any(|id| id.starts_with("codex-")))
-    {
-        let after = codex(file.text.as_deref(), &on)
+    for (prefix, file, write) in tools {
+        let Some(file) = file.filter(|_| ids.iter().any(|id| id.starts_with(prefix))) else {
+            continue;
+        };
+        let after = write(file.text.as_deref(), &on)
             .map_err(|e| format!("{}: {e}", file.path.display()))?;
         changes.extend(after.map(|after| Change {
             path: file.path.clone(),

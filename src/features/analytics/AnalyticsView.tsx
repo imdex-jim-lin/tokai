@@ -18,6 +18,7 @@ import {
   sum,
   weekGrid,
 } from "../../lib/history";
+import { TOOL_NAMES } from "../../lib/sessions";
 import type { Appearance } from "../../lib/theme";
 import type {
   AnalyticsSection,
@@ -33,6 +34,7 @@ import type {
 import { staleLabel } from "../../lib/usageRows";
 import { usageTone } from "../../lib/usageTone";
 import { dragFromBar } from "../../lib/windowMode";
+import CheckupPane from "../checkup/CheckupPane";
 import SettingsPane from "../settings/SettingsPane";
 import LiveView from "./LiveView";
 import SourcesPane from "./SourcesPane";
@@ -60,13 +62,7 @@ const RANGES: { id: RangeKey; label: string }[] = [
   { id: "30d", label: "30D" },
 ];
 
-const NAMES: Record<ProviderSource, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  opencode: "OpenCode",
-  agy: "Antigravity",
-};
+const NAMES: Record<ProviderSource, string> = TOOL_NAMES;
 
 const HISTORY_REFRESH_MS = 5 * 60_000;
 
@@ -74,7 +70,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
   // Browser preview only: `?tab=sources` or `?tab=settings` opens that tab.
   const previewTab = new URLSearchParams(window.location.search).get("tab");
   const [tab, setTab] = createSignal<AnalyticsTab>(
-    previewTab === "sources" || previewTab === "settings" ? previewTab : "analytics",
+    previewTab === "checkup" || previewTab === "sources" || previewTab === "settings" ? previewTab : "analytics",
   );
   const [source, setSource] = createSignal<SourceId>("all");
   // Browser preview only: `?section=models` or `?section=limits` opens that view.
@@ -148,7 +144,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
         </div>
 
         <nav class="analytics__nav" aria-label="Primary">
-          <For each={["analytics", "sources", "settings"] as AnalyticsTab[]}>
+          <For each={["analytics", "checkup", "sources", "settings"] as AnalyticsTab[]}>
             {(id) => (
               <button
                 class={`analytics__nav-btn${tab() === id ? " is-active" : ""}`}
@@ -378,6 +374,10 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                 events, OpenCode and Antigravity conversation databases.
               </span>
             </footer>
+          </Show>
+
+          <Show when={tab() === "checkup"}>
+            <CheckupPane />
           </Show>
 
           <Show when={tab() === "sources"}>

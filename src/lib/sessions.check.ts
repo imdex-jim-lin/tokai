@@ -19,6 +19,10 @@ const session = (source: ActiveSession["source"], hourTokens: number): ActiveSes
   lastAt: 0,
   hourTokens,
   contextTokens: 0,
+  reads: 0,
+  wakeups: 0,
+  turns: 0,
+  prompts: 0,
 });
 
 // A11: with Claude Code picked, only its sessions show, and its share is of its own tokens.
