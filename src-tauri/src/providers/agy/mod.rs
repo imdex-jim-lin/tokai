@@ -82,6 +82,21 @@ fn run_usage() -> Result<String, ProviderError> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    let (status, text) = run_bounded(command, RUN_TIMEOUT)?;
+    if status.success() {
+        Ok(text)
+    } else {
+        Err(ProviderError::Auth(
+            "agy /usage failed. Run agy once and sign in with Google.".into(),
+        ))
+    }
+}
+
+/// Runs `command` and reads its stdout, all within `timeout`.
+fn run_bounded(
+    mut command: Command,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, String), ProviderError> {
     let mut child = command.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             ProviderError::Missing(NOT_INSTALLED.into())
@@ -90,18 +105,21 @@ fn run_usage() -> Result<String, ProviderError> {
         }
     })?;
     let mut stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
+    // The reader reports over a channel: a process agy started can keep stdout
+    // open after agy exits, and the read must still end at the deadline.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         if let Some(out) = stdout.as_mut() {
             let _ = out.take(1 << 20).read_to_string(&mut text);
         }
-        text
+        let _ = tx.send(text);
     });
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < RUN_TIMEOUT => {
+            Ok(None) if started.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(50))
             }
             Ok(None) => {
@@ -112,14 +130,10 @@ fn run_usage() -> Result<String, ProviderError> {
             Err(err) => return Err(ProviderError::Io(format!("agy /usage failed: {err}"))),
         }
     };
-    let text = reader.join().unwrap_or_default();
-    if status.success() {
-        Ok(text)
-    } else {
-        Err(ProviderError::Auth(
-            "agy /usage failed. Run agy once and sign in with Google.".into(),
-        ))
-    }
+    let text = rx
+        .recv_timeout(timeout.saturating_sub(started.elapsed()))
+        .map_err(|_| ProviderError::Io("agy /usage output did not end in time".into()))?;
+    Ok((status, text))
 }
 
 /// `agy` on PATH, else where its installer puts it (a GUI launch often lacks `~/.local/bin`).
@@ -172,6 +186,25 @@ fn limits_from(text: &str) -> Result<Vec<UsageLimit>, ProviderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_left_holding_stdout_cannot_outlast_the_deadline() {
+        // The direct child exits at once; a background process keeps stdout open.
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 5 & echo hi"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let started = Instant::now();
+        let _ = run_bounded(command, Duration::from_millis(500));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "waited {:?}",
+            started.elapsed()
+        );
+    }
 
     const SAMPLE: &str = "Gemini Models\tWeekly Limit Remaining\t65%\t2026-12-12T23:18:51Z\n\
 Gemini Models\tFive Hour Limit Remaining\t97%\t2026-12-08T07:07:11Z\n\
