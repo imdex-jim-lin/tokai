@@ -1,0 +1,5 @@
+# Reviewed findings that are not secrets. One fingerprint per line
+# (commit:path:rule:line), as gitleaks prints it.
+
+# An unsigned test JWT ({"alg":"none"}, sub "auth0|user_1") in the decoder's unit test.
+c466151bc6e22cee4e969e6c68762f5718118b4d:src-tauri/src/providers/jwt.rs:jwt:54
