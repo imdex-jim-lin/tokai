@@ -23,6 +23,8 @@ export type Weekly = {
   /** Window start and end, unix seconds. */
   start: number;
   end: number;
+  /** When the meter was read (the provider's fetchedAt), unix seconds. */
+  seenAt?: number | null;
 };
 
 /**
@@ -51,6 +53,7 @@ export function weeklyOf(provider: ProviderUsage): Weekly | null {
     limit,
     start: limit.resetsAt - limit.windowSecs,
     end: limit.resetsAt,
+    seenAt: provider.fetchedAt ?? null,
   };
 }
 
@@ -171,8 +174,11 @@ export type CurvePoint = { t: number; pct: number };
  */
 export function weeklyCurve(buckets: HourBucket[], w: Weekly, now: number): CurvePoint[] | null {
   const used = w.limit.usedPercent;
+  // The meter covers its own window up to when it was read: an expired or old
+  // meter must not absorb the next window's tokens.
+  const until = Math.min(now, w.end, w.seenAt ?? now);
   const mine = buckets
-    .filter((b) => b.source === w.source && b.hour + HOUR > w.start && b.hour < now && fresh(b) > 0)
+    .filter((b) => b.source === w.source && b.hour + HOUR > w.start && b.hour < until && fresh(b) > 0)
     .sort((a, b) => a.hour - b.hour);
   const total = mine.reduce((n, b) => n + fresh(b), 0);
   if (!total || used <= 0) return null;
@@ -180,9 +186,9 @@ export function weeklyCurve(buckets: HourBucket[], w: Weekly, now: number): Curv
   let cum = 0;
   for (const b of mine) {
     cum += fresh(b);
-    points.push({ t: Math.min(b.hour + HOUR, now), pct: (used * cum) / total });
+    points.push({ t: Math.min(b.hour + HOUR, until), pct: (used * cum) / total });
   }
-  if (points[points.length - 1].t < now) points.push({ t: now, pct: used });
+  if (points[points.length - 1].t < until) points.push({ t: until, pct: used });
   return points;
 }
 
