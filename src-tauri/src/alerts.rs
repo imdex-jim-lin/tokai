@@ -258,11 +258,11 @@ fn span(secs: i64) -> String {
 // ---- thin side: files, OS notifications -----------------------------------
 
 fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("tokai").join("alerts.json"))
+    crate::providers::paths::config().map(|d| d.join("tokai").join("alerts.json"))
 }
 
 fn state_path() -> Option<PathBuf> {
-    dirs::cache_dir().map(|d| d.join("tokai").join("alerts-state.json"))
+    crate::providers::paths::tokai_cache().map(|d| d.join("alerts-state.json"))
 }
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: Option<PathBuf>) -> T {

@@ -8,7 +8,7 @@ mod codex;
 mod cursor;
 pub mod history;
 mod jwt;
-mod paths;
+pub(crate) mod paths;
 mod secrets;
 mod snapshot;
 mod timefmt;
