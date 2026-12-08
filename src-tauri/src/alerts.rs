@@ -7,12 +7,17 @@
 //! so alerts fire on every refresh even while the panel is hidden in the tray.
 //! Everything is generic over the snapshot's providers and limits.
 //!
+//! [`spikes`] is the one condition that needs more than the snapshot: the
+//! active sessions and the measured token history. It runs on its own thread
+//! (see [`process`]) only while its toggle is on, so a slow history read never
+//! holds up the snapshot.
+//!
 //! State is always tracked, even while alerts are off, so switching them on
 //! does not announce what was already true. The first complete snapshot after
 //! launch only seeds state, with one exception: a limit reset close to its
 //! expiry still gets its one reminder, because that reminder is the point.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -22,7 +27,9 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
-use crate::providers::{ProviderStatus, UsageSnapshot};
+use crate::providers::history::sessions::ActiveSession;
+use crate::providers::history::HourBucket;
+use crate::providers::{ProviderStatus, ProviderUsage, UsageLimit, UsageSnapshot};
 
 /// A window counts as rolled over when its reset time moves forward by more
 /// than this, or, for a window with no reset time, when usage falls by at
@@ -33,6 +40,12 @@ const ROLLED_DROP: u32 = 10;
 const GRANT_KEEP_SECS: i64 = 86_400;
 /// A notification the OS refuses is tried again on this many refreshes in all.
 const MAX_TRIES: u32 = 3;
+/// A session burning above this multiple of the sustainable pace is a spike
+/// (Token Furnace's rule).
+const SPIKE_MULTIPLE: f64 = 2.0;
+/// A weekly window is 6 to 8 days long, as in `weeklyOf` (src/lib/burn.ts).
+const WEEK_MIN_SECS: i64 = 6 * 86_400;
+const WEEK_MAX_SECS: i64 = 8 * 86_400;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -49,6 +62,9 @@ pub struct AlertSettings {
     /// A limit reset is about to expire unused.
     pub expiry_reminder: bool,
     pub expiry_lead_mins: u32,
+    /// One session burns its tool's weekly limit at more than twice the pace
+    /// that lasts to the reset. Off by default: it reads the token history.
+    pub session_spike: bool,
 }
 
 impl Default for AlertSettings {
@@ -61,6 +77,7 @@ impl Default for AlertSettings {
             new_banked_reset: true,
             expiry_reminder: true,
             expiry_lead_mins: 24 * 60,
+            session_spike: false,
         }
     }
 }
@@ -112,6 +129,7 @@ pub enum AlertKind {
     WindowReset,
     NewBankedReset,
     BankedExpiry,
+    SessionSpike,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,9 +256,112 @@ pub fn evaluate(
                 AlertKind::WindowReset => settings.window_reset,
                 AlertKind::NewBankedReset => settings.new_banked_reset,
                 AlertKind::BankedExpiry => settings.expiry_reminder,
+                AlertKind::SessionSpike => settings.session_spike,
             }
             && (!seed || a.kind == AlertKind::BankedExpiry)
     });
+    alerts
+}
+
+/// Sessions announced as spiking and still spiking. A session that calms down
+/// or ends leaves the set, so a later spike is announced again.
+pub type SpikeState = BTreeSet<String>;
+
+/// A provider's overall weekly limit, as `weeklyOf` in src/lib/burn.ts: a
+/// 6-to-8-day window labelled "Weekly…", else the most-used weekly group
+/// (Antigravity), unless the plan is monthly (Cursor).
+fn weekly_of(provider: &ProviderUsage) -> Option<&UsageLimit> {
+    let weekly = || {
+        provider.limits.iter().filter(|l| {
+            l.resets_at.is_some()
+                && l.window_secs
+                    .is_some_and(|w| (WEEK_MIN_SECS..=WEEK_MAX_SECS).contains(&w))
+        })
+    };
+    let monthly = provider
+        .limits
+        .iter()
+        .any(|l| l.window_secs.is_some_and(|w| w > WEEK_MAX_SECS));
+    weekly()
+        .find(|l| l.label.to_lowercase().starts_with("weekly"))
+        .or_else(|| {
+            if monthly {
+                None
+            } else {
+                weekly().max_by_key(|l| l.used_percent)
+            }
+        })
+}
+
+/// Burn-spike alerts. A session's last-hour tokens are turned into % of its
+/// tool's weekly limit per hour with the week's own ratio (used % / tokens
+/// measured since the window began), as the Live gauge does. Above
+/// [`SPIKE_MULTIPLE`] times the pace that lasts exactly to the reset, it is a
+/// spike, announced once until it calms down. `seed` records and stays quiet.
+pub fn spikes(
+    state: &mut SpikeState,
+    snapshot: &UsageSnapshot,
+    sessions: &[ActiveSession],
+    buckets: &[HourBucket],
+    now: i64,
+    seed: bool,
+) -> Vec<Alert> {
+    let mut alerts = Vec::new();
+    let mut live = SpikeState::new();
+    for provider in snapshot
+        .providers
+        .iter()
+        .filter(|p| p.status == ProviderStatus::Connected)
+    {
+        let Some(limit) = weekly_of(provider) else {
+            continue;
+        };
+        let (Some(end), Some(window)) = (limit.resets_at, limit.window_secs) else {
+            continue;
+        };
+        let used = f64::from(limit.used_percent);
+        let start = end - window;
+        let measured: u64 = buckets
+            .iter()
+            .filter(|b| b.source == provider.source && b.hour + 3_600 > start && b.hour < now)
+            .map(|b| b.input + b.output + b.cache_write)
+            .sum();
+        if used <= 0.0 || used >= 100.0 || measured == 0 || now >= end {
+            continue;
+        }
+        let hours_left = ((end - now) as f64 / 3_600.0).max(1.0 / 6.0);
+        let ideal = (100.0 - used) / hours_left;
+        for session in sessions.iter().filter(|s| s.source == provider.source) {
+            let rate = used * session.hour_tokens as f64 / measured as f64;
+            if rate <= SPIKE_MULTIPLE * ideal {
+                continue;
+            }
+            let key = format!("{}|{}", session.source, session.id);
+            if !state.contains(&key) && !seed {
+                let title = if session.title.trim().is_empty() {
+                    "Untitled session"
+                } else {
+                    session.title.as_str()
+                };
+                let place = if session.project.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in {}", session.project)
+                };
+                alerts.push(Alert {
+                    kind: AlertKind::SessionSpike,
+                    title: format!("{} burn spike: {title}", provider.name),
+                    body: format!(
+                        "This session{place} burns about {rate:.1}% of the {} per hour, {:.1}× the pace that lasts to the reset. Pause or finish it.",
+                        limit_name(&provider.name, &limit.label),
+                        rate / ideal,
+                    ),
+                });
+            }
+            live.insert(key);
+        }
+    }
+    *state = live;
     alerts
 }
 
@@ -317,6 +438,9 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
 
 static SEEDED: AtomicBool = AtomicBool::new(false);
 static BUSY: Mutex<()> = Mutex::new(());
+/// Spiking sessions already announced; `None` until the first check seeds it.
+/// Kept in memory only: a restart seeds again rather than repeating alerts.
+static SPIKES: Mutex<Option<SpikeState>> = Mutex::new(None);
 
 /// Called with every complete snapshot. Partial ones (providers still pending)
 /// are ignored so a half-loaded refresh never looks like a reset.
@@ -348,6 +472,7 @@ pub fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
     if let Err(err) = write_json(state_path(), &state) {
         eprintln!("[tokai] alert state not saved: {err}");
     }
+    check_spikes(app, snapshot, &settings);
 }
 
 /// Sends earlier refused alerts and then `alerts` through `send`. `evaluate`
@@ -374,6 +499,36 @@ fn deliver(
             }
         }
     }
+}
+
+/// Runs [`spikes`] on its own thread: the history read can take seconds on a
+/// first scan. A check still running makes this refresh skip its own.
+fn check_spikes(app: &AppHandle, snapshot: &UsageSnapshot, settings: &AlertSettings) {
+    if !(settings.enabled && settings.session_spike) {
+        // Off: forget, so switching on later seeds again instead of guessing.
+        *SPIKES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return;
+    }
+    let (app, snapshot) = (app.clone(), snapshot.clone());
+    std::thread::spawn(move || {
+        let Ok(mut spikes_state) = SPIKES.try_lock() else {
+            return;
+        };
+        let sessions = crate::providers::history::sessions::collect().sessions;
+        // Eight days cover any weekly window.
+        let history = crate::providers::history::collect(8);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let seed = spikes_state.is_none();
+        let state = spikes_state.get_or_insert_with(SpikeState::new);
+        for alert in spikes(state, &snapshot, &sessions, &history.buckets, now, seed) {
+            if let Err(err) = notify(&app, &alert.title, &alert.body) {
+                eprintln!("[tokai] notification failed: {err}");
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -728,5 +883,202 @@ mod tests {
         }
         .sanitized();
         assert_eq!((s.threshold_percent, s.expiry_lead_mins), (99, 1));
+    }
+
+    // ---- burn spikes -------------------------------------------------------
+
+    const HALF_WEEK: i64 = 302_400;
+
+    /// Codex weekly at `used`%, half the week gone, 1M tokens measured this week.
+    fn spike_snap(used: u32) -> UsageSnapshot {
+        snap(
+            vec![UsageLimit {
+                window_secs: Some(2 * HALF_WEEK),
+                ..limit("Weekly limit", used, NOW + HALF_WEEK)
+            }],
+            vec![],
+        )
+    }
+
+    fn week_tokens(source: &str, tokens: u64) -> Vec<HourBucket> {
+        vec![HourBucket {
+            source: source.into(),
+            model: "m".into(),
+            hour: NOW - 10 * 3_600,
+            output: tokens,
+            cache_read: 9_999_999,
+            ..HourBucket::default()
+        }]
+    }
+
+    fn session(source: &str, id: &str, hour_tokens: u64) -> ActiveSession {
+        ActiveSession {
+            source: source.into(),
+            id: id.into(),
+            title: format!("Session {id}"),
+            project: "storefront".into(),
+            model: "m".into(),
+            started_at: NOW - 3_600,
+            last_at: NOW,
+            hour_tokens,
+            context_tokens: 0,
+        }
+    }
+
+    #[test]
+    fn a_session_above_twice_the_pace_alerts_once_until_it_calms_down() {
+        // 50% used with 84 h left: the sustainable pace is ~0.6%/h. With 1M
+        // tokens per 50%, 100k tokens in the last hour is 5%/h (8.4x), 10k is
+        // 0.5%/h (under pace), so only the first session spikes.
+        let mut st = SpikeState::new();
+        let bk = week_tokens("codex", 1_000_000);
+        let busy = vec![
+            session("codex", "a", 100_000),
+            session("codex", "b", 10_000),
+        ];
+        let a = spikes(&mut st, &spike_snap(50), &busy, &bk, NOW, false);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].kind, AlertKind::SessionSpike);
+        assert_eq!(a[0].title, "Codex burn spike: Session a");
+        assert!(a[0].body.contains("in storefront"), "{}", a[0].body);
+        assert!(
+            a[0].body
+                .contains("5.0% of the Codex weekly limit per hour"),
+            "{}",
+            a[0].body
+        );
+        assert!(a[0].body.contains("8.4×"), "{}", a[0].body);
+        // Still spiking: no repeat.
+        assert!(spikes(&mut st, &spike_snap(50), &busy, &bk, NOW + 60, false).is_empty());
+        // Calms down, then spikes again: a new alert.
+        let calm = vec![session("codex", "a", 10_000)];
+        assert!(spikes(&mut st, &spike_snap(50), &calm, &bk, NOW + 120, false).is_empty());
+        assert_eq!(
+            spikes(&mut st, &spike_snap(50), &busy, &bk, NOW + 180, false).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_pace_boundary_is_exactly_twice() {
+        // Ideal 50/84 %/h; 2x is reached at 1M * 2 * (50/84) / 50 = 23,809.5 tokens.
+        let bk = week_tokens("codex", 1_000_000);
+        let mut st = SpikeState::new();
+        let under = vec![session("codex", "a", 23_809)];
+        assert!(spikes(&mut st, &spike_snap(50), &under, &bk, NOW, false).is_empty());
+        let over = vec![session("codex", "a", 23_810)];
+        assert_eq!(
+            spikes(&mut st, &spike_snap(50), &over, &bk, NOW, false).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_first_check_seeds_without_alerting() {
+        let mut st = SpikeState::new();
+        let bk = week_tokens("codex", 1_000_000);
+        let busy = vec![session("codex", "a", 100_000)];
+        assert!(spikes(&mut st, &spike_snap(50), &busy, &bk, NOW, true).is_empty());
+        assert!(spikes(&mut st, &spike_snap(50), &busy, &bk, NOW + 60, false).is_empty());
+        let more = vec![
+            session("codex", "a", 100_000),
+            session("codex", "c", 90_000),
+        ];
+        let a = spikes(&mut st, &spike_snap(50), &more, &bk, NOW + 120, false);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].title, "Codex burn spike: Session c");
+    }
+
+    #[test]
+    fn spikes_need_a_live_weekly_limit_and_measured_tokens() {
+        let busy = vec![session("codex", "a", 100_000)];
+        let bk = week_tokens("codex", 1_000_000);
+        let quiet =
+            |snapshot: UsageSnapshot, buckets: &[HourBucket], sessions: &[ActiveSession]| {
+                spikes(
+                    &mut SpikeState::new(),
+                    &snapshot,
+                    sessions,
+                    buckets,
+                    NOW,
+                    false,
+                )
+                .is_empty()
+            };
+        // Another tool's session or tokens do not count.
+        assert!(quiet(
+            spike_snap(50),
+            &bk,
+            &[session("claude", "a", 900_000)]
+        ));
+        assert!(quiet(
+            spike_snap(50),
+            &week_tokens("claude", 1_000_000),
+            &busy
+        ));
+        // Nothing measured, nothing used, or the limit already spent.
+        assert!(quiet(spike_snap(50), &[], &busy));
+        assert!(quiet(spike_snap(0), &bk, &busy));
+        assert!(quiet(spike_snap(100), &bk, &busy));
+        // Tokens from before the window began do not calibrate it.
+        let old = vec![HourBucket {
+            hour: NOW - HALF_WEEK - 7_200,
+            ..week_tokens("codex", 1_000_000).remove(0)
+        }];
+        assert!(quiet(spike_snap(50), &old, &busy));
+        // A 5-hour window alone is not a weekly limit.
+        let five_hour = snap(
+            vec![UsageLimit {
+                window_secs: Some(18_000),
+                ..limit("5-hour limit", 50, NOW + 9_000)
+            }],
+            vec![],
+        );
+        assert!(quiet(five_hour, &bk, &busy));
+        // A provider that is not connected is ignored.
+        let mut offline = spike_snap(50);
+        offline.providers[0].status = ProviderStatus::Error;
+        assert!(quiet(offline, &bk, &busy));
+    }
+
+    #[test]
+    fn weekly_of_matches_the_live_gauge() {
+        let week = |label: &str, used| UsageLimit {
+            window_secs: Some(2 * HALF_WEEK),
+            ..limit(label, used, NOW + HALF_WEEK)
+        };
+        let month = UsageLimit {
+            window_secs: Some(30 * 86_400),
+            ..limit("Monthly", 10, NOW + 86_400)
+        };
+        // "Weekly…" wins over a busier per-model week.
+        let s = snap(
+            vec![week("Fable weekly", 90), week("Weekly · all models", 40)],
+            vec![],
+        );
+        assert_eq!(
+            weekly_of(&s.providers[0]).unwrap().label,
+            "Weekly · all models"
+        );
+        // Only group weeks (Antigravity): the most used one.
+        let s = snap(
+            vec![week("Gemini weekly", 20), week("Claude and GPT weekly", 60)],
+            vec![],
+        );
+        assert_eq!(
+            weekly_of(&s.providers[0]).unwrap().label,
+            "Claude and GPT weekly"
+        );
+        // A monthly plan's side weeks are not its limit (Cursor).
+        let s = snap(vec![month, week("Grok Bot weekly", 60)], vec![]);
+        assert!(weekly_of(&s.providers[0]).is_none());
+    }
+
+    #[test]
+    fn spike_alerts_are_off_by_default_and_old_settings_still_load() {
+        assert!(!AlertSettings::default().session_spike);
+        let old: AlertSettings =
+            serde_json::from_str(r#"{"enabled":true,"thresholdPercent":70}"#).unwrap();
+        assert!(old.enabled && !old.session_spike && old.threshold_percent == 70);
     }
 }
