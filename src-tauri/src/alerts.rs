@@ -25,7 +25,8 @@ use tauri_plugin_notification::NotificationExt;
 use crate::providers::{ProviderStatus, UsageSnapshot};
 
 /// A window counts as rolled over when its reset time moves forward by more
-/// than this, or when usage falls by at least [`ROLLED_DROP`] points.
+/// than this, or, for a window with no reset time, when usage falls by at
+/// least [`ROLLED_DROP`] points.
 const ROLLED_SHIFT_SECS: i64 = 600;
 const ROLLED_DROP: u32 = 10;
 /// Finished limit resets stay in the state this long, then are forgotten.
@@ -138,10 +139,13 @@ pub fn evaluate(
                 fired: Vec::new(),
             });
 
+            // A dated window rolls only when its reset moves forward: a lower
+            // reading for the same reset is a stale source, not a new window.
             let rolled = known
-                && (used + ROLLED_DROP <= st.used
-                    || matches!((st.resets_at, limit.resets_at),
-                        (Some(old), Some(new)) if new > old + ROLLED_SHIFT_SECS));
+                && match (st.resets_at, limit.resets_at) {
+                    (Some(old), Some(new)) => new > old + ROLLED_SHIFT_SECS,
+                    _ => used + ROLLED_DROP <= st.used,
+                };
             if rolled {
                 if st.peak >= threshold {
                     alerts.push(Alert {
@@ -549,6 +553,23 @@ mod tests {
             vec![],
         );
         assert!(evaluate(&mut st, &jitter, &on(), NOW + 60, false).is_empty());
+    }
+
+    #[test]
+    fn a_stale_lower_reading_in_the_same_window_is_not_a_reset() {
+        // Live 85%, then an older log fallback reads 74% for the same window.
+        let mut st = AlertState::default();
+        assert!(evaluate(&mut st, &weekly(79), &on(), NOW, false).is_empty());
+        assert_eq!(evaluate(&mut st, &weekly(85), &on(), NOW + 60, false).len(), 1);
+        assert!(evaluate(&mut st, &weekly(74), &on(), NOW + 120, false).is_empty());
+        assert!(evaluate(&mut st, &weekly(85), &on(), NOW + 180, false).is_empty());
+        // An undated window still treats a big drop as a reset.
+        let undated = |used| snap(vec![UsageLimit { resets_at: None, ..limit("Daily", used, 0) }], vec![]);
+        let mut st = AlertState::default();
+        evaluate(&mut st, &undated(90), &on(), NOW, false);
+        let a = evaluate(&mut st, &undated(5), &on(), NOW + 60, false);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].kind, AlertKind::WindowReset);
     }
 
     #[test]
