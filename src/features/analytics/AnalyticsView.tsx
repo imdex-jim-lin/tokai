@@ -239,6 +239,9 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                           : `Updated ${ageText(shown().readAt, now())}${shown()
                               .sources.filter((s) => s.readAt)
                               .map((s) => `. ${NAMES[s.source]} failed, showing its read from ${ageText(s.readAt!, now())}`)
+                              .join("")}${shown()
+                              .sources.filter((s) => s.status === "partial")
+                              .map((s) => `. ${NAMES[s.source]} history is incomplete: ${s.note}`)
                               .join("")}`}
                     </span>
                   )}

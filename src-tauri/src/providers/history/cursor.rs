@@ -22,6 +22,8 @@ struct Cached {
     fetched_ms: u64,
     since: i64,
     buckets: Vec<HourBucket>,
+    seen: u64,
+    total: u64,
 }
 
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
@@ -31,7 +33,7 @@ pub fn read(since: i64, now: i64) -> SourceRead {
     if let Ok(guard) = CACHE.lock() {
         if let Some(c) = guard.as_ref() {
             if now_ms < c.fetched_ms + REUSE_MS && c.since <= since {
-                return SourceRead::ok("cursor", c.buckets.clone(), "Cursor usage events".into());
+                return finish(c.buckets.clone(), c.seen, c.total);
             }
         }
     }
@@ -40,28 +42,10 @@ pub fn read(since: i64, now: i64) -> SourceRead {
         Err(ProviderError::Missing(note)) => return SourceRead::not_set_up("cursor", &note),
         Err(err) => return SourceRead::error("cursor", &err.to_string()),
     };
-    match fetch(&cookie, since, now) {
-        Ok((buckets, events)) => {
-            if let Ok(mut guard) = CACHE.lock() {
-                *guard = Some(Cached {
-                    fetched_ms: now_ms,
-                    since,
-                    buckets: buckets.clone(),
-                });
-            }
-            SourceRead::ok("cursor", buckets, format!("{events} usage events read"))
-        }
-        Err(err) => SourceRead::error("cursor", &err),
-    }
-}
-
-fn fetch(cookie: &str, since: i64, now: i64) -> Result<(Vec<HourBucket>, u64), String> {
-    let mut totals: HashMap<(i64, String), HourBucket> = HashMap::new();
-    let mut seen = 0u64;
-    for page in 1..=MAX_PAGES {
-        let body: Value = ureq::post(EVENTS_URL)
+    let page = |page: u64| -> Result<Value, String> {
+        ureq::post(EVENTS_URL)
             .timeout(std::time::Duration::from_secs(15))
-            .set("Cookie", cookie)
+            .set("Cookie", &cookie)
             .set("Origin", "https://cursor.com")
             .send_json(serde_json::json!({
                 "startDate": (since * 1000).to_string(),
@@ -71,8 +55,46 @@ fn fetch(cookie: &str, since: i64, now: i64) -> Result<(Vec<HourBucket>, u64), S
             }))
             .map_err(|e| format!("Cursor usage events: {e}"))?
             .into_json()
-            .map_err(|e| format!("Cursor usage events json: {e}"))?;
-        let total = body
+            .map_err(|e| format!("Cursor usage events json: {e}"))
+    };
+    match fetch_pages(page) {
+        Ok((buckets, seen, total)) => {
+            if let Ok(mut guard) = CACHE.lock() {
+                *guard = Some(Cached {
+                    fetched_ms: now_ms,
+                    since,
+                    buckets: buckets.clone(),
+                    seen,
+                    total,
+                });
+            }
+            finish(buckets, seen, total)
+        }
+        Err(err) => SourceRead::error("cursor", &err),
+    }
+}
+
+/// The read's result. A read stopped by [`MAX_PAGES`] says so, with counts.
+fn finish(buckets: Vec<HourBucket>, seen: u64, total: u64) -> SourceRead {
+    let mut read = SourceRead::ok("cursor", buckets, format!("{seen} usage events read"));
+    if seen < total {
+        read.status.status = "partial".into();
+        read.status.note =
+            format!("{seen} of {total} usage events read (page limit); totals are short");
+    }
+    read
+}
+
+/// Reads up to [`MAX_PAGES`] pages; returns the buckets, the events read and
+/// the events the API reports.
+fn fetch_pages(
+    mut page: impl FnMut(u64) -> Result<Value, String>,
+) -> Result<(Vec<HourBucket>, u64, u64), String> {
+    let mut totals: HashMap<(i64, String), HourBucket> = HashMap::new();
+    let (mut seen, mut total) = (0u64, 0u64);
+    for n in 1..=MAX_PAGES {
+        let body = page(n)?;
+        total = body
             .get("totalUsageEventsCount")
             .and_then(number)
             .unwrap_or(0.0) as u64;
@@ -94,7 +116,7 @@ fn fetch(cookie: &str, since: i64, now: i64) -> Result<(Vec<HourBucket>, u64), S
             break;
         }
     }
-    Ok((totals.into_values().collect(), seen))
+    Ok((totals.into_values().collect(), seen, total))
 }
 
 fn parse_event(event: &Value) -> Option<(i64, String, Tokens)> {
@@ -149,6 +171,29 @@ fn number(v: &Value) -> Option<f64> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_read_cut_by_the_page_limit_says_it_is_incomplete() {
+        let event = json!({"timestamp": 1796656871848i64, "model": "m",
+            "tokenUsage": {"inputTokens": 1}});
+        let page = |_| {
+            Ok(json!({"totalUsageEventsCount": 20_001,
+            "usageEventsDisplay": vec![event.clone(); PAGE_SIZE as usize]}))
+        };
+        let (buckets, seen, total) = fetch_pages(page).unwrap();
+        assert_eq!((seen, total), (20_000, 20_001));
+        let read = finish(buckets, seen, total);
+        assert_eq!(
+            read.status.status, "partial",
+            "a capped read looked complete"
+        );
+        assert!(
+            read.status.note.contains("20000 of 20001"),
+            "{}",
+            read.status.note
+        );
+        assert_eq!(read.buckets.iter().map(|b| b.input).sum::<u64>(), 20_000);
+    }
 
     #[test]
     fn only_on_demand_events_count_as_spend() {
