@@ -11,7 +11,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(`${out}/img`, { recursive: true });
 
 cpSync("site", out, { recursive: true });
-for (const shot of ["panel", "analytics", "limits", "sources"]) {
+for (const shot of ["panel", "analytics", "live", "limits", "sources"]) {
   cpSync(`docs/screenshots/${shot}.png`, `${out}/img/${shot}.png`);
 }
 cpSync("src-tauri/icons/128x128@2x.png", `${out}/icon.png`);
