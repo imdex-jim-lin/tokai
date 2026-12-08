@@ -1,6 +1,7 @@
 import { For } from "solid-js";
 import InfoTip from "../../components/InfoTip";
 import { MIN_OPACITY, WHOLE_WINDOW_OPACITY, type Appearance } from "../../lib/theme";
+import NotificationsSection from "./NotificationsSection";
 import ThemePicker from "./ThemePicker";
 
 type RefreshOption = { ms: number; label: string };
@@ -127,6 +128,8 @@ export default function SettingsPane(props: {
           </div>
         </div>
       </section>
+
+      <NotificationsSection />
 
       <section class="card settings-section">
         <h2 class="card__title">Your data</h2>

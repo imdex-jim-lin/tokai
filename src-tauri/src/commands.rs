@@ -1,5 +1,6 @@
 use tauri::{AppHandle, Emitter};
 
+use crate::alerts::{self, AlertSettings};
 use crate::providers::{self, UsageSnapshot};
 use crate::window;
 
@@ -101,6 +102,15 @@ pub async fn get_usage_history(days: u32) -> Result<providers::history::UsageHis
         .map_err(|e| format!("history read failed: {e}"))
 }
 
+/// Sessions with activity in the last half hour, read from the tail of each
+/// transcript (bounded reads; see `history::sessions`).
+#[tauri::command]
+pub async fn get_active_sessions() -> Result<providers::history::sessions::ActiveSessions, String> {
+    tauri::async_runtime::spawn_blocking(providers::history::sessions::collect)
+        .await
+        .map_err(|e| format!("session read failed: {e}"))
+}
+
 /// Collection makes several network calls (seconds). Run it off the main
 /// thread so the panel keeps painting and handling window events meanwhile.
 /// While it runs, each provider that answers is sent as a `usage-partial`
@@ -108,10 +118,32 @@ pub async fn get_usage_history(days: u32) -> Result<providers::history::UsageHis
 #[tauri::command]
 pub async fn get_usage_snapshot(app: AppHandle) -> Result<UsageSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        providers::collect_usage_snapshot_with(|partial| {
+        let snapshot = providers::collect_usage_snapshot_with(|partial| {
             let _ = app.emit("usage-partial", partial);
-        })
+        });
+        alerts::process(&app, &snapshot);
+        snapshot
     })
     .await
     .map_err(|e| format!("usage collection failed: {e}"))
+}
+
+#[tauri::command]
+pub fn get_alert_settings() -> AlertSettings {
+    alerts::load_settings()
+}
+
+#[tauri::command]
+pub fn set_alert_settings(settings: AlertSettings) -> Result<AlertSettings, String> {
+    alerts::save_settings(settings)
+}
+
+/// Sends one notification now, so the user can see how alerts will look.
+#[tauri::command]
+pub fn send_test_notification(app: AppHandle) -> Result<(), String> {
+    alerts::notify(
+        &app,
+        "Tokai test notification",
+        "Alerts will look like this.",
+    )
 }

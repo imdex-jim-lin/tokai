@@ -18,6 +18,8 @@ const NAMES: Record<ProviderSource, string> = {
   claude: "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
+  opencode: "OpenCode",
+  agy: "Antigravity",
 };
 
 /** What each tool is read from, per OS. Mirrors docs/platforms.md. */
@@ -37,6 +39,16 @@ const SIGN_IN: Record<ProviderSource, Record<Os, string>> = {
     windows: "%APPDATA%\\Cursor\\User\\globalStorage\\state.vscdb",
     mac: "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb",
   },
+  opencode: {
+    linux: "~/.local/share/opencode/auth.json (the opencode-go key)",
+    windows: "%USERPROFILE%\\.local\\share\\opencode\\auth.json (the opencode-go key)",
+    mac: "~/.local/share/opencode/auth.json (the opencode-go key)",
+  },
+  agy: {
+    linux: "agy's own sign-in, used by agy itself (Tokai never sees it)",
+    windows: "agy's own sign-in, used by agy itself (Tokai never sees it)",
+    mac: "agy's own sign-in, used by agy itself (Tokai never sees it)",
+  },
 };
 
 const HISTORY_FROM: Record<ProviderSource, Record<Os, string>> = {
@@ -55,12 +67,24 @@ const HISTORY_FROM: Record<ProviderSource, Record<Os, string>> = {
     windows: "Your account's usage events on cursor.com",
     mac: "Your account's usage events on cursor.com",
   },
+  opencode: {
+    linux: "Messages in ~/.local/share/opencode/opencode.db",
+    windows: "Messages in %USERPROFILE%\\.local\\share\\opencode\\opencode.db",
+    mac: "Messages in ~/.local/share/opencode/opencode.db",
+  },
+  agy: {
+    linux: "Conversations in ~/.gemini/antigravity-cli/conversations",
+    windows: "Conversations in %USERPROFILE%\\.gemini\\antigravity-cli\\conversations",
+    mac: "Conversations in ~/.gemini/antigravity-cli/conversations",
+  },
 };
 
 const LIMITS_FROM: Record<ProviderSource, string> = {
   claude: "Anthropic's usage service, the numbers Claude Code's /usage shows",
   codex: "ChatGPT's usage service, the numbers Codex's /status shows",
   cursor: "Cursor's dashboard service, the numbers cursor.com/dashboard shows",
+  opencode: "OpenCode Go's usage service, the 5-hour, weekly and monthly meters of your OpenCode Go plan",
+  agy: "agy's own /usage, the weekly limits of your Google AI plan (asked at most every 5 minutes, no model call)",
 };
 
 const CONNECT_STEPS: Record<ProviderSource, string[]> = {
@@ -77,6 +101,16 @@ const CONNECT_STEPS: Record<ProviderSource, string[]> = {
   cursor: [
     "Install Cursor.",
     "Open Cursor and sign in to your account.",
+    "Tokai picks it up on the next refresh.",
+  ],
+  opencode: [
+    "Install OpenCode.",
+    "Run opencode auth login and choose OpenCode Go.",
+    "Tokai picks it up on the next refresh.",
+  ],
+  agy: [
+    "Install Antigravity (agy).",
+    "Run agy and sign in with Google.",
     "Tokai picks it up on the next refresh.",
   ],
 };

@@ -237,9 +237,8 @@
 }
 
 .panel__tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 3px;
+  display: flex;
+  gap: 2px;
   padding: 4px;
   margin-bottom: 14px;
   border-radius: 13px;
@@ -252,11 +251,14 @@
   border-radius: 10px;
   background: transparent;
   color: var(--tokai-muted);
-  padding: 8px 4px;
+  padding: 8px 5px;
   display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
+  white-space: nowrap;
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
@@ -297,6 +299,12 @@
 }
 .panel__tab-icon.cursor {
   color: var(--tokai-fg);
+}
+.panel__tab-icon.opencode {
+  color: #aba232;
+}
+.panel__tab-icon.agy {
+  color: #ac61cb;
 }
 
 .panel__hero {
@@ -367,6 +375,16 @@
 .panel__badge--codex {
   background: #10a37f;
   color: #06231b;
+}
+
+.panel__badge--opencode {
+  background: #aba232;
+  color: #1c1a06;
+}
+
+.panel__badge--agy {
+  background: #ac61cb;
+  color: #1d0b24;
 }
 
 .panel__badge--type {
@@ -627,6 +645,16 @@
 .brand-mark--cursor {
   color: #f8f8f2;
   background: rgba(255, 255, 255, 0.1);
+}
+
+.brand-mark--opencode {
+  color: #aba232;
+  background: rgba(171, 162, 50, 0.16);
+}
+
+.brand-mark--agy {
+  color: #ac61cb;
+  background: rgba(172, 97, 203, 0.16);
 }
 
 .model-row__name {
@@ -900,8 +928,19 @@
 }
 
 /* Providers that are not set up: dimmed tab, one quiet line on All. */
-.panel__tab.is-disconnected:not(.is-active) {
-  opacity: 0.45;
+/* Many tools: unselected tool tabs keep only their logo (name on hover and
+   for screen readers); All and the selected tab keep their label. */
+.panel__tabs.is-compact .panel__tab:not(.is-active) .panel__tab-icon + .panel__tab-label {
+  display: none;
+}
+
+.panel__tabs.is-compact .panel__tab:not(.is-active) {
+  flex: 0 0 34px;
+}
+
+.panel__tabs.is-compact .panel__tab.is-active,
+.panel__tabs.is-compact .panel__tab:first-child {
+  flex: 1 1 auto;
 }
 
 .usage-card__note--error {

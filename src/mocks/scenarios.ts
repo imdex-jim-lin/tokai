@@ -49,6 +49,18 @@ const notSetUp = {
   claude: stub("claude", "Claude Code", "not_set_up", "Install Claude Code, then run claude /login."),
   codex: stub("codex", "Codex", "not_set_up", "Install Codex, then run codex login."),
   cursor: stub("cursor", "Cursor", "not_set_up", "Install Cursor and sign in."),
+  opencode: stub(
+    "opencode",
+    "OpenCode",
+    "not_set_up",
+    "Install OpenCode, then run opencode auth login and choose OpenCode Go.",
+  ),
+  agy: stub(
+    "agy",
+    "Antigravity",
+    "not_set_up",
+    "Install Antigravity (agy), then run agy and sign in with Google.",
+  ),
 };
 
 function withProviders(providers: ProviderUsage[]): UsageSnapshot {
@@ -58,9 +70,9 @@ function withProviders(providers: ProviderUsage[]): UsageSnapshot {
 export function scenario(name: string | null): UsageSnapshot | null {
   switch (name) {
     case "none":
-      return withProviders([notSetUp.claude, notSetUp.codex, notSetUp.cursor]);
+      return withProviders(Object.values(notSetUp));
     case "codex":
-      return withProviders([notSetUp.claude, codexPlus, notSetUp.cursor]);
+      return withProviders([notSetUp.claude, codexPlus, notSetUp.cursor, notSetUp.opencode, notSetUp.agy]);
     case "error":
       return {
         ...mockUsage,
@@ -68,6 +80,8 @@ export function scenario(name: string | null): UsageSnapshot | null {
           ...mockUsage.providers.filter((p) => p.source === "claude"),
           stub("codex", "Codex", "error", "Codex sign-in expired. Open Codex once to refresh it."),
           notSetUp.cursor,
+          notSetUp.opencode,
+          stub("agy", "Antigravity", "error", "agy /usage failed. Run agy once and sign in with Google."),
         ],
       };
     default:

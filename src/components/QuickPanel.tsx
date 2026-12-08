@@ -6,6 +6,7 @@ import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/us
 import ProgressBar from "./ProgressBar";
 import UsageCards from "./UsageCards";
 import {
+  AgyIcon,
   ChartIcon,
   ClaudeIcon,
   CloseIcon,
@@ -13,6 +14,7 @@ import {
   CursorIcon,
   ExternalIcon,
   ModelMark,
+  OpenCodeIcon,
   PinIcon,
   RefreshIcon,
 } from "./icons";
@@ -50,7 +52,7 @@ function resetCaption(resetsIn: string | null | undefined): string | null {
   return `Resets in ${resetsIn}`;
 }
 
-type ProviderTab = "codex" | "cursor";
+type ProviderTab = "codex" | "cursor" | "opencode" | "agy";
 
 const PROVIDER_COPY: Record<ProviderTab, { name: string; signIn: string; empty: string; api: string }> = {
   codex: {
@@ -65,6 +67,18 @@ const PROVIDER_COPY: Record<ProviderTab, { name: string; signIn: string; empty: 
     empty: "Cursor is signed in, but this billing period has no usage figures yet.",
     api: API_SEPARATE,
   },
+  opencode: {
+    name: "OpenCode",
+    signIn: "OpenCode usage is not available. Run opencode auth login and choose OpenCode Go.",
+    empty: "OpenCode Go is signed in, but no usage meters were reported yet.",
+    api: API_SEPARATE,
+  },
+  agy: {
+    name: "Antigravity",
+    signIn: "Antigravity usage is not available. Run agy and sign in with Google.",
+    empty: "Antigravity is signed in, but agy reported no weekly limits yet.",
+    api: API_SEPARATE,
+  },
 };
 
 type ProviderSource = Exclude<SourceId, "all">;
@@ -73,10 +87,12 @@ const PROVIDER_NAMES: Record<ProviderSource, string> = {
   claude: "Claude",
   codex: "Codex",
   cursor: "Cursor",
+  opencode: "OpenCode",
+  agy: "Antigravity",
 };
 
 function isProviderTab(id: SourceId): id is ProviderTab {
-  return id === "codex" || id === "cursor";
+  return id === "codex" || id === "cursor" || id === "opencode" || id === "agy";
 }
 
 /** Fallback for snapshots from before Rust sent `heroLabel`. */
@@ -89,11 +105,16 @@ function cursorHeroLabel(limits: { label: string; usedPercent: number }[]): stri
   return hero?.label ?? limits[0]?.label ?? null;
 }
 
+/** With this many tool tabs, unselected ones show only their logo so the bar fits. */
+const COMPACT_TABS_FROM = 4;
+
 const TABS: { id: SourceId; label: string }[] = [
   { id: "all", label: "All" },
   { id: "claude", label: "Claude" },
   { id: "codex", label: "Codex" },
   { id: "cursor", label: "Cursor" },
+  { id: "opencode", label: "OpenCode" },
+  { id: "agy", label: "agy" },
 ];
 
 export default function QuickPanel(props: QuickPanelProps) {
@@ -127,17 +148,32 @@ export default function QuickPanel(props: QuickPanelProps) {
   const spendLabel = () =>
     props.snapshot.account.mode === "enterprise" ? "Spend" : "Extra Credits";
 
-  /** A loaded snapshot with no figures for this provider because it is not set up. */
-  const tabDisconnected = (id: SourceId) => {
-    if (id === "all" || props.snapshot.providers.length === 0) return false;
-    if (props.snapshot.pending?.includes(id)) return false;
-    const provider = providerFor(id);
-    return !provider || provider.status === "not_set_up";
-  };
-
   const providerFor = (id: SourceId) =>
     props.snapshot.providers.find((provider) => provider.source === id);
   const tabProvider = () => providerFor(source());
+
+  /**
+   * All, plus a tab for each tool this user has: set up, working or failing.
+   * A tool that is not installed gets no tab (first launch and Analytics →
+   * Sources show its setup step), so the bar fits what they use.
+   */
+  const visibleTabs = createMemo(() =>
+    TABS.filter((tab) => {
+      if (tab.id === "all") return true;
+      const provider = providerFor(tab.id);
+      return !!provider && provider.status !== "not_set_up";
+    }),
+  );
+  const compactTabs = () => visibleTabs().length - 1 >= COMPACT_TABS_FROM;
+  /** Open a tool's tab, if it has one. */
+  const openTab = (id: SourceId) => {
+    if (visibleTabs().some((tab) => tab.id === id)) setSource(id);
+  };
+  // A tool that goes away (uninstalled, signed out for good) takes its tab along.
+  createEffect(() => {
+    if (!visibleTabs().some((tab) => tab.id === source())) setSource("all");
+  });
+
 
   /** Claude Monitor-shaped meter list, in Tokai row layout. */
   const meters = createMemo(() => {
@@ -148,7 +184,7 @@ export default function QuickPanel(props: QuickPanelProps) {
       label: string;
       usedPercent: number | null;
       detail: string | null;
-      source: "claude" | "codex" | "cursor";
+      source: ProviderSource;
       /** A count or balance with no cap: shown as a value, never a bar. */
       info?: boolean;
       /** Clicking the row opens this tab. */
@@ -159,7 +195,7 @@ export default function QuickPanel(props: QuickPanelProps) {
 
     /** Value rows go last, below a divider, with limit resets closing the list. */
     const pushBottom = (
-      source: "claude" | "codex" | "cursor",
+      source: ProviderSource,
       info: readonly { label: string; detail: string }[],
     ) => {
       bottomRows(info).forEach((row, index) => {
@@ -517,12 +553,13 @@ export default function QuickPanel(props: QuickPanelProps) {
         </div>
       </header>
 
-      <div class="panel__tabs" role="tablist" aria-label="Sources">
-        <For each={TABS}>
+      <div class={`panel__tabs${compactTabs() ? " is-compact" : ""}`} role="tablist" aria-label="Sources">
+        <For each={visibleTabs()}>
           {(tab) => (
             <button
-              class={`panel__tab${source() === tab.id ? " is-active" : ""}${tabDisconnected(tab.id) ? " is-disconnected" : ""}`}
-              title={tabDisconnected(tab.id) ? `${tab.label} is not connected` : undefined}
+              class={`panel__tab${source() === tab.id ? " is-active" : ""}`}
+              title={tab.id === "all" ? undefined : PROVIDER_NAMES[tab.id as ProviderSource]}
+              aria-label={tab.id === "all" ? undefined : PROVIDER_NAMES[tab.id as ProviderSource]}
               type="button"
               role="tab"
               aria-selected={source() === tab.id}
@@ -543,7 +580,17 @@ export default function QuickPanel(props: QuickPanelProps) {
                   <CursorIcon />
                 </span>
               </Show>
-              {tab.label}
+              <Show when={tab.id === "opencode"}>
+                <span class="panel__tab-icon opencode">
+                  <OpenCodeIcon />
+                </span>
+              </Show>
+              <Show when={tab.id === "agy"}>
+                <span class="panel__tab-icon agy">
+                  <AgyIcon />
+                </span>
+              </Show>
+              <span class="panel__tab-label">{tab.label}</span>
             </button>
           )}
         </For>
@@ -559,7 +606,7 @@ export default function QuickPanel(props: QuickPanelProps) {
             firstRun={props.firstRun}
             savedAt={props.savedAt}
             refreshFailed={props.refreshFailed}
-            onOpen={setSource}
+            onOpen={openTab}
           />
         }
       >
@@ -646,8 +693,8 @@ export default function QuickPanel(props: QuickPanelProps) {
                     class={`model-row model-row--meter model-row--info${meter.tab ? " model-row--link" : ""}${meter.separator ? " model-row--separated" : ""}`}
                     role={meter.tab ? "button" : undefined}
                     tabIndex={meter.tab ? 0 : undefined}
-                    onClick={() => meter.tab && setSource(meter.tab)}
-                    onKeyDown={(e) => meter.tab && (e.key === "Enter" || e.key === " ") && setSource(meter.tab)}
+                    onClick={() => meter.tab && openTab(meter.tab)}
+                    onKeyDown={(e) => meter.tab && (e.key === "Enter" || e.key === " ") && openTab(meter.tab)}
                   >
                     <ModelMark source={meter.source} />
                     <span class="model-row__name">{meter.label}</span>
@@ -660,8 +707,8 @@ export default function QuickPanel(props: QuickPanelProps) {
                   role={meter.tab ? "button" : undefined}
                   tabIndex={meter.tab ? 0 : undefined}
                   title={meter.tab ? `Open the ${PROVIDER_NAMES[meter.source]} tab` : undefined}
-                  onClick={() => meter.tab && setSource(meter.tab)}
-                  onKeyDown={(e) => meter.tab && (e.key === "Enter" || e.key === " ") && setSource(meter.tab)}
+                  onClick={() => meter.tab && openTab(meter.tab)}
+                  onKeyDown={(e) => meter.tab && (e.key === "Enter" || e.key === " ") && openTab(meter.tab)}
                 >
                   <ModelMark source={meter.source} />
                   <div class="model-row__copy">

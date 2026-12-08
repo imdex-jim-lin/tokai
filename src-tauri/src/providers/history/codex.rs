@@ -29,7 +29,7 @@ struct Index {
 
 /// Carried per file between reads.
 #[derive(Default, Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
-struct Running {
+pub(super) struct Running {
     input: u64,
     cached: u64,
     output: u64,
@@ -37,12 +37,12 @@ struct Running {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct FileState {
-    model: Option<String>,
-    last: Option<Running>,
+pub(super) struct FileState {
+    pub(super) model: Option<String>,
+    pub(super) last: Option<Running>,
 }
 
-fn sessions_dir() -> Option<PathBuf> {
+pub(super) fn sessions_dir() -> Option<PathBuf> {
     let home = match std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => crate::providers::paths::home().ok()?.join(".codex"),
@@ -97,7 +97,7 @@ pub fn read(since: i64, _now: i64) -> SourceRead {
 }
 
 /// Advance one line. Returns the tokens a `token_count` event added.
-fn step(line: &Value, state: &mut FileState) -> Option<(i64, String, Tokens)> {
+pub(super) fn step(line: &Value, state: &mut FileState) -> Option<(i64, String, Tokens)> {
     let payload = line.get("payload")?;
     if line.get("type").and_then(|v| v.as_str()) == Some("turn_context") {
         if let Some(model) = payload.get("model").and_then(|v| v.as_str()) {

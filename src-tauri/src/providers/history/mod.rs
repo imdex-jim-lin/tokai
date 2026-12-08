@@ -3,6 +3,8 @@
 //! - Claude Code: session transcripts (`~/.claude/projects/**/*.jsonl`)
 //! - Codex: session logs (`~/.codex/sessions/**/*.jsonl`)
 //! - Cursor: the account's usage events (cursor.com dashboard API)
+//! - OpenCode: assistant messages in `opencode.db` (SQLite, read-only)
+//! - Antigravity (agy): one SQLite file per conversation, protobuf rows
 //!
 //! Tokai stores no history of its own. Local logs are large (gigabytes for
 //! Claude Code), so each reader keeps a small index in Tokai's cache folder:
@@ -10,9 +12,13 @@
 //! reads only the lines appended since. Buckets are hourly in UTC; the UI
 //! groups them into local days.
 
+mod agy;
 mod claude;
 mod codex;
 mod cursor;
+mod opencode;
+mod proto;
+mod sqlite;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -24,6 +30,8 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 
 use crate::providers::timefmt::now_unix_ms;
+
+pub mod sessions;
 
 /// The widest range the UI asks for (30 days), plus a day of slack for time zones.
 pub const MAX_DAYS: u32 = 31;
@@ -40,7 +48,7 @@ pub struct HourBucket {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
-    /// Assistant replies (Claude), turns (Codex), or usage events (Cursor).
+    /// Assistant replies (Claude, OpenCode), turns (Codex), model calls (agy), or usage events (Cursor).
     pub requests: u64,
     /// Billed on-demand spend in cents (Cursor). Zero elsewhere.
     #[serde(default)]
@@ -98,10 +106,12 @@ pub fn collect(days: u32) -> UsageHistory {
     let now = (now_unix_ms() / 1000) as i64;
     let since = now - i64::from(days.clamp(1, MAX_DAYS)) * 86_400 - 86_400;
 
-    let (claude, codex, cursor) = std::thread::scope(|scope| {
+    let (claude, codex, cursor, opencode, agy) = std::thread::scope(|scope| {
         let claude = scope.spawn(|| claude::read(since, now));
         let codex = scope.spawn(|| codex::read(since, now));
         let cursor = scope.spawn(|| cursor::read(since, now));
+        let opencode = scope.spawn(|| opencode::read(since, now));
+        let agy = scope.spawn(|| agy::read(since, now));
         let join = |name: &'static str, handle: std::thread::ScopedJoinHandle<'_, SourceRead>| {
             handle
                 .join()
@@ -111,12 +121,14 @@ pub fn collect(days: u32) -> UsageHistory {
             join("claude", claude),
             join("codex", codex),
             join("cursor", cursor),
+            join("opencode", opencode),
+            join("agy", agy),
         )
     });
 
     let mut buckets = Vec::new();
     let mut sources = Vec::new();
-    for read in [claude, codex, cursor] {
+    for read in [claude, codex, cursor, opencode, agy] {
         buckets.extend(read.buckets.into_iter().filter(|b| b.hour >= since));
         sources.push(read.status);
     }

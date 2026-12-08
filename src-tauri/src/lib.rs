@@ -1,3 +1,4 @@
+mod alerts;
 mod commands;
 mod providers;
 mod tray;
@@ -77,7 +78,11 @@ pub fn run() {
             commands::set_panel_shape,
             commands::get_usage_snapshot,
             commands::get_usage_history,
-            commands::set_window_opacity
+            commands::get_active_sessions,
+            commands::set_window_opacity,
+            commands::get_alert_settings,
+            commands::set_alert_settings,
+            commands::send_test_notification
         ])
         .setup(|app| {
             tray::setup(app.handle())?;

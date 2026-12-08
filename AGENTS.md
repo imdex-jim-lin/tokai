@@ -21,10 +21,17 @@ src-tauri/src/providers/
   codex/mod.rs         # live GET chatgpt.com/backend-api/wham/usage, session-log fallback
   codex/map.rs         # 5-hour / weekly windows, credits, ChatGPT plan -> account type
   cursor/              # local state.vscdb session + GetCurrentPeriodUsage; Stripe view + credit grants for credits and plan status
+  opencode/            # OpenCode Go meters: auth.json key -> opencode.ai/zen/go/v1/usage
+  agy/                 # Antigravity: agy -p /usage (no model call), cached 5 minutes
+  meter.rs             # shared bundle for plans that report only percent meters
   history/             # measured token history for Analytics (get_usage_history)
     claude.rs          #   Claude Code transcripts, deduped by message id + request id
     codex.rs           #   Codex session logs, deltas of running totals
     cursor.rs          #   Cursor dashboard usage events
+    sessions.rs        #   get_active_sessions: one row per source in SOURCES; Claude/Codex bounded head/tail reads of recent transcripts, OpenCode/agy read-only SQLite queries limited to the last 30 minutes (their readers sit in opencode.rs and agy.rs)
+    opencode.rs        #   OpenCode assistant messages (opencode.db, read-only)
+    agy.rs             #   Antigravity conversations (SQLite + protobuf, resumed by row)
+    sqlite.rs          #   read-only opens that create no -wal/-shm files
 ```
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
@@ -32,7 +39,7 @@ Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merg
 Human-facing Claude account / plan / API setup lives in [`docs/claude-accounts.md`](docs/claude-accounts.md). Keep that doc in sync when pockets or credentials change.
 Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-accounts.md). Where each sign-in lives on Linux, macOS, and Windows is in [`docs/platforms.md`](docs/platforms.md).
 
-**Read-only sign-ins.** Tokai never refreshes, rewrites, or deletes another tool's credentials (Claude Code, Codex, Cursor). Rotating a refresh token can sign that tool out; OpenAI's are single use. An expired token means: show the last figures with their age and ask the user to open the tool. `read_only_tests` in `providers/mod.rs` guards this.
+**Read-only sign-ins.** Tokai never refreshes, rewrites, or deletes another tool's credentials (Claude Code, Codex, Cursor, OpenCode, Antigravity). Rotating a refresh token can sign that tool out; OpenAI's are single use. An expired token means: show the last figures with their age and ask the user to open the tool. `read_only_tests` in `providers/mod.rs` guards this.
 
 **Paths.** Use `providers::paths` (home, config, cache per OS), never `$HOME` directly: Windows has no `HOME`. OS credential stores go through `providers::secrets` (read-only). Cursor's database is read with the bundled SQLite (`rusqlite`), not a `sqlite3` binary.
 
@@ -45,7 +52,7 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Support provider-specific windows and pools
 - Distinguish reported / measured / estimated / unavailable data when real collectors exist
 - Show last successful sync time when live data arrives
-- The panel saves the last complete snapshot (`tokai.snapshot.v1` in localStorage) and opens on it, dimmed, until the refresh lands. No saved snapshot means a first launch: every tool shows "Checking…" and fills in as `get_usage_snapshot` emits `usage-partial` events (snapshots with `pending` providers). Only the first launch shows tools that are not set up on All; later launches keep them to their own tab
+- The panel saves the last complete snapshot (`tokai.snapshot.v1` in localStorage) and opens on it, dimmed, until the refresh lands. No saved snapshot means a first launch: every tool shows "Checking…" and fills in as `get_usage_snapshot` emits `usage-partial` events (snapshots with `pending` providers). Only the first launch shows tools that are not set up on All. The tab bar shows only tools the user has (set up, working or failing); a tool that is not set up gets no tab, and Analytics → Sources lists it with its setup step. With four or more tool tabs, unselected ones shrink to their logo
 - Every request has a timeout, and providers collect in parallel: one slow provider must not stall the others
 - Counts and balances with no cap (credits, limit resets, uncapped spend) are values, never bars, in the quick panel. Analytics draws limit resets as expiry bars
 - Token history is read from the tools' own records, never stored by Tokai as its own history. Logs are large (gigabytes): readers resume from a per-file offset kept in `~/.cache/tokai/history-*.json` and read only appended lines
@@ -66,4 +73,4 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Linux runs through XWayland (`linux_display_defaults` in `lib.rs`): native Wayland cannot place the panel or keep it on top. Round corners come from an X11 window shape (`set_panel_shape`), not transparency
 - Tray mode (`tray.rs`): with a tray to come back to, dismissing the panel hides it there (`window.hide()`, skip taskbar); without one, the panel minimizes and the X quits. On Linux a tray exists only when `org.kde.StatusNotifierWatcher` is on the session bus, checked on each use. Linux trays do not report clicks, so every action must be in the tray menu
 - Linux is the verified target for Milestone A
-- Do not expand scope into SQLite history, notifications, auth, or packaging unless asked
+- Do not expand scope into SQLite history, auth, or packaging unless asked. Notifications exist only as the opt-in alerts in `src-tauri/src/alerts.rs`; keep new alert conditions inside that module and its `evaluate` tests

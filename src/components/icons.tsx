@@ -1,4 +1,4 @@
-/** Official-style brand marks (Simple Icons Claude/OpenAI; Cursor site mark). */
+/** Official-style brand marks (Simple Icons Claude/OpenAI; Cursor site mark; OpenCode and Antigravity redrawn). */
 
 export function ChartIcon() {
   return (
@@ -109,6 +109,29 @@ export function CursorIcon() {
   );
 }
 
+/** OpenCode mark: a framed block, after the terminal logo. */
+export function OpenCodeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="currentColor" fill-rule="evenodd" d="M3 2h18v20H3V2Zm4 4v12h10V6H7Z" />
+      <rect x="9" y="12" width="6" height="6" fill="currentColor" opacity="0.5" />
+    </svg>
+  );
+}
+
+/** Antigravity mark: an arch with a cut-out counter, used for agy. */
+export function AgyIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        fill-rule="evenodd"
+        d="M12 2.5 2.5 21.5h4.3l1.6-3.4h7.2l1.6 3.4h4.3L12 2.5Zm0 8.2 2.3 4.9H9.7l2.3-4.9Z"
+      />
+    </svg>
+  );
+}
+
 export function ModelMark(props: { source: string }) {
   if (props.source === "claude") {
     return (
@@ -121,6 +144,20 @@ export function ModelMark(props: { source: string }) {
     return (
       <span class="brand-mark brand-mark--cursor" title="Cursor">
         <CursorIcon />
+      </span>
+    );
+  }
+  if (props.source === "opencode") {
+    return (
+      <span class="brand-mark brand-mark--opencode" title="OpenCode">
+        <OpenCodeIcon />
+      </span>
+    );
+  }
+  if (props.source === "agy") {
+    return (
+      <span class="brand-mark brand-mark--agy" title="Antigravity">
+        <AgyIcon />
       </span>
     );
   }

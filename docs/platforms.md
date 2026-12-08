@@ -10,12 +10,16 @@ Tokai does not sign in to anything itself. It reads the sign-in each tool alread
 | Codex in keyring mode | Secret Service `Codex Auth` | Keychain `Codex Auth` (asks once) | Credential Manager `Codex Auth` |
 | Codex fallback | `~/.codex/sessions/**/rollout-*.jsonl` | same | same |
 | **Cursor** | `~/.config/Cursor/User/globalStorage/state.vscdb` | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` |
+| **OpenCode** (Go meters) | `~/.local/share/opencode/auth.json` (`opencode-go` key), or `OPENCODE_API_KEY` | same | `%USERPROFILE%\.local\share\opencode\auth.json` |
+| **Antigravity** (agy meters) | none: runs `agy -p /usage` (agy's own sign-in; `agy` on `PATH`, else `~/.local/bin/agy`) | same | same |
 | Claude Code token history | `~/.claude/projects/**/*.jsonl` (also `~/.config/claude/projects`, `CLAUDE_CONFIG_DIR`) | same | `%USERPROFILE%\.claude\projects` |
 | Codex token history | `~/.codex/sessions/**/*.jsonl` | same | `%USERPROFILE%\.codex\sessions` |
 | Cursor token history | usage events from cursor.com (signed-in session) | same | same |
+| OpenCode token history | `~/.local/share/opencode/opencode.db` (SQLite, read-only) | same | `%USERPROFILE%\.local\share\opencode\opencode.db` |
+| Antigravity token history | `~/.gemini/antigravity-cli/conversations/*.db` (SQLite, read-only) | same | `%USERPROFILE%\.gemini\antigravity-cli\conversations` |
 | Tokai's own cache | `~/.cache/tokai` | `~/Library/Caches/tokai` | `%LOCALAPPDATA%\tokai` |
 
-`CODEX_HOME` overrides the Codex folder on every OS.
+`CODEX_HOME` overrides the Codex folder on every OS. `OPENCODE_DATA_DIR` overrides OpenCode's data folder (else `XDG_DATA_HOME/opencode`), and `AGY_HOME` overrides `~/.gemini/antigravity-cli`.
 
 ## What a user has to do
 
@@ -25,7 +29,8 @@ Tokai does not sign in to anything itself. It reads the sign-in each tool alread
 ## Rules
 
 - **Read-only.** Tokai never refreshes, rewrites, or deletes another tool's credentials, so it can never sign that tool out. When a token has expired, Tokai shows the last figures with their age ("as of 3h ago") and asks you to open the tool once.
-- **No extra installs.** Cursor's database is read with the SQLite built into Tokai; no `sqlite3` command is needed.
+- **No extra installs.** Cursor's, OpenCode's and Antigravity's databases are read with the SQLite built into Tokai; no `sqlite3` command is needed. A database with nothing waiting in its write-ahead log opens `immutable`, so Tokai creates no `-wal` or `-shm` file in the other tool's folder.
+- **Antigravity limits** need the `agy` command: Tokai runs `agy -p /usage` (45 s limit, at most once every 5 minutes). Without agy installed the tab shows its setup step; history still reads from the conversation files.
 - A tool that is not installed or not signed in shows as **Not connected** with its setup step, never as an error.
 
 ## Verified
