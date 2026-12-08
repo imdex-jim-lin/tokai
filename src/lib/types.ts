@@ -45,6 +45,24 @@ export type HourBucket = {
   cents: number;
 };
 
+/** A session with activity in the last half hour, read from the tail of its transcript. */
+export type ActiveSession = {
+  source: Exclude<SourceId, "all">;
+  id: string;
+  /** The session's own name or the start of its first prompt (80 characters at most). */
+  title: string;
+  /** Last folder of the working directory. */
+  project: string;
+  model: string;
+  /** First and last event, unix seconds. */
+  startedAt: number;
+  lastAt: number;
+  /** Fresh tokens (input, output, cache writes) of the last hour. */
+  hourTokens: number;
+  /** Input and cache tokens of the last turn: how full the context is. */
+  contextTokens: number;
+};
+
 export type HistorySource = {
   source: Exclude<SourceId, "all">;
   status: "ok" | "not_set_up" | "error";
@@ -176,5 +194,5 @@ export type ThemeTokens = {
 
 export type AppView = "panel" | "analytics";
 export type AnalyticsTab = "analytics" | "sources" | "settings";
-export type AnalyticsSection = "usage" | "models" | "limits";
+export type AnalyticsSection = "usage" | "live" | "models" | "limits";
 export type RangeId = "today" | "7d" | "30d";

@@ -19,7 +19,7 @@ const claude: ProviderUsage = {
   fetchedAt: now,
   limits: [
     { label: "Current Session", usedPercent: 42, resetsIn: "2h 10m", resetsAt: now + 2 * HOUR + 600, windowSecs: 5 * HOUR },
-    { label: "Weekly · all models", usedPercent: 61, resetsIn: "3d 4h", resetsAt: now + 3 * DAY + 4 * HOUR, windowSecs: 7 * DAY },
+    { label: "Weekly · all models", usedPercent: 74, resetsIn: "3d 4h", resetsAt: now + 3 * DAY + 4 * HOUR, windowSecs: 7 * DAY },
     { label: "Fable weekly", usedPercent: 38, resetsIn: "3d 4h", resetsAt: now + 3 * DAY + 4 * HOUR, windowSecs: 7 * DAY },
   ],
   info: [{ label: "Limit resets", detail: "1 · expires in 24d 6h" }],
@@ -88,7 +88,7 @@ export const mockUsage: UsageSnapshot = {
     primaryResetsIn: "2h 10m",
     sessionUsedPercent: 42,
     sessionResetsIn: "2h 10m",
-    weeklyUsedPercent: 61,
+    weeklyUsedPercent: 74,
     weeklyResetsIn: "3d 4h",
     extraUsedPercent: null,
     extraDetail: null,
