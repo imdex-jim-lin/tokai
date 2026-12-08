@@ -37,6 +37,9 @@ SH
 #!/bin/sh
 for a; do last="\$a"; done
 case "\$last" in
+  \${TOKAI_KILL_AT:-/nothing}) kill -TERM \$PPID; sleep 1; exit 143 ;;
+esac
+case "\$last" in
   \$TOKAI_FAIL_AT)
     if [ ! -e "\$TOKAI_CHECK/$c.failed" ]; then : >"\$TOKAI_CHECK/$c.failed"; echo "$c: injected failure" >&2; exit 74; fi ;;
 esac
@@ -48,7 +51,7 @@ SH
 # Whether the injected failure happened (a target the installer does not use never fails).
 fired() { [ -e "$t/cp.failed" ] || [ -e "$t/mv.failed" ]; }
 run_install() { # [glob of the target to fail]
-  TOKAI_FAIL_AT="${1:-/nothing}" TOKAI_CHECK="$t" HOME="$t/home" PATH="$t/shims:/usr/bin:/bin" sh "$root/site/install.sh" >"$t/out.log" 2>&1
+  TOKAI_FAIL_AT="${1:-/nothing}" TOKAI_KILL_AT="${TOKAI_KILL_AT:-/nothing}" TOKAI_CHECK="$t" HOME="$t/home" PATH="$t/shims:/usr/bin:/bin" sh "$root/site/install.sh" >"$t/out.log" 2>&1
 }
 
 # Linux AppImage: an installed app, then a failed stage or a failed swap.
@@ -79,6 +82,12 @@ for at in '*/.Tokai.app.new' '*/Applications/' '*/Applications/Tokai.app'; do
   grep -q detach "$t/hdiutil.log" 2>/dev/null || { echo "FAIL macos ($at): the disk image stays attached"; fail=1; }
   rm -rf "$t"
 done
+
+# macOS: Ctrl-C (TERM) during the copy from the disk image still detaches it.
+setup Darwin
+TOKAI_KILL_AT='*/.Tokai.app.new' run_install
+grep -q detach "$t/hdiutil.log" 2>/dev/null || { echo "FAIL macos interrupted copy: the disk image stays attached"; fail=1; }
+rm -rf "$t"
 
 # A clean install still lands (no injected failure).
 setup Linux
