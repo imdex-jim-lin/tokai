@@ -3,6 +3,7 @@ import { ModelMark } from "../../components/icons";
 import { burnNow, projectWeekly, spanText, weeklyCurve, weeklyOf, type Weekly } from "../../lib/burn";
 import { compact, modelName } from "../../lib/history";
 import { TOOL_NAMES, burnShares, getActiveSessions, idleText, sessionsFor } from "../../lib/sessions";
+import { sessionFlags, type SessionFlag } from "../../lib/sessionFlags";
 import type { ActiveSession, HourBucket, ProviderUsage, SourceId } from "../../lib/types";
 import "../../styles/live.css";
 
@@ -376,6 +377,8 @@ function ActiveAgents(props: { source: SourceId; now: number }) {
   });
 
   const shares = createMemo(() => burnShares(sessions() ?? []));
+  const flags = (s: ActiveSession) => sessionFlags(s, props.now / 1000);
+  const has = (s: ActiveSession, kind: SessionFlag["kind"]) => flags(s).some((f) => f.kind === kind);
   const sourceName = (source: ActiveSession["source"]) => TOOL_NAMES[source] ?? source;
 
   return (
@@ -425,6 +428,13 @@ function ActiveAgents(props: { source: SourceId; now: number }) {
                       <ModelMark source={s.source} />
                       {sourceName(s.source)}
                     </span>
+                    <For each={flags(s)}>
+                      {(f) => (
+                        <span class="agents__flag" title={f.hint}>
+                          {f.label}
+                        </span>
+                      )}
+                    </For>
                     <Show when={s.project}>
                       <span>{s.project}</span>
                     </Show>
@@ -442,10 +452,15 @@ function ActiveAgents(props: { source: SourceId; now: number }) {
                     />
                   </span>
                 </span>
-                <span class="num" role="cell" title="Input and cache tokens of the last turn">
+                <span
+                  class="num"
+                  classList={{ "num--warn": has(s, "context") }}
+                  role="cell"
+                  title="Input and cache tokens of the last turn"
+                >
                   {compact(s.contextTokens)}
                 </span>
-                <span class="num" role="cell">
+                <span class="num" classList={{ "num--warn": has(s, "long-lived") }} role="cell">
                   {idleText(props.now / 1000 - s.startedAt)}
                 </span>
                 <span class="num" role="cell">

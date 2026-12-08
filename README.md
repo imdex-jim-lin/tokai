@@ -92,7 +92,7 @@ Open Analytics from the panel for the bigger picture, for today, 7 or 30 days, p
 <table>
   <tr>
     <td width="50%"><strong>Usage</strong>: tokens by day or hour, share by tool, top models, when you work, and your live limits.</td>
-    <td width="50%"><strong>Live</strong>: burn rate against the sustainable pace, a weekly quota chart with a run-out projection, and the sessions active in the last 30 minutes.</td>
+    <td width="50%"><strong>Live</strong>: burn rate against the sustainable pace, a weekly quota chart with a run-out projection, and the sessions active in the last 30 minutes, flagged when their context is over target (Claude 400k, Codex 300k, OpenCode 128k, Antigravity 256k) or they run 12 hours or more.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/analytics.png" alt="Analytics, Usage view"></td>

@@ -25,7 +25,7 @@ export function sampleSessions(): ActiveSession[] {
   });
   return [
     session("claude", "Migrate the buy menu to the base UI", "storefront", "claude-opus-5-5", 42, 0.3, 612_000, 206_000),
-    session("claude", "Strata terrain editor follow-up", "world-editor", "claude-opus-5-5", 25, 4, 388_000, 141_000),
+    session("claude", "Strata terrain editor follow-up", "world-editor", "claude-opus-5-5", 25, 4, 388_000, 452_000),
     session("codex", "Add the retry queue to the sync worker", "sync-worker", "gpt-6.1-terra", 18, 1, 214_000, 93_000),
     session("claude", "Card consistency and benchmark dots", "dashboard", "claude-fable-5-2", 960, 12, 71_000, 95_000),
     session("agy", "Review the export schema", "data-pipeline", "gemini-4-neon", 33, 2, 158_000, 88_000),

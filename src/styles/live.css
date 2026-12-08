@@ -326,6 +326,22 @@
   height: 14px;
 }
 
+/* Session flags (large context, long-lived): a warn chip with the reason in its tooltip. */
+.agents__flag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--tokai-warn) 45%, transparent);
+  color: var(--tokai-warn);
+  font-weight: 600;
+  cursor: help;
+}
+
+.agents .num--warn {
+  color: var(--tokai-warn);
+  font-weight: 600;
+}
+
 .agents__model {
   overflow: hidden;
   text-overflow: ellipsis;
