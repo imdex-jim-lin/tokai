@@ -677,7 +677,6 @@ fn deliver(
             }
         }
     }
-    crate::push::send(&settings, alerts);
 }
 
 /// Reads the public reset feed on its own thread (an 8-second timeout must
