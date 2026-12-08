@@ -11,6 +11,9 @@
 //! active sessions and the measured token history. It runs on its own thread
 //! (see [`process`]) only while its toggle is on, so a slow history read never
 //! holds up the snapshot.
+//! [`feed_alerts`] covers provider-wide reset announcements from the public
+//! feed (`providers::reset_feed`). The feed is fetched on its own thread and
+//! only while one of its two switches is on (see [`check_feed`]).
 //!
 //! State is always tracked, even while alerts are off, so switching them on
 //! does not announce what was already true. The first complete snapshot after
@@ -29,6 +32,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::providers::history::sessions::ActiveSession;
 use crate::providers::history::HourBucket;
+use crate::providers::reset_feed::{self, Feed};
 use crate::providers::{ProviderStatus, ProviderUsage, UsageLimit, UsageSnapshot};
 
 /// A window counts as rolled over when its reset time moves forward by more
@@ -46,6 +50,11 @@ const SPIKE_MULTIPLE: f64 = 2.0;
 /// A weekly window is 6 to 8 days long, as in `weeklyOf` (src/lib/burn.ts).
 const WEEK_MIN_SECS: i64 = 6 * 86_400;
 const WEEK_MAX_SECS: i64 = 8 * 86_400;
+/// A feed announcement older than this is history, not news (a feed seen
+/// after a long time offline must not replay its archive).
+const ANNOUNCE_MAX_AGE_SECS: i64 = 3 * 86_400;
+/// Longest a feed summary may run in a notification body.
+const SUMMARY_CHARS: usize = 180;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -65,6 +74,12 @@ pub struct AlertSettings {
     /// One session burns its tool's weekly limit at more than twice the pace
     /// that lasts to the reset. Off by default: it reads the token history.
     pub session_spike: bool,
+    /// A vendor announces a reset (public feed). Off by default: it reads
+    /// agentresets.com.
+    pub feed_announcements: bool,
+    /// An announced reset is less than `feed_lead_mins` away.
+    pub feed_upcoming: bool,
+    pub feed_lead_mins: u32,
 }
 
 impl Default for AlertSettings {
@@ -78,6 +93,9 @@ impl Default for AlertSettings {
             expiry_reminder: true,
             expiry_lead_mins: 24 * 60,
             session_spike: false,
+            feed_announcements: false,
+            feed_upcoming: false,
+            feed_lead_mins: 60,
         }
     }
 }
@@ -87,6 +105,7 @@ impl AlertSettings {
     pub fn sanitized(mut self) -> Self {
         self.threshold_percent = self.threshold_percent.clamp(1, 99);
         self.expiry_lead_mins = self.expiry_lead_mins.clamp(1, 30 * 24 * 60);
+        self.feed_lead_mins = self.feed_lead_mins.clamp(5, 24 * 60);
         self
     }
 }
@@ -130,6 +149,8 @@ pub enum AlertKind {
     NewBankedReset,
     BankedExpiry,
     SessionSpike,
+    FeedAnnouncement,
+    FeedUpcoming,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,6 +278,8 @@ pub fn evaluate(
                 AlertKind::NewBankedReset => settings.new_banked_reset,
                 AlertKind::BankedExpiry => settings.expiry_reminder,
                 AlertKind::SessionSpike => settings.session_spike,
+                AlertKind::FeedAnnouncement => settings.feed_announcements,
+                AlertKind::FeedUpcoming => settings.feed_upcoming,
             }
             && (!seed || a.kind == AlertKind::BankedExpiry)
     });
@@ -365,6 +388,94 @@ pub fn spikes(
     alerts
 }
 
+/// What the feed alerts remember, in its own file so the feed thread never
+/// races [`process`] over `alerts-state.json`.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedState {
+    /// The first feed only records what is already announced.
+    seeded: bool,
+    /// Event keys in the last feed, announced or recorded.
+    seen: BTreeSet<String>,
+    /// Upcoming resets already reminded, "product|unix time".
+    reminded: BTreeSet<String>,
+}
+
+/// Feed alerts: a new announcement (once per event, only if recent) and an
+/// announced reset coming within the lead time (once per reset, also on the
+/// first feed, as the expiry reminder). A stale feed (the last fetch failed)
+/// runs no condition: an old copy has no news and may miss a cancellation.
+pub fn feed_alerts(
+    state: &mut FeedState,
+    feed: &Feed,
+    fresh: bool,
+    settings: &AlertSettings,
+    now: i64,
+) -> Vec<Alert> {
+    if !fresh {
+        return Vec::new();
+    }
+    let mut alerts = Vec::new();
+    let lead = i64::from(settings.feed_lead_mins.clamp(5, 24 * 60)) * 60;
+    let mut seen = BTreeSet::new();
+    for product in &feed.products {
+        for event in &product.events {
+            let key = event.key(&product.id);
+            let recent = event
+                .at()
+                .is_some_and(|at| at <= now + 3_600 && now - at <= ANNOUNCE_MAX_AGE_SECS);
+            if state.seeded && recent && !state.seen.contains(&key) {
+                let what = if event.banked {
+                    "banked reset"
+                } else {
+                    "limit reset"
+                };
+                let mut body: String = event.summary.chars().take(SUMMARY_CHARS).collect();
+                if event.summary.chars().count() > SUMMARY_CHARS {
+                    body.push('…');
+                }
+                if body.is_empty() {
+                    body = format!("Announced {}.", event.date);
+                }
+                alerts.push(Alert {
+                    kind: AlertKind::FeedAnnouncement,
+                    title: format!("{} {what} announced", product.name),
+                    body,
+                });
+            }
+            seen.insert(key);
+        }
+        if let Some(at) = product
+            .scheduled_for
+            .filter(|at| *at > now && at - now <= lead)
+        {
+            if state.reminded.insert(format!("{}|{at}", product.id)) {
+                alerts.push(Alert {
+                    kind: AlertKind::FeedUpcoming,
+                    title: format!("{} reset in {}", product.name, span(at - now)),
+                    body: "Announced by the vendor. Usage until then still counts.".into(),
+                });
+            }
+        }
+    }
+    state.seen = seen;
+    state.seeded = true;
+    state.reminded.retain(|k| {
+        k.rsplit('|')
+            .next()
+            .and_then(|t| t.parse::<i64>().ok())
+            .is_some_and(|at| at > now)
+    });
+    alerts.retain(|a| {
+        settings.enabled
+            && match a.kind {
+                AlertKind::FeedAnnouncement => settings.feed_announcements,
+                _ => settings.feed_upcoming,
+            }
+    });
+    alerts
+}
+
 /// "Codex weekly limit", "Claude current session limit".
 fn limit_name(provider: &str, label: &str) -> String {
     let label = label.to_lowercase();
@@ -400,6 +511,10 @@ fn settings_path() -> Option<PathBuf> {
 
 fn state_path() -> Option<PathBuf> {
     crate::providers::paths::tokai_cache().map(|d| d.join("alerts-state.json"))
+}
+
+fn feed_state_path() -> Option<PathBuf> {
+    crate::providers::paths::tokai_cache().map(|d| d.join("alerts-feed-state.json"))
 }
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: Option<PathBuf>) -> T {
@@ -441,6 +556,7 @@ static BUSY: Mutex<()> = Mutex::new(());
 /// Spiking sessions already announced; `None` until the first check seeds it.
 /// Kept in memory only: a restart seeds again rather than repeating alerts.
 static SPIKES: Mutex<Option<SpikeState>> = Mutex::new(None);
+static FEED_BUSY: Mutex<()> = Mutex::new(());
 
 /// Called with every complete snapshot. Partial ones (providers still pending)
 /// are ignored so a half-loaded refresh never looks like a reset.
@@ -473,6 +589,7 @@ pub fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
         eprintln!("[tokai] alert state not saved: {err}");
     }
     check_spikes(app, snapshot, &settings);
+    check_feed(app, &settings, now);
 }
 
 /// Sends earlier refused alerts and then `alerts` through `send`. `evaluate`
@@ -499,6 +616,34 @@ fn deliver(
             }
         }
     }
+}
+
+/// Reads the public reset feed on its own thread (an 8-second timeout must
+/// not hold up the snapshot), only while one of its switches is on. A check
+/// still running makes this refresh skip its own.
+fn check_feed(app: &AppHandle, settings: &AlertSettings, now: i64) {
+    if !(settings.enabled && (settings.feed_announcements || settings.feed_upcoming)) {
+        return;
+    }
+    let (app, settings) = (app.clone(), settings.clone());
+    std::thread::spawn(move || {
+        let Ok(_guard) = FEED_BUSY.try_lock() else {
+            return;
+        };
+        let Some((feed, fresh)) = reset_feed::current(now) else {
+            return;
+        };
+        let mut state: FeedState = read_json(feed_state_path());
+        let alerts = feed_alerts(&mut state, &feed, fresh, &settings, now);
+        if let Err(err) = write_json(feed_state_path(), &state) {
+            eprintln!("[tokai] feed alert state not saved: {err}");
+        }
+        for alert in alerts {
+            if let Err(err) = notify(&app, &alert.title, &alert.body) {
+                eprintln!("[tokai] notification failed: {err}");
+            }
+        }
+    });
 }
 
 /// Runs [`spikes`] on its own thread: the history read can take seconds on a
@@ -1080,5 +1225,203 @@ mod tests {
         let old: AlertSettings =
             serde_json::from_str(r#"{"enabled":true,"thresholdPercent":70}"#).unwrap();
         assert!(old.enabled && !old.session_spike && old.threshold_percent == 70);
+    }
+
+    // ---- public reset feed -------------------------------------------------
+
+    use crate::providers::reset_feed::{Event, Product};
+
+    fn feed_on() -> AlertSettings {
+        AlertSettings {
+            feed_announcements: true,
+            feed_upcoming: true,
+            ..on()
+        }
+    }
+
+    fn event(at: i64, banked: bool, summary: &str) -> Event {
+        Event {
+            date: "2026-12-08".into(),
+            time: Some(at),
+            banked,
+            summary: summary.into(),
+        }
+    }
+
+    fn feed(events: Vec<Event>, scheduled_for: Option<i64>) -> Feed {
+        Feed {
+            products: vec![Product {
+                id: "claude".into(),
+                name: "Claude".into(),
+                events,
+                scheduled_for,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_first_feed_records_and_a_later_announcement_alerts_once() {
+        let mut st = FeedState::default();
+        let old = event(NOW - 3_600, false, "Old news");
+        assert!(feed_alerts(
+            &mut st,
+            &feed(vec![old.clone()], None),
+            true,
+            &feed_on(),
+            NOW
+        )
+        .is_empty());
+        let new = event(NOW - 60, false, "One free full reset for everyone.");
+        let both = feed(vec![new.clone(), old.clone()], None);
+        let a = feed_alerts(&mut st, &both, true, &feed_on(), NOW + 300);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].kind, AlertKind::FeedAnnouncement);
+        assert_eq!(a[0].title, "Claude limit reset announced");
+        assert_eq!(a[0].body, "One free full reset for everyone.");
+        assert!(feed_alerts(&mut st, &both, true, &feed_on(), NOW + 600).is_empty());
+        // A banked credit says so; an empty summary falls back to the day.
+        let banked = event(NOW, true, "");
+        let a = feed_alerts(
+            &mut st,
+            &feed(vec![banked], None),
+            true,
+            &feed_on(),
+            NOW + 900,
+        );
+        assert_eq!(a[0].title, "Claude banked reset announced");
+        assert_eq!(a[0].body, "Announced 2026-12-08.");
+    }
+
+    #[test]
+    fn old_announcements_and_stale_feeds_stay_quiet() {
+        let mut st = FeedState::default();
+        feed_alerts(&mut st, &feed(vec![], None), true, &feed_on(), NOW);
+        // Seen for the first time, but four days old: history, not news.
+        let archive = event(NOW - 4 * 86_400, false, "Archive");
+        assert!(feed_alerts(&mut st, &feed(vec![archive], None), true, &feed_on(), NOW).is_empty());
+        // A stale copy runs nothing and changes nothing.
+        let new = event(NOW, false, "New");
+        assert!(feed_alerts(
+            &mut st,
+            &feed(vec![new.clone()], None),
+            false,
+            &feed_on(),
+            NOW
+        )
+        .is_empty());
+        assert_eq!(
+            feed_alerts(&mut st, &feed(vec![new], None), true, &feed_on(), NOW).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_long_summary_is_cut() {
+        let mut st = FeedState::default();
+        feed_alerts(&mut st, &feed(vec![], None), true, &feed_on(), NOW);
+        let long = "é".repeat(400);
+        let a = feed_alerts(
+            &mut st,
+            &feed(vec![event(NOW, false, &long)], None),
+            true,
+            &feed_on(),
+            NOW,
+        );
+        assert_eq!(a[0].body.chars().count(), SUMMARY_CHARS + 1);
+        assert!(a[0].body.ends_with('…'));
+    }
+
+    #[test]
+    fn an_announced_reset_inside_the_lead_reminds_once_even_on_the_first_feed() {
+        let mut st = FeedState::default();
+        let at = NOW + 45 * 60;
+        // Two hours away with a one-hour lead: not yet.
+        assert!(feed_alerts(
+            &mut st,
+            &feed(vec![], Some(at)),
+            true,
+            &feed_on(),
+            at - 7_200
+        )
+        .is_empty());
+        let a = feed_alerts(&mut st, &feed(vec![], Some(at)), true, &feed_on(), NOW);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].kind, AlertKind::FeedUpcoming);
+        assert_eq!(a[0].title, "Claude reset in 45m");
+        assert!(
+            feed_alerts(&mut st, &feed(vec![], Some(at)), true, &feed_on(), NOW + 60).is_empty()
+        );
+        // Past: forgotten. A new time for the same product reminds again.
+        feed_alerts(&mut st, &feed(vec![], None), true, &feed_on(), at + 60);
+        assert!(st.reminded.is_empty());
+        let later = at + 86_400;
+        assert_eq!(
+            feed_alerts(
+                &mut st,
+                &feed(vec![], Some(later)),
+                true,
+                &feed_on(),
+                later - 600
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn feed_switches_are_honored_and_off_by_default() {
+        let d = AlertSettings::default();
+        assert!(!d.feed_announcements && !d.feed_upcoming && d.feed_lead_mins == 60);
+        let at = NOW + 600;
+        let run = |settings: AlertSettings| {
+            let mut st = FeedState::default();
+            feed_alerts(&mut st, &feed(vec![], None), true, &settings, NOW - 60);
+            feed_alerts(
+                &mut st,
+                &feed(vec![event(NOW, false, "x")], Some(at)),
+                true,
+                &settings,
+                NOW,
+            )
+            .iter()
+            .map(|a| a.kind)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            run(feed_on()),
+            vec![AlertKind::FeedAnnouncement, AlertKind::FeedUpcoming]
+        );
+        assert_eq!(
+            run(AlertSettings {
+                feed_upcoming: false,
+                ..feed_on()
+            }),
+            vec![AlertKind::FeedAnnouncement]
+        );
+        assert_eq!(
+            run(AlertSettings {
+                feed_announcements: false,
+                ..feed_on()
+            }),
+            vec![AlertKind::FeedUpcoming]
+        );
+        assert!(run(AlertSettings {
+            enabled: false,
+            ..feed_on()
+        })
+        .is_empty());
+        // The lead is clamped to 5 minutes .. 1 day.
+        let s = AlertSettings {
+            feed_lead_mins: 0,
+            ..feed_on()
+        }
+        .sanitized();
+        assert_eq!(s.feed_lead_mins, 5);
+        let s = AlertSettings {
+            feed_lead_mins: 99_999,
+            ..feed_on()
+        }
+        .sanitized();
+        assert_eq!(s.feed_lead_mins, 1_440);
     }
 }
