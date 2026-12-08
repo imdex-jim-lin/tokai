@@ -1,3 +1,4 @@
+mod alerts;
 mod commands;
 mod providers;
 mod window;
@@ -46,6 +47,7 @@ pub fn run() {
                 let _ = window::show_panel(app);
             }
         }))
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -71,7 +73,10 @@ pub fn run() {
             commands::set_panel_shape,
             commands::get_usage_snapshot,
             commands::get_usage_history,
-            commands::set_window_opacity
+            commands::set_window_opacity,
+            commands::get_alert_settings,
+            commands::set_alert_settings,
+            commands::send_test_notification
         ])
         .setup(|app| {
             let show_i = MenuItem::with_id(app, "show", "Show / Hide", true, None::<&str>)?;
