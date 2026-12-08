@@ -36,6 +36,7 @@ const SESSION_FILES: usize = 6;
 /// Snapshots older than this are shown with Low confidence.
 const STALE_AFTER_SECS: i64 = 15 * 60;
 
+#[derive(Default)]
 struct CodexAuth {
     access_token: Option<String>,
     account_id: Option<String>,
@@ -51,7 +52,27 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
             "Install Codex, then run codex login.".into(),
         ));
     }
-    let auth = load_auth(&home)?;
+    collect_with_auth(&home, load_auth(&home))
+}
+
+/// Everything after the sign-in read, so a test can pass the read's outcome.
+fn collect_with_auth(
+    home: &Path,
+    auth: Result<CodexAuth, ProviderError>,
+) -> Result<ProviderBundle, ProviderError> {
+    // A credential store that refused (a denied prompt, a locked keyring) still
+    // leaves the session logs; their limits show, with the sign-in error kept.
+    let (auth, store_err) = match auth {
+        Ok(auth) => (auth, None),
+        Err(ProviderError::Auth(msg)) => (
+            CodexAuth {
+                chatgpt: true,
+                ..Default::default()
+            },
+            Some(msg),
+        ),
+        Err(err) => return Err(err),
+    };
 
     if !auth.chatgpt {
         if auth.has_api_key {
@@ -95,7 +116,10 @@ pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
         (Some(_), true) => {
             ProviderError::Auth("Codex sign-in expired. Open Codex once to refresh it.".into())
         }
-        (None, _) => ProviderError::Missing("Codex access token missing".into()),
+        (None, _) => match store_err {
+            Some(msg) => ProviderError::Auth(msg),
+            None => ProviderError::Missing("Codex access token missing".into()),
+        },
     };
     eprintln!("[tokai] codex live usage failed ({live_err}); falling back to session logs");
 
@@ -436,6 +460,55 @@ fn ago(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_credential_store_still_shows_the_session_log_limits() {
+        let home = std::env::temp_dir().join(format!("tokai-a07-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("sessions")).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let line = format!(
+            r#"{{"timestamp":"{}Z","payload":{{"rate_limits":{{"primary":{{"used_percent":42,"window_minutes":10080,"resets_at":{}}}}}}}}}"#,
+            now - 60,
+            now + 86_400
+        );
+        // parse_iso_to_unix wants a date; write it as one.
+        let iso = |t: i64| {
+            let (d, s) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+            let (y, m, dd) = civil(d);
+            format!(
+                "{y:04}-{m:02}-{dd:02}T{:02}:{:02}:{:02}Z",
+                s / 3600,
+                s % 3600 / 60,
+                s % 60
+            )
+        };
+        let line = line.replace(&format!("{}Z", now - 60), &iso(now - 60));
+        fs::write(home.join("sessions").join("s.jsonl"), format!("{line}\n")).unwrap();
+        let denied = Err(ProviderError::Auth(
+            "Could not read Codex's sign-in (denied).".into(),
+        ));
+        let got = collect_with_auth(&home, denied);
+        let _ = fs::remove_dir_all(&home);
+        let bundle = got.expect("the session logs still show the limits");
+        assert!(!bundle.provider.limits.is_empty());
+    }
+
+    /// Days since 1970-01-01 to (year, month, day).
+    fn civil(z: i64) -> (i64, i64, i64) {
+        let z = z + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        (yoe + era * 400 + i64::from(m <= 2), m, d)
+    }
 
     #[test]
     fn a_failed_reset_lookup_is_retried_soon() {
