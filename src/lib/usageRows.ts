@@ -70,7 +70,16 @@ export function keepLastFigures(prev: UsageSnapshot, next: UsageSnapshot): Usage
     const old = prev.providers.find((o) => o.source === p.source && o.status !== "not_set_up" && hasFigures(o));
     return old ? { ...old, status: "error" as const, note: p.note } : p;
   });
-  return { ...next, providers };
+  // Claude's figures also fill the hero ring, the account chips and its model rows.
+  const claudeKept = providers.some((p, i) => p.source === "claude" && p !== next.providers[i]);
+  if (!claudeKept) return { ...next, providers };
+  return {
+    ...next,
+    providers,
+    kpis: prev.kpis,
+    account: { ...prev.account, planModeNote: next.account.planModeNote },
+    models: [...prev.models.filter((m) => m.source === "claude"), ...next.models.filter((m) => m.source !== "claude")],
+  };
 }
 
 /** A refresh that ran out of time: rows already shown stay, tools still checking are marked failed. */

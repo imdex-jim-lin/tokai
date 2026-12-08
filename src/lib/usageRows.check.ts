@@ -81,5 +81,30 @@ assert(!isSnapshot({ ...good, providers: [{ source: "cursor" }] }), "A05: a prov
 assert(!isSnapshot({ ...good, account: {} }), "A05: an account with no pockets passes");
 assert(!isSnapshot(null), "A05: null passes");
 
+// F01: a failed Claude read also keeps the hero ring (kpis), the account and Claude's model rows.
+{
+  const weekly = { label: "Weekly", usedPercent: 62, resetsIn: "2d" };
+  const prev = {
+    ...snap([row("claude", { limits: [weekly], fetchedAt: 1000 })]),
+    kpis: { primaryUsedPercent: 62, primaryLabel: "Weekly" },
+    account: { planLabel: "Max", planModeNote: "On plan" },
+    models: [{ id: "claude-opus", source: "claude", usedPercent: 40 }, { id: "gpt", source: "codex", usedPercent: 5 }],
+  } as unknown as UsageSnapshot;
+  const next = {
+    ...snap([row("claude", { status: "error", note: "Sign-in expired.", confidence: "unavailable" })]),
+    kpis: { primaryUsedPercent: 0, primaryLabel: "Weekly" },
+    account: { planLabel: "", planModeNote: "Claude usage is not available. Sign-in expired." },
+    models: [{ id: "gpt", source: "codex", usedPercent: 7 }],
+  } as unknown as UsageSnapshot;
+  const kept = keepLastFigures(prev, next);
+  assert(kept.kpis.primaryUsedPercent === 62, "F01: a Claude error emptied the hero ring");
+  assert(kept.account.planLabel === "Max", "F01: a Claude error dropped the plan");
+  assert(kept.account.planModeNote.startsWith("Claude usage is not available"), "F01: the kept account hides the error");
+  assert(kept.models.map((m) => `${m.id}:${m.usedPercent}`).join() === "claude-opus:40,gpt:7", "F01: Claude model rows lost or others stale");
+  // Another tool failing leaves Claude's live kpis alone.
+  const other = keepLastFigures(prev, { ...prev, providers: [row("claude", { limits: [weekly] }), row("codex", { status: "error" })] } as UsageSnapshot);
+  assert(other.kpis === prev.kpis, "F01: kpis replaced when Claude did not fail");
+}
+
 if (failures.length) throw new Error(`usageRows checks failed:\n${failures.join("\n")}`);
 console.log("usageRows checks passed");
