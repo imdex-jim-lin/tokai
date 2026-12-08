@@ -16,7 +16,7 @@ export async function getUsageHistory(days = HISTORY_DAYS): Promise<UsageHistory
     const { sampleHistory } = await import("../mocks/history");
     return sampleHistory();
   }
-  const history = await invoke<UsageHistory>("get_usage_history", { days });
+  const history = mergeHistory(cachedHistory(), await invoke<UsageHistory>("get_usage_history", { days }));
   rememberHistory(history);
   return history;
 }
@@ -42,6 +42,29 @@ export function cachedHistory(): UsageHistory | null {
   return lastHistory;
 }
 
+/**
+ * A source that failed this read keeps its last good buckets, marked with the
+ * time they were read, so a partial failure never passes as a fresh total.
+ */
+export function mergeHistory(prev: UsageHistory | null, next: UsageHistory): UsageHistory {
+  if (!prev) return next;
+  const sources = next.sources.map((s) => {
+    if (s.status !== "error") return s;
+    const old = prev.sources.find((o) => o.source === s.source);
+    const kept = prev.buckets.some((b) => b.source === s.source);
+    return old && old.status !== "not_set_up" && kept ? { ...s, readAt: old.readAt ?? prev.readAt } : s;
+  });
+  const carried = new Set(sources.filter((s) => s.readAt).map((s) => s.source));
+  return {
+    ...next,
+    sources,
+    buckets: [
+      ...next.buckets.filter((b) => !carried.has(b.source)),
+      ...prev.buckets.filter((b) => carried.has(b.source)),
+    ],
+  };
+}
+
 function rememberHistory(history: UsageHistory) {
   lastHistory = history;
   try {
@@ -52,6 +75,22 @@ function rememberHistory(history: UsageHistory) {
 }
 
 /** How old a read is: "just now", "12m ago", "3h ago", "2d ago". */
+/** What the Analytics status line adds per source: failed reads and cut-short ones. */
+export function sourceNotes(
+  sources: UsageHistory["sources"],
+  names: Record<string, string>,
+  nowMs = Date.now(),
+): string {
+  return sources
+    .map((s) => {
+      if (s.readAt) return `. ${names[s.source]} failed, showing its read from ${ageText(s.readAt, nowMs)}`;
+      if (s.status === "partial") return `. ${names[s.source]} history is incomplete: ${s.note}`;
+      if (s.status === "error") return `. ${names[s.source]} failed: ${s.note}`;
+      return "";
+    })
+    .join("");
+}
+
 export function ageText(readAt: number, nowMs = Date.now()): string {
   const age = Math.max(0, Math.floor(nowMs / 1000) - readAt);
   if (age < 60) return "just now";
@@ -74,13 +113,21 @@ export function freshTokens(b: Pick<HourBucket, "input" | "output" | "cacheWrite
   return b.input + b.output + b.cacheWrite;
 }
 
+/**
+ * Buckets are 15-minute slots, so every local midnight and hour (Kolkata +5:30,
+ * Kathmandu +5:45) is a slot edge; a slot's middle decides its day and hour.
+ */
+export const SLOT = 900;
+const middle = (b: HourBucket) => b.hour + SLOT / 2;
+
 export function inRange(
   buckets: HourBucket[],
   range: RangeKey,
   source: SourceId,
+  now = new Date(),
 ): HourBucket[] {
-  const since = rangeStart(range);
-  return buckets.filter((b) => b.hour >= since && (source === "all" || b.source === source));
+  const since = rangeStart(range, now);
+  return buckets.filter((b) => middle(b) >= since && (source === "all" || b.source === source));
 }
 
 export type Totals = {
@@ -120,26 +167,33 @@ export type Column = {
 };
 
 /** Hourly columns for Today, daily columns otherwise, in local time. */
-export function columns(buckets: HourBucket[], range: RangeKey): Column[] {
-  const now = new Date();
+export function columns(buckets: HourBucket[], range: RangeKey, now = new Date()): Column[] {
   const cols: Column[] = [];
   const empty = () => ({ claude: 0, codex: 0, cursor: 0, opencode: 0, agy: 0 });
   if (range === "today") {
-    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    for (let h = 0; h < 24; h++) {
-      const start = new Date(midnight.getTime() + h * 3_600_000);
+    // Slots step through real instants, so a fall-back day has 25 and a
+    // spring-forward day 23, and a repeated hour keeps its own slot.
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() / 1000;
+    const hh = (secs: number) => String(new Date(secs * 1000).getHours()).padStart(2, "0");
+    const zone = (secs: number) =>
+      new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+        .formatToParts(new Date(secs * 1000))
+        .find((p) => p.type === "timeZoneName")?.value ?? "";
+    const oddDay = next - midnight !== 86_400;
+    for (let start = midnight; start < next; start += 3600) {
+      const h = new Date(start * 1000).getHours();
       cols.push({
-        start: Math.floor(start.getTime() / 1000),
-        label: h % 6 === 0 ? `${String(h).padStart(2, "0")}:00` : "",
-        title: `${String(h).padStart(2, "0")}:00–${String(h + 1).padStart(2, "0")}:00`,
+        start,
+        label: h % 6 === 0 ? `${hh(start)}:00` : "",
+        title: `${hh(start)}:00–${hh(start + 3600)}:00${oddDay ? ` ${zone(start)}` : ""}`,
         bySource: empty(),
         total: 0,
       });
     }
     for (const b of buckets) {
-      const h = new Date(b.hour * 1000).getHours();
-      const col = cols[h];
-      if (!col || b.hour < col.start - 3600) continue;
+      const col = cols[Math.floor((middle(b) - midnight) / 3600)];
+      if (!col) continue;
       col.bySource[b.source] += freshTokens(b);
       col.total += freshTokens(b);
     }
@@ -166,7 +220,7 @@ export function columns(buckets: HourBucket[], range: RangeKey): Column[] {
     cols.push(col);
   }
   for (const b of buckets) {
-    const col = index.get(new Date(b.hour * 1000).toDateString());
+    const col = index.get(new Date(middle(b) * 1000).toDateString());
     if (!col) continue;
     col.bySource[b.source] += freshTokens(b);
     col.total += freshTokens(b);
@@ -201,7 +255,7 @@ export function byModel(buckets: HourBucket[]): ModelRow[] {
 export function weekGrid(buckets: HourBucket[]): number[][] {
   const grid = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
   for (const b of buckets) {
-    const d = new Date(b.hour * 1000);
+    const d = new Date(middle(b) * 1000);
     const weekday = (d.getDay() + 6) % 7;
     grid[weekday][d.getHours()] += freshTokens(b);
   }

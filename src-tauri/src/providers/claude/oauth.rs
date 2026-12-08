@@ -56,12 +56,7 @@ impl UsageProvider for ClaudeOauthProvider {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let account = root
-            .pointer("/claudeAiOauth/accountUuid")
-            .or_else(|| root.pointer("/claudeAiOauth/organizationUuid"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let account = cache_identity(&root);
 
         let (raw, fetched_ms) = match live_or_cached(&access, &account, expired)? {
             Live::Fetched(raw, at) | Live::Cached(raw, at) => (raw, at),
@@ -339,11 +334,9 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
             let raw: Value = response
                 .into_json()
                 .map_err(|e| ProviderError::Parse(format!("oauth usage json: {e}")))?;
-            cache.fetched_ms = now;
-            cache.backoff_until_ms = 0;
-            cache.usage = Some(raw.clone());
+            let live = accept_usage(&mut cache, raw, now);
             save_live_cache(&cache);
-            Ok(Live::Fetched(raw, now))
+            live
         }
         Err(ureq::Error::Status(401 | 403, _)) => {
             remembered(&cache).ok_or_else(|| ProviderError::Auth(EXPIRED.into()))
@@ -371,6 +364,45 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
     }
 }
 
+/// Whose figures the on-disk cache holds: the account id. Older logins have
+/// none, and an organization id is shared by every seat of a Team, so they
+/// key on a hash of their own refresh (else access) token instead; a refresh
+/// then costs one cache miss. The token itself is never written.
+fn cache_identity(root: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let field = |name: &str| {
+        root.pointer(&format!("/claudeAiOauth/{name}"))
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+    };
+    if let Some(account) = field("accountUuid") {
+        return account.to_string();
+    }
+    let token = field("refreshToken")
+        .or_else(|| field("accessToken"))
+        .unwrap_or("");
+    let digest = Sha256::digest(token.as_bytes());
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("token:{hex}")
+}
+
+/// Records a fresh usage body in `cache` only when it decodes, so a malformed
+/// reply never replaces the last good figures.
+fn accept_usage(cache: &mut LiveCache, raw: Value, now: u64) -> Result<Live, ProviderError> {
+    if let Err(e) = serde_json::from_value::<OauthUsage>(raw.clone()) {
+        eprintln!("[tokai] claude oauth usage body rejected: {e}");
+        return cache
+            .usage
+            .clone()
+            .map(|u| Live::Cached(u, cache.fetched_ms))
+            .ok_or_else(|| ProviderError::Parse(format!("oauth usage json: {e}")));
+    }
+    cache.fetched_ms = now;
+    cache.backoff_until_ms = 0;
+    cache.usage = Some(raw.clone());
+    Ok(Live::Fetched(raw, now))
+}
+
 fn ago(secs: u64) -> String {
     match secs {
         s if s < 3_600 => format!("{}m", (s / 60).max(1)),
@@ -388,7 +420,7 @@ fn load_credentials() -> Result<Value, ProviderError> {
     if path.exists() {
         return read_json(&path);
     }
-    if let Some(raw) = keychain_credentials() {
+    if let Some(raw) = keychain_credentials()? {
         return serde_json::from_str(&raw)
             .map_err(|e| ProviderError::Parse(format!("parse Claude Code Keychain item: {e}")));
     }
@@ -401,12 +433,18 @@ fn load_credentials() -> Result<Value, ProviderError> {
 /// Claude Code stores the same JSON as the credentials file under the
 /// `Claude Code-credentials` service, with the login name as the account.
 /// macOS only; compiled everywhere so Linux builds type-check it.
-fn keychain_credentials() -> Option<String> {
+fn keychain_credentials() -> Result<Option<String>, ProviderError> {
     if !cfg!(target_os = "macos") {
-        return None;
+        return Ok(None);
     }
-    let user = std::env::var("USER").ok().filter(|u| !u.is_empty())?;
-    crate::providers::secrets::read("Claude Code-credentials", &user)
+    let Some(user) = std::env::var("USER").ok().filter(|u| !u.is_empty()) else {
+        return Ok(None);
+    };
+    crate::providers::secrets::read("Claude Code-credentials", &user).map_err(|e| {
+        ProviderError::Auth(format!(
+            "Could not read Claude Code's sign-in from the Keychain ({e}). Allow Tokai to use it."
+        ))
+    })
 }
 
 fn token_expired(root: &Value) -> bool {
@@ -532,6 +570,60 @@ struct LimitModel {
 mod tests {
     use super::*;
     use crate::providers::UsageProvider;
+
+    #[test]
+    fn two_seats_never_share_a_cache_identity() {
+        let creds = |account: Option<&str>, org: &str, refresh: &str| {
+            let mut o = serde_json::json!({ "organizationUuid": org, "refreshToken": refresh, "accessToken": "a" });
+            if let Some(a) = account {
+                o["accountUuid"] = a.into();
+            }
+            serde_json::json!({ "claudeAiOauth": o })
+        };
+        // The account id wins and is stable across token refreshes.
+        assert_eq!(
+            cache_identity(&creds(Some("acc-1"), "org", "r1")),
+            cache_identity(&creds(Some("acc-1"), "org", "r2"))
+        );
+        // Without an account id, two seats in one Team organization differ.
+        assert_ne!(
+            cache_identity(&creds(None, "org", "seat-a")),
+            cache_identity(&creds(None, "org", "seat-b")),
+            "two seats of one organization share a cache"
+        );
+        // The token itself is never written.
+        assert!(!cache_identity(&creds(None, "org", "seat-a")).contains("seat-a"));
+        // The bare organization id never matches an account's figures.
+        assert_ne!(cache_identity(&creds(None, "org", "r")), "org");
+    }
+
+    #[test]
+    fn a_malformed_usage_body_keeps_the_last_good_one() {
+        let good = serde_json::json!({ "seven_day": { "utilization": 40.0 } });
+        let mut cache = LiveCache {
+            account: "a".into(),
+            fetched_ms: 1_000,
+            usage: Some(good.clone()),
+            ..Default::default()
+        };
+        let bad = serde_json::json!({ "seven_day": { "utilization": "forty" } });
+        let live = accept_usage(&mut cache, bad, 9_000);
+        assert_eq!(
+            cache.usage,
+            Some(good.clone()),
+            "bad body replaced the cache"
+        );
+        assert_eq!(cache.fetched_ms, 1_000);
+        assert!(matches!(live, Ok(Live::Cached(v, 1_000)) if v == good));
+        // With nothing cached the error surfaces.
+        let mut empty = LiveCache::default();
+        let bad = serde_json::json!({ "seven_day": { "utilization": "forty" } });
+        assert!(matches!(
+            accept_usage(&mut empty, bad, 9_000),
+            Err(ProviderError::Parse(_))
+        ));
+        assert!(empty.usage.is_none());
+    }
 
     #[test]
     fn expiry_reads_milliseconds_or_seconds() {

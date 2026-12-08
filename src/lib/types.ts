@@ -31,11 +31,11 @@ export type ResetGrant = {
   count: number;
 };
 
-/** Tokens one model used in one UTC hour, measured from the tool's own records. */
+/** Tokens one model used in one 15-minute slot (`SLOT` in history.ts), measured from the tool's own records. */
 export type HourBucket = {
   source: Exclude<SourceId, "all">;
   model: string;
-  /** Start of the hour, unix seconds. */
+  /** Start of the 15-minute slot, unix seconds (the name predates slots). */
   hour: number;
   input: number;
   output: number;
@@ -65,8 +65,11 @@ export type ActiveSession = {
 
 export type HistorySource = {
   source: Exclude<SourceId, "all">;
-  status: "ok" | "not_set_up" | "error";
+  /** "partial": read, but cut short (Cursor page limit); the note gives the counts. */
+  status: "ok" | "partial" | "not_set_up" | "error";
   note: string;
+  /** Set when this read failed and the source shows the buckets of an earlier read, from this time. */
+  readAt?: number;
 };
 
 export type UsageHistory = {

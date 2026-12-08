@@ -2,8 +2,8 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-j
 import { ModelMark } from "../../components/icons";
 import { burnNow, projectWeekly, spanText, weeklyCurve, weeklyOf, type Weekly } from "../../lib/burn";
 import { compact, modelName } from "../../lib/history";
-import { burnShares, getActiveSessions, idleText } from "../../lib/sessions";
-import type { ActiveSession, HourBucket, ProviderUsage } from "../../lib/types";
+import { TOOL_NAMES, burnShares, getActiveSessions, idleText, sessionsFor } from "../../lib/sessions";
+import type { ActiveSession, HourBucket, ProviderUsage, SourceId } from "../../lib/types";
 import "../../styles/live.css";
 
 const HOUR = 3600;
@@ -27,6 +27,8 @@ type LiveViewProps = {
   buckets: HourBucket[];
   /** Milliseconds, ticks every 30 s. */
   now: number;
+  /** The tool picked in the sidebar, or all. */
+  source: SourceId;
 };
 
 /** Burn-rate gauge, weekly quota chart and active agents: the live picture of the plan. */
@@ -46,7 +48,7 @@ export default function LiveView(props: LiveViewProps) {
         </section>
       </div>
       <section class="card">
-        <ActiveAgents providers={props.providers} now={props.now} />
+        <ActiveAgents source={props.source} now={props.now} />
       </section>
     </div>
   );
@@ -345,8 +347,12 @@ function WeeklyQuota(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: nu
 
 // --- Active agents --------------------------------------------------------
 
-function ActiveAgents(props: { providers: ProviderUsage[]; now: number }) {
-  const [sessions, setSessions] = createSignal<ActiveSession[] | null>(null);
+function ActiveAgents(props: { source: SourceId; now: number }) {
+  const [read, setSessions] = createSignal<ActiveSession[] | null>(null);
+  const sessions = () => {
+    const all = read();
+    return all && sessionsFor(all, props.source);
+  };
   const [error, setError] = createSignal<string | null>(null);
   let loading = false;
 
@@ -370,9 +376,7 @@ function ActiveAgents(props: { providers: ProviderUsage[]; now: number }) {
   });
 
   const shares = createMemo(() => burnShares(sessions() ?? []));
-  const sourceName = (source: string) =>
-    props.providers.find((p) => p.source === source)?.name ??
-    source[0].toUpperCase() + source.slice(1);
+  const sourceName = (source: ActiveSession["source"]) => TOOL_NAMES[source] ?? source;
 
   return (
     <>

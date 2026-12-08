@@ -13,6 +13,8 @@ import type { HourBucket, ProviderUsage, SourceId, UsageLimit } from "./types";
 
 type Source = Exclude<SourceId, "all">;
 const HOUR = 3600;
+/** Bucket length, as `SLOT` in history.ts (kept here so this file has no runtime imports). */
+const SLOT = 900;
 const WEEK_MIN = 6 * 24 * HOUR;
 const WEEK_MAX = 8 * 24 * HOUR;
 
@@ -23,6 +25,8 @@ export type Weekly = {
   /** Window start and end, unix seconds. */
   start: number;
   end: number;
+  /** When the meter was read (the provider's fetchedAt), unix seconds. */
+  seenAt?: number | null;
 };
 
 /**
@@ -51,6 +55,7 @@ export function weeklyOf(provider: ProviderUsage): Weekly | null {
     limit,
     start: limit.resetsAt - limit.windowSecs,
     end: limit.resetsAt,
+    seenAt: provider.fetchedAt ?? null,
   };
 }
 
@@ -62,7 +67,7 @@ function fresh(b: HourBucket): number {
 export function tokensBetween(buckets: HourBucket[], source: Source, from: number, to: number): number {
   let sum = 0;
   for (const b of buckets) {
-    if (b.source === source && b.hour + HOUR > from && b.hour < to) sum += fresh(b);
+    if (b.source === source && b.hour + SLOT > from && b.hour < to) sum += fresh(b);
   }
   return sum;
 }
@@ -158,7 +163,10 @@ export function projectLimit(
 ): Projection | null {
   const weekly = weeklyOf(provider);
   if (weekly && weekly.limit === limit) {
-    return projectWeekly(buckets, weekly, now) ?? projectAverage(limit, now);
+    // Measured tokens decide, even when the last 24 h were idle (no run-out);
+    // the meter's average stands in only when there are none.
+    const measured = tokensBetween(buckets, weekly.source, weekly.start, now) > 0;
+    return measured ? projectWeekly(buckets, weekly, now) : projectAverage(limit, now);
   }
   return projectAverage(limit, now);
 }
@@ -171,8 +179,11 @@ export type CurvePoint = { t: number; pct: number };
  */
 export function weeklyCurve(buckets: HourBucket[], w: Weekly, now: number): CurvePoint[] | null {
   const used = w.limit.usedPercent;
+  // The meter covers its own window up to when it was read: an expired or old
+  // meter must not absorb the next window's tokens.
+  const until = Math.min(now, w.end, w.seenAt ?? now);
   const mine = buckets
-    .filter((b) => b.source === w.source && b.hour + HOUR > w.start && b.hour < now && fresh(b) > 0)
+    .filter((b) => b.source === w.source && b.hour + SLOT > w.start && b.hour < until && fresh(b) > 0)
     .sort((a, b) => a.hour - b.hour);
   const total = mine.reduce((n, b) => n + fresh(b), 0);
   if (!total || used <= 0) return null;
@@ -180,9 +191,9 @@ export function weeklyCurve(buckets: HourBucket[], w: Weekly, now: number): Curv
   let cum = 0;
   for (const b of mine) {
     cum += fresh(b);
-    points.push({ t: Math.min(b.hour + HOUR, now), pct: (used * cum) / total });
+    points.push({ t: Math.min(b.hour + SLOT, until), pct: (used * cum) / total });
   }
-  if (points[points.length - 1].t < now) points.push({ t: now, pct: used });
+  if (points[points.length - 1].t < until) points.push({ t: until, pct: used });
   return points;
 }
 

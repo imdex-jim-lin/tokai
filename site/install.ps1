@@ -18,7 +18,8 @@ $ProgressPreference = 'SilentlyContinue'  # Invoke-WebRequest is far faster with
 
 $repo = if ($env:TOKAI_REPO) { $env:TOKAI_REPO } else { 'rsaz/tokai' }
 $version = if ($env:TOKAI_VERSION) { $env:TOKAI_VERSION } else { 'latest' }
-$dryRun = [bool]$env:TOKAI_DRY_RUN
+# Only an explicit yes: [bool] of any non-empty string, "0" and "false" too, is true.
+$dryRun = $env:TOKAI_DRY_RUN -in @('1', 'true', 'yes')
 
 $api = if ($version -eq 'latest') {
   "https://api.github.com/repos/$repo/releases/latest"

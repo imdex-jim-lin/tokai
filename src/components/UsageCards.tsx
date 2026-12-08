@@ -103,7 +103,9 @@ export default function UsageCards(props: {
       // A provider missing from a loaded snapshot was never collected: treat it as not set up.
       const status = provider?.status ?? (provider ? "connected" : "not_set_up");
       const reason = provider?.note?.trim() || (source === "claude" ? props.claudeNote : "");
-      const note = limits.length || info.length ? null : unavailableNote(name, status, reason);
+      // A failed read that kept the last figures still says why it failed.
+      const note =
+        (limits.length || info.length) && status !== "error" ? null : unavailableNote(name, status, reason);
       return {
         source,
         name,
@@ -112,7 +114,7 @@ export default function UsageCards(props: {
         api,
         info,
         note,
-        stale: staleLabel(provider?.fetchedAt),
+        stale: staleLabel(provider?.fetchedAt, Date.now(), status === "error"),
         status,
         reason,
         checking: pending().includes(source),

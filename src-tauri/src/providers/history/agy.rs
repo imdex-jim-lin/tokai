@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 
+use rusqlite::types::ValueRef;
 use rusqlite::Statement;
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +22,7 @@ use super::sessions::{
 use super::{add_to, load_index, save_index, HourBucket, SourceRead, Tokens, Totals};
 
 const INDEX: &str = "history-agy";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// A conversation changed this recently may still be writing its steps.
 const LIVE_SECS: i64 = 600;
 /// The card reads at most this many of a conversation's newest calls.
@@ -148,6 +149,7 @@ enum Call {
 
 /// Counts the calls from `from_idx` on and returns the next unread row. In a
 /// live conversation, a call whose steps are not written yet holds the cursor back.
+/// `totals` changes only on success, so an error keeps calls and cursor in step.
 fn read_file(
     path: &Path,
     from_idx: i64,
@@ -161,19 +163,27 @@ fn read_file(
         db.prepare("SELECT idx, data FROM gen_metadata WHERE idx >= ?1 ORDER BY idx")?;
     let mut rows = calls.query([from_idx])?;
     let mut next = from_idx;
+    let mut added = Vec::new();
     while let Some(row) = rows.next()? {
         let idx: i64 = row.get(0)?;
-        let data: Vec<u8> = row.get::<_, Option<Vec<u8>>>(1)?.unwrap_or_default();
-        match parse_call(&data, |step_idx| step_time(&mut step, step_idx)) {
+        // The column is BLOB, but SQLite lets a row hold TEXT: parse its bytes.
+        let data = match row.get_ref(1)? {
+            ValueRef::Blob(b) | ValueRef::Text(b) => b,
+            _ => &[],
+        };
+        match parse_call(data, |step_idx| step_time(&mut step, step_idx)) {
             Call::Turn(at, model, tokens) => {
                 if at >= since {
-                    add_to(totals, "agy", &model, at, &tokens);
+                    added.push((at, model, tokens));
                 }
             }
             Call::Pending if live => break,
             Call::Pending | Call::Skip => {}
         }
         next = idx + 1;
+    }
+    for (at, model, tokens) in added {
+        add_to(totals, "agy", &model, at, &tokens);
     }
     Ok(next)
 }
@@ -463,6 +473,45 @@ mod tests {
         assert_eq!(sum(&old), (30, 1));
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_later_row_never_adds_the_earlier_calls_again() {
+        let dir = std::env::temp_dir().join(format!("tokai-agy-h02-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c1.db");
+        let _ = std::fs::remove_file(&path);
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);
+             CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER);",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO steps VALUES (1, 0, ?1)",
+            [step_meta(1_796_186_520)],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO gen_metadata VALUES (0, ?1, 0)",
+            [call("m", [100, 0, 0, 0], &[1])],
+        )
+        .unwrap();
+        // A TEXT value in the BLOB column.
+        db.execute("INSERT INTO gen_metadata VALUES (1, 'not protobuf', 0)", [])
+            .unwrap();
+        drop(db);
+
+        let mut totals = HashMap::new();
+        let mut next = 0;
+        for _ in 0..3 {
+            if let Ok(n) = read_file(&path, next, 0, false, &mut totals) {
+                next = n;
+            }
+        }
+        let input: u64 = totals.values().map(|b| b.input).sum();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(input, 100, "earlier calls were added again on each retry");
     }
 
     #[test]

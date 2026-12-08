@@ -5,6 +5,7 @@
 import {
   burnNow,
   projectAverage,
+  projectLimit,
   projectWeekly,
   runOutText,
   spanText,
@@ -89,6 +90,17 @@ near(curve[curve.length - 1].pct, 60, 1e-9, "curve ends at the live meter");
 check(curve[curve.length - 1].t === now, "curve ends now");
 check(curve.every((p, i) => i === 0 || p.pct >= curve[i - 1].pct), "curve is monotonic");
 
+// F09: an expired meter keeps its curve inside its own window: a bucket after
+// the reset belongs to the next window and must not bend the old curve.
+const later = w.end + 2 * HOUR;
+const expired = weeklyCurve([...buckets, bucket(w.end + HOUR, 50_000)], w, later)!;
+check(expired[expired.length - 1].t === w.end, `expired curve ends at its reset, not ${expired[expired.length - 1].t - w.end}s after`);
+near(expired.find((p) => p.t >= now)!.pct, 60 * 7500 / 7500, 1e-9, "next-window tokens do not rescale the old curve");
+// The meter was read at seenAt: tokens after that are not part of its percent.
+const seen = weeklyCurve([...buckets, bucket(now, 7500)], { ...w, seenAt: now }, now + HOUR)!;
+check(seen[seen.length - 1].t === now, "curve ends when the meter was read");
+near(seen[seen.length - 1].pct, 60, 1e-9, "tokens after the read do not rescale the curve");
+
 // Projection at the last 24 h's rate. 24 h = 23 hours of 100 plus one of 400 = 2700 tokens
 // -> 60 * 2700 / 7500 = 21.6% over 24 h = 0.9 %/h. 40% left -> 44.4 h, well before the 96 h reset.
 const proj = projectWeekly(buckets, w, now)!;
@@ -105,6 +117,13 @@ const slow = projectWeekly(
 )!;
 check(slow.runsOutAt === null && slow.endAt === w.end && slow.endPct < 100, "resets before running out");
 check(runOutText(slow, now) === null, "no text when the limit lasts");
+
+// A10: tokens measured this week but none in the last 24 h: the measured pace is
+// zero, so no run-out warning. The meter's average (60% in 72 h) must not stand in.
+const idle = projectLimit(provider, weeklyLimit, [bucket(start, 7500)], now);
+check(idle === null, `idle day projects no run-out, got ${idle?.basis} run-out ${idle?.runsOutAt}`);
+// With no measured tokens at all, the average pace still applies.
+check(projectLimit(provider, weeklyLimit, [], now)?.basis === "average", "no history falls back to the average");
 
 // No history needed for the average pace: 60% in 72 h = 0.8333 %/h, 48 h to empty.
 const avg = projectAverage(weeklyLimit, now)!;

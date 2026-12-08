@@ -1,5 +1,6 @@
 import { For, Show, createResource, createSignal } from "solid-js";
 import { isBrowserPreview } from "../../lib/usage";
+import { latestSave } from "../../lib/latestSave";
 import {
   sendTestNotification,
   setAlertSettings,
@@ -24,15 +25,13 @@ export default function NotificationsSection() {
   const [note, setNote] = createSignal("");
   const settings = () => override() ?? loaded();
 
+  // Saves in order; a failed save shows what is really saved again.
+  const save = latestSave(setAlertSettings, setOverride, (err) => setNote(`Could not save: ${String(err)}`));
+
   async function update(patch: Partial<AlertSettings>) {
     const current = settings();
     if (!current) return;
-    setOverride({ ...current, ...patch });
-    try {
-      setOverride(await setAlertSettings({ ...current, ...patch }));
-    } catch (err) {
-      setNote(`Could not save: ${String(err)}`);
-    }
+    await save({ ...current, ...patch }, current);
   }
 
   async function test() {
