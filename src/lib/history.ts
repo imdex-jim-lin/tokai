@@ -114,10 +114,11 @@ export function freshTokens(b: Pick<HourBucket, "input" | "output" | "cacheWrite
 }
 
 /**
- * Buckets are UTC hours. Where local time is offset by a fraction of an hour
- * (Kolkata, +5:30) an hour straddles local midnight; its middle decides its day.
+ * Buckets are 15-minute slots, so every local midnight and hour (Kolkata +5:30,
+ * Kathmandu +5:45) is a slot edge; a slot's middle decides its day and hour.
  */
-const middle = (b: HourBucket) => b.hour + 1800;
+export const SLOT = 900;
+const middle = (b: HourBucket) => b.hour + SLOT / 2;
 
 export function inRange(
   buckets: HourBucket[],

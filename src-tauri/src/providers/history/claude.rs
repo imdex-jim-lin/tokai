@@ -16,7 +16,7 @@ use super::{
 use crate::providers::timefmt::parse_iso_to_unix;
 
 const INDEX: &str = "history-claude";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {

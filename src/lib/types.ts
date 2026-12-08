@@ -31,11 +31,11 @@ export type ResetGrant = {
   count: number;
 };
 
-/** Tokens one model used in one UTC hour, measured from the tool's own records. */
+/** Tokens one model used in one 15-minute slot (`SLOT` in history.ts), measured from the tool's own records. */
 export type HourBucket = {
   source: Exclude<SourceId, "all">;
   model: string;
-  /** Start of the hour, unix seconds. */
+  /** Start of the 15-minute slot, unix seconds (the name predates slots). */
   hour: number;
   input: number;
   output: number;

@@ -36,13 +36,18 @@ pub mod sessions;
 /// The widest range the UI asks for (30 days), plus a day of slack for time zones.
 pub const MAX_DAYS: u32 = 31;
 
+/// Bucket length. Every time zone offset in use is a multiple of 15 minutes.
+pub const BUCKET_SECS: i64 = 900;
+
 /// Tokens one model used in one UTC hour.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HourBucket {
     pub source: String,
     pub model: String,
-    /// Start of the hour, unix seconds (UTC).
+    /// Start of its [`BUCKET_SECS`] slot, unix seconds (UTC). Named `hour`
+    /// for the IPC contract; slots are 15 minutes so every local midnight,
+    /// including +5:30 and +5:45 zones, falls on a slot edge.
     pub hour: i64,
     pub input: u64,
     pub output: u64,
@@ -209,7 +214,7 @@ pub fn add_to(
     at: i64,
     tokens: &Tokens,
 ) {
-    let hour = at - at.rem_euclid(3600);
+    let hour = at - at.rem_euclid(BUCKET_SECS);
     map.entry((hour, model.to_string()))
         .or_insert_with(|| HourBucket {
             source: source.into(),
@@ -411,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn buckets_round_down_to_the_hour() {
+    fn buckets_are_quarter_hours_so_every_local_midnight_is_an_edge() {
         let mut map = HashMap::new();
         let t = Tokens {
             input: 5,
@@ -419,9 +424,18 @@ mod tests {
             ..Default::default()
         };
         add_to(&mut map, "claude", "m", 7_200 + 59, &t);
-        add_to(&mut map, "claude", "m", 7_200 + 3_599, &t);
-        add_to(&mut map, "claude", "m", 10_800, &t);
+        add_to(&mut map, "claude", "m", 7_200 + 899, &t);
+        add_to(&mut map, "claude", "m", 7_200 + 900, &t);
         assert_eq!(map[&(7_200, "m".to_string())].input, 10);
-        assert_eq!(map[&(10_800, "m".to_string())].requests, 1);
+        assert_eq!(map[&(8_100, "m".to_string())].requests, 1);
+        // Kolkata midnight is 18:30Z: an event at 00:10 local starts its own slot there.
+        let kolkata_0010 =
+            crate::providers::timefmt::parse_iso_to_unix("2026-12-07T00:10:00+05:30").unwrap();
+        let slot = crate::providers::timefmt::parse_iso_to_unix("2026-12-06T18:30:00Z").unwrap();
+        add_to(&mut map, "claude", "m", kolkata_0010, &t);
+        assert!(
+            map.contains_key(&(slot, "m".to_string())),
+            "00:10 Kolkata shares a slot with 23:30"
+        );
     }
 }

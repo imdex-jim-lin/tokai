@@ -13,6 +13,8 @@ import type { HourBucket, ProviderUsage, SourceId, UsageLimit } from "./types";
 
 type Source = Exclude<SourceId, "all">;
 const HOUR = 3600;
+/** Bucket length, as `SLOT` in history.ts (kept here so this file has no runtime imports). */
+const SLOT = 900;
 const WEEK_MIN = 6 * 24 * HOUR;
 const WEEK_MAX = 8 * 24 * HOUR;
 
@@ -65,7 +67,7 @@ function fresh(b: HourBucket): number {
 export function tokensBetween(buckets: HourBucket[], source: Source, from: number, to: number): number {
   let sum = 0;
   for (const b of buckets) {
-    if (b.source === source && b.hour + HOUR > from && b.hour < to) sum += fresh(b);
+    if (b.source === source && b.hour + SLOT > from && b.hour < to) sum += fresh(b);
   }
   return sum;
 }
@@ -181,7 +183,7 @@ export function weeklyCurve(buckets: HourBucket[], w: Weekly, now: number): Curv
   // meter must not absorb the next window's tokens.
   const until = Math.min(now, w.end, w.seenAt ?? now);
   const mine = buckets
-    .filter((b) => b.source === w.source && b.hour + HOUR > w.start && b.hour < until && fresh(b) > 0)
+    .filter((b) => b.source === w.source && b.hour + SLOT > w.start && b.hour < until && fresh(b) > 0)
     .sort((a, b) => a.hour - b.hour);
   const total = mine.reduce((n, b) => n + fresh(b), 0);
   if (!total || used <= 0) return null;
@@ -189,7 +191,7 @@ export function weeklyCurve(buckets: HourBucket[], w: Weekly, now: number): Curv
   let cum = 0;
   for (const b of mine) {
     cum += fresh(b);
-    points.push({ t: Math.min(b.hour + HOUR, until), pct: (used * cum) / total });
+    points.push({ t: Math.min(b.hour + SLOT, until), pct: (used * cum) / total });
   }
   if (points[points.length - 1].t < until) points.push({ t: until, pct: used });
   return points;

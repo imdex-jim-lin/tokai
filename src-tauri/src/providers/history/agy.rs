@@ -22,7 +22,7 @@ use super::sessions::{
 use super::{add_to, load_index, save_index, HourBucket, SourceRead, Tokens, Totals};
 
 const INDEX: &str = "history-agy";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// A conversation changed this recently may still be writing its steps.
 const LIVE_SECS: i64 = 600;
 /// The card reads at most this many of a conversation's newest calls.

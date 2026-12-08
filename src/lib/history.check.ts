@@ -25,17 +25,31 @@ const bucket = (source: HourBucket["source"], hour: number, input: number): Hour
 const env = (globalThis as unknown as { process: { env: Record<string, string> } }).process.env;
 const at = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
-// H03: Kolkata (UTC+5:30). An event at 00:10 local sits in the 18:00Z bucket,
-// which starts at 23:30 local the day before. Today must still count it.
+// H03: Kolkata (UTC+5:30). Buckets are 15-minute slots, so local midnight
+// (18:30Z) is a slot edge: 23:45 local stays yesterday, 00:10 local is today.
 env.TZ = "Asia/Kolkata";
 {
   const now = new Date("2026-12-07T00:30:00+05:30");
-  const b = bucket("claude", at("2026-12-06T18:00:00Z"), 100);
+  const late = bucket("claude", at("2026-12-06T18:15:00Z"), 7); // 23:45-00:00 local, yesterday
+  assert(inRange([late], "today", "all", now).length === 0, "Kolkata: 23:45 yesterday counted as today");
+  const b = bucket("claude", at("2026-12-06T18:30:00Z"), 100); // 00:00-00:15 local
   assert(inRange([b], "today", "all", now).length === 1, "Kolkata: Today drops the 00:10 bucket");
   const cols = columns([b], "today", now);
   assert(cols[0].total === 100, `Kolkata: first hour column holds ${cols[0].total}, want 100`);
   const week = columns([b], "7d", now);
   assert(week[week.length - 1].total === 100, "Kolkata: the 7d chart puts the bucket on the wrong day");
+}
+
+// H03: Kathmandu (UTC+5:45): midnight is 18:15Z, also a slot edge.
+env.TZ = "Asia/Kathmandu";
+{
+  const now = new Date("2026-12-07T00:30:00+05:45");
+  const late = bucket("claude", at("2026-12-06T18:00:00Z"), 5); // 23:45 local, yesterday
+  const early = bucket("claude", at("2026-12-06T18:15:00Z"), 9); // 00:00 local, today
+  assert(
+    inRange([late, early], "today", "all", now).map((b) => b.input).join() === "9",
+    "Kathmandu: the slots around midnight land on the wrong day",
+  );
 }
 
 // H03: a fall-back day (Los Angeles; Vancouver now keeps daylight time) has two 01:00 hours. They must stay two columns.
