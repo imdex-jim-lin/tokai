@@ -18,7 +18,11 @@ set -eu
 
 REPO="${TOKAI_REPO:-rsaz/tokai}"
 VERSION="${TOKAI_VERSION:-latest}"
-DRY_RUN="${TOKAI_DRY_RUN:-}"
+# Only an explicit yes turns it on: TOKAI_DRY_RUN=0 or false installs.
+case "${TOKAI_DRY_RUN:-}" in
+  1 | true | yes) DRY_RUN=1 ;;
+  *) DRY_RUN="" ;;
+esac
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'tokai: %s\n' "$*" >&2; exit 1; }
