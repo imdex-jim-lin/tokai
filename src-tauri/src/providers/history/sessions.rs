@@ -528,7 +528,11 @@ mod tests {
         let want = parse_iso_to_unix("2026-12-07T12:00:00Z");
         assert_eq!(last_event(&path), want);
         // The writer has started the next record but not its timestamp value.
-        std::fs::write(&path, format!("{fresh}\n{{\"type\":\"user\",\"timestamp\":\"2026-12")).unwrap();
+        std::fs::write(
+            &path,
+            format!("{fresh}\n{{\"type\":\"user\",\"timestamp\":\"2026-12"),
+        )
+        .unwrap();
         let got = last_event(&path);
         let _ = std::fs::remove_file(&path);
         assert_eq!(got, want, "a partial line hid the last complete event");
