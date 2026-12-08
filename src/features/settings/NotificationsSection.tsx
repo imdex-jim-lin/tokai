@@ -53,9 +53,8 @@ export default function NotificationsSection() {
   async function update(patch: Partial<AlertSettings>) {
     const current = settings();
     if (!current) return;
-    const run = save({ ...current, ...patch }, current);
-    saving = run;
-    await run;
+    saving = save({ ...current, ...patch }, current);
+    await saving;
   }
 
   async function test() {

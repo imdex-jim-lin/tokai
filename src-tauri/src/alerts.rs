@@ -11,7 +11,6 @@
 //! active sessions and the measured token history. It runs on its own thread
 //! (see [`process`]) only while its toggle is on, so a slow history read never
 //! holds up the snapshot.
-//!
 //! [`feed_alerts`] covers provider-wide reset announcements from the public
 //! feed (`providers::reset_feed`). The feed is fetched on its own thread and
 //! only while one of its two switches is on (see [`check_feed`]).
@@ -699,6 +698,7 @@ fn check_feed(app: &AppHandle, settings: &AlertSettings, now: i64) {
         if let Err(err) = write_json(feed_state_path(), &state) {
             eprintln!("[tokai] feed alert state not saved: {err}");
         }
+        crate::push::send_new(&settings, alerts.clone());
         for alert in alerts {
             if let Err(err) = notify(&app, &alert.title, &alert.body) {
                 eprintln!("[tokai] notification failed: {err}");
@@ -715,7 +715,7 @@ fn check_spikes(app: &AppHandle, snapshot: &UsageSnapshot, settings: &AlertSetti
         *SPIKES.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return;
     }
-    let (app, snapshot) = (app.clone(), snapshot.clone());
+    let (app, snapshot, settings) = (app.clone(), snapshot.clone(), settings.clone());
     std::thread::spawn(move || {
         let Ok(mut spikes_state) = SPIKES.try_lock() else {
             return;
@@ -729,7 +729,9 @@ fn check_spikes(app: &AppHandle, snapshot: &UsageSnapshot, settings: &AlertSetti
             .unwrap_or(0);
         let seed = spikes_state.is_none();
         let state = spikes_state.get_or_insert_with(SpikeState::new);
-        for alert in spikes(state, &snapshot, &sessions, &history.buckets, now, seed) {
+        let alerts = spikes(state, &snapshot, &sessions, &history.buckets, now, seed);
+        crate::push::send_new(&settings, alerts.clone());
+        for alert in alerts {
             if let Err(err) = notify(&app, &alert.title, &alert.body) {
                 eprintln!("[tokai] notification failed: {err}");
             }

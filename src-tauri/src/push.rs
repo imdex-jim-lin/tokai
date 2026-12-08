@@ -258,8 +258,25 @@ static BUSY: Mutex<()> = Mutex::new(());
 /// Called with every refresh's alerts. Does nothing (and starts no thread)
 /// unless a channel is on or a retry is waiting.
 pub fn send(settings: &AlertSettings, alerts: Vec<Alert>) {
-    let waiting = queue_path().is_some_and(|p| p.exists());
-    if !waiting && (!settings.enabled || enabled(settings).is_empty()) {
+    start(settings, alerts, true);
+}
+
+/// Sends only `alerts`, from a side check (burn spike, reset feed). Retrying
+/// the queue is left to [`send`], once per refresh: a side check that also
+/// retried would spend all [`MAX_TRIES`] in one refresh.
+pub fn send_new(settings: &AlertSettings, alerts: Vec<Alert>) {
+    start(settings, alerts, false);
+}
+
+/// Whether a sender thread has work: new alerts on a switched-on channel, or
+/// (for the once-per-refresh caller) a queue left from earlier refreshes.
+fn has_work(settings: &AlertSettings, new_alerts: bool, queued: bool, retry: bool) -> bool {
+    (retry && queued) || (new_alerts && settings.enabled && !enabled(settings).is_empty())
+}
+
+fn start(settings: &AlertSettings, alerts: Vec<Alert>, retry: bool) {
+    let queued = queue_path().is_some_and(|p| p.exists());
+    if !has_work(settings, !alerts.is_empty(), queued, retry) {
         return;
     }
     let settings = settings.clone();
@@ -312,6 +329,32 @@ mod tests {
     /// holds no token-shaped literal for secret scanners to report.
     fn token() -> String {
         format!("{}:{}", 123_456_789, "x".repeat(35))
+    }
+
+    #[test]
+    fn only_the_refresh_retries_the_queue() {
+        let on = both();
+        // The once-per-refresh caller retries a waiting queue, even with no new alert.
+        assert!(has_work(&on, false, true, true));
+        // A side check with nothing new leaves the queue alone, so one refresh
+        // cannot spend every try.
+        assert!(!has_work(&on, false, true, false));
+        // New alerts go out from either caller, on a switched-on channel only.
+        assert!(has_work(&on, true, false, false));
+        let off = AlertSettings {
+            enabled: false,
+            ..both()
+        };
+        assert!(!has_work(&off, true, false, false));
+        assert!(!has_work(
+            &AlertSettings {
+                enabled: true,
+                ..AlertSettings::default()
+            },
+            true,
+            false,
+            true
+        ));
     }
 
     fn both() -> AlertSettings {
