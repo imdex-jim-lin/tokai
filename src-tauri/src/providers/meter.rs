@@ -7,6 +7,16 @@ use super::{
     ProviderUsage, UsageLimit,
 };
 
+/// Whole percent for display and alerts. Rounds, but a reading below the cap
+/// stays at 99: 100 means the limit is reached, and alerts and plan mode key off it.
+pub fn percent(value: f64) -> u32 {
+    if value >= 100.0 {
+        100
+    } else {
+        value.round().clamp(0.0, 99.0) as u32
+    }
+}
+
 /// One meter row. `resets_at` is unix seconds; None when the tool names no reset.
 pub fn limit(
     label: &str,
@@ -16,7 +26,7 @@ pub fn limit(
 ) -> UsageLimit {
     UsageLimit {
         label: label.into(),
-        used_percent: used_percent.round().clamp(0.0, 100.0) as u32,
+        used_percent: percent(used_percent),
         resets_in: resets_at
             .map(format_resets_in_unix)
             .unwrap_or_else(|| "n/a".into()),
@@ -92,5 +102,22 @@ pub fn bundle(meta: Meters<'_>, limits: Vec<UsageLimit>) -> ProviderBundle {
         confidence,
         note: meta.note,
         updated_at: meta.updated_at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reading_below_the_cap_never_shows_as_reached() {
+        let pct = |v: f64| limit("Weekly", v, None, None).used_percent;
+        assert_eq!(pct(99.4), 99);
+        assert_eq!(pct(99.6), 99, "99.6% must not round up to the 100% cap");
+        assert_eq!(pct(99.99), 99);
+        assert_eq!(pct(100.0), 100);
+        assert_eq!(pct(130.0), 100);
+        assert_eq!(pct(79.6), 80);
+        assert_eq!(pct(-3.0), 0);
     }
 }

@@ -429,7 +429,7 @@ fn format_money(major: f64, currency: &str) -> String {
 }
 
 fn normalize_pct(value: f64) -> u32 {
-    value.round().clamp(0.0, 100.0) as u32
+    crate::providers::meter::percent(value)
 }
 
 fn push_model(models: &mut Vec<ModelUsage>, name: &str, percent: Option<u32>) {

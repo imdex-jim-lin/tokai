@@ -328,7 +328,7 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
     if let Some((used, limit, resets_at)) = usage.credit_limit {
         limits.push(UsageLimit {
             label: "Credit limit".into(),
-            used_percent: (used / limit * 100.0).round().clamp(0.0, 100.0) as u32,
+            used_percent: crate::providers::meter::percent(used / limit * 100.0),
             resets_in: resets_at
                 .map(format_resets_in_unix)
                 .unwrap_or_else(|| "unknown".into()),
@@ -491,7 +491,7 @@ pub fn api_only_bundle() -> ProviderBundle {
 fn limit_row(label: String, w: &CodexWindow) -> UsageLimit {
     UsageLimit {
         label,
-        used_percent: w.used_percent.round().clamp(0.0, 100.0) as u32,
+        used_percent: crate::providers::meter::percent(w.used_percent),
         resets_in: w
             .resets_at
             .map(format_resets_in_unix)

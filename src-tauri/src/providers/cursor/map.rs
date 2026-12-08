@@ -585,7 +585,7 @@ fn to_unix_ms(raw: i64) -> i64 {
 }
 
 fn cap_percent(value: f64) -> u32 {
-    value.round().clamp(0.0, 100.0) as u32
+    crate::providers::meter::percent(value)
 }
 
 fn money(cents: f64) -> String {
