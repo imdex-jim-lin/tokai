@@ -64,6 +64,22 @@ need_sudo() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+# Put the staged app $1 in place of $2. The old one is kept aside until the new
+# one is in, and comes back if the move fails, so a failed install never
+# leaves the user without an app.
+replace() {
+  if [ -n "$DRY_RUN" ]; then say "would replace $2 with $1"; return; fi
+  rm -rf "$2.old"
+  if [ -e "$2" ]; then mv "$2" "$2.old"; fi
+  if mv "$1" "$2"; then
+    rm -rf "$2.old"
+  else
+    rm -rf "$1"
+    if [ -e "$2.old" ]; then mv "$2.old" "$2"; fi
+    fail "could not put the new version in place; the installed one is unchanged."
+  fi
+}
+
 download() {
   say "Downloading $(basename "$1")"
   run curl -fL --progress-bar -o "$2" "$1"
@@ -83,9 +99,16 @@ install_macos() {
   mount="$tmp/mount"
   run mkdir -p "$mount"
   run hdiutil attach -nobrowse -quiet -mountpoint "$mount" "$dmg"
-  run rm -rf "$dest/Tokai.app"
-  run cp -R "$mount/Tokai.app" "$dest/"
+  # Copy beside the installed app (same disk), then swap it in.
+  staged="$dest/.Tokai.app.new"
+  run rm -rf "$staged"
+  if ! run cp -R "$mount/Tokai.app" "$staged" || { [ -z "$DRY_RUN" ] && [ ! -d "$staged/Contents" ]; }; then
+    rm -rf "$staged"
+    hdiutil detach -quiet "$mount" || true
+    fail "could not copy Tokai.app into $dest; the installed one is unchanged."
+  fi
   run hdiutil detach -quiet "$mount"
+  replace "$staged" "$dest/Tokai.app"
   # The build is not notarised yet. Files fetched with curl carry no quarantine
   # flag, but clear it in case the copy picked one up.
   run xattr -dr com.apple.quarantine "$dest/Tokai.app" 2>/dev/null || true
@@ -137,8 +160,13 @@ install_linux() {
     (cd "$tmp" && ./tokai.AppImage --appimage-extract >/dev/null 2>&1) ||
       fail "could not unpack the AppImage."
   fi
-  run rm -rf "$home/app"
-  run mv "$tmp/squashfs-root" "$home/app"
+  # Stage beside the installed app (same disk), check it, then swap it in.
+  run rm -rf "$home/app.new"
+  if ! run mv "$tmp/squashfs-root" "$home/app.new" || { [ -z "$DRY_RUN" ] && [ ! -x "$home/app.new/AppRun" ]; }; then
+    rm -rf "$home/app.new"
+    fail "could not stage the new version in $home; the installed one is unchanged."
+  fi
+  replace "$home/app.new" "$home/app"
   if [ -n "$DRY_RUN" ]; then
     say "would write: $bin/tokai (starts $home/app/AppRun)"
   else
