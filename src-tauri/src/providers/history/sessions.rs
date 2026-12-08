@@ -15,25 +15,23 @@
 //! or conversations whose last event falls in the window.
 
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{agy, claude, codex, opencode, recent_jsonl};
+use super::tail::{has, last_event, lines, modified, read_tail, read_window, TAIL_BYTES};
+use super::{agy, claude, codex, leaks, opencode, recent_jsonl};
 use crate::providers::timefmt::{now_unix_ms, parse_iso_to_unix};
 
 /// A session is active when its last event is this recent.
 pub(super) const ACTIVE_SECS: i64 = 30 * 60;
 pub(super) const HOUR_SECS: i64 = 3600;
-const PROBE_BYTES: u64 = 64 << 10;
 const HEAD_BYTES: u64 = 512 << 10;
-const TAIL_BYTES: u64 = 4 << 20;
 /// Lines longer than this are skipped unparsed (huge tool results, images).
-const MAX_LINE: usize = 1 << 20;
+pub(super) const MAX_LINE: usize = 1 << 20;
 /// Codex `token_count` and `turn_context` lines are small; a larger match is something else.
 const MAX_CODEX_EVENT_LINE: usize = 64 << 10;
 pub(super) const MAX_SESSIONS: usize = 24;
@@ -58,6 +56,8 @@ pub(crate) struct ActiveSession {
     pub hour_tokens: u64,
     /// Input and cache tokens of the last turn: how full the context is.
     pub context_tokens: u64,
+    #[serde(flatten)]
+    pub leaks: leaks::Leaks,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,6 +169,8 @@ struct Meta {
     cwd: Option<String>,
     started: Option<i64>,
     ai_title: Option<String>,
+    /// Set by `/rename`; wins over the generated title.
+    custom_title: Option<String>,
     prompt: Option<String>,
 }
 
@@ -179,6 +181,8 @@ struct MetaLine {
     cwd: Option<String>,
     #[serde(rename = "aiTitle")]
     ai_title: Option<String>,
+    #[serde(rename = "customTitle")]
+    custom_title: Option<String>,
     timestamp: Option<String>,
     #[serde(rename = "isMeta")]
     is_meta: Option<bool>,
@@ -207,19 +211,28 @@ struct Block {
 impl Meta {
     fn add(&mut self, buf: &[u8], skip_first: bool) {
         for raw in lines(buf, skip_first) {
-            if raw.len() > MAX_LINE
-                || !(has(raw, b"\"ai-title\"") || has(raw, b"\"type\":\"user\""))
-            {
+            if raw.len() > MAX_LINE || !(has(raw, b"-title\"") || has(raw, b"\"type\":\"user\"")) {
                 continue;
             }
             let Ok(line) = serde_json::from_slice::<MetaLine>(raw) else {
                 continue;
             };
             match line.kind.as_deref() {
-                Some("ai-title") => {
-                    if let Some(title) = line.ai_title.filter(|t| !t.trim().is_empty()) {
-                        self.ai_title = Some(title);
-                    }
+                Some("ai-title")
+                    if line
+                        .ai_title
+                        .as_deref()
+                        .is_some_and(|t| !t.trim().is_empty()) =>
+                {
+                    self.ai_title = line.ai_title;
+                }
+                Some("custom-title")
+                    if line
+                        .custom_title
+                        .as_deref()
+                        .is_some_and(|t| !t.trim().is_empty()) =>
+                {
+                    self.custom_title = line.custom_title;
                 }
                 Some("user") => {
                     if self.cwd.is_none() {
@@ -291,7 +304,8 @@ fn claude_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> 
         source: "claude".into(),
         id: file_stem(path),
         title: meta
-            .ai_title
+            .custom_title
+            .or(meta.ai_title)
             .map(|t| short_title(&t))
             .or(meta.prompt)
             .unwrap_or_else(|| "Untitled session".into()),
@@ -301,6 +315,7 @@ fn claude_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> 
         last_at,
         hour_tokens,
         context_tokens,
+        leaks: leaks::claude(&tail, tail_start > 0),
     })
 }
 
@@ -425,89 +440,24 @@ fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
     let (tail, tail_start) = read_tail(path, TAIL_BYTES).ok()?;
     let meta = codex_head(&head);
     let (state, hour_tokens, context_tokens) = codex_tail(&tail, tail_start, now - HOUR_SECS);
+    let id = meta.id.unwrap_or_else(|| file_stem(path));
     Some(ActiveSession {
         source: "codex".into(),
-        id: meta.id.unwrap_or_else(|| file_stem(path)),
-        title: meta.prompt.unwrap_or_else(|| "Untitled session".into()),
+        title: codex::thread_name(&id)
+            .or(meta.prompt)
+            .unwrap_or_else(|| "Untitled session".into()),
+        id,
         project: project_name(meta.cwd.as_deref()),
         model: state.model.or(meta.model).unwrap_or_default(),
         started_at: meta.started.unwrap_or(last_at),
         last_at,
         hour_tokens,
         context_tokens,
+        leaks: leaks::codex(&tail, tail_start > 0),
     })
 }
 
 // --- Shared helpers ------------------------------------------------------
-
-fn has(line: &[u8], needle: &[u8]) -> bool {
-    memchr::memmem::find(line, needle).is_some()
-}
-
-fn modified(entry: &fs::DirEntry) -> Option<i64> {
-    let secs = entry
-        .metadata()
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_secs();
-    Some(secs as i64)
-}
-
-/// Up to `len` bytes from `start`, and how many bytes the file had.
-fn read_window(path: &Path, start: u64, len: u64) -> io::Result<(Vec<u8>, u64)> {
-    let mut file = File::open(path)?;
-    let size = file.metadata()?.len();
-    file.seek(SeekFrom::Start(start.min(size)))?;
-    let mut buf = Vec::new();
-    file.take(len).read_to_end(&mut buf)?;
-    Ok((buf, size))
-}
-
-/// The last `len` bytes and where they start. A window that starts mid-file
-/// begins inside a line, so callers skip the first piece.
-fn read_tail(path: &Path, len: u64) -> io::Result<(Vec<u8>, u64)> {
-    let size = fs::metadata(path)?.len();
-    let start = size.saturating_sub(len);
-    let (buf, _) = read_window(path, start, len)?;
-    Ok((buf, start))
-}
-
-fn lines(buf: &[u8], skip_first: bool) -> impl Iterator<Item = &[u8]> {
-    let mut parts = buf.split(|b| *b == b'\n');
-    if skip_first {
-        parts.next();
-    }
-    parts.filter(|line| !line.is_empty())
-}
-
-/// Unix seconds of the last `"timestamp":"..."` near the end of the file. A
-/// few huge lines in a row can push it out of the first 64 KB, so the window
-/// widens up to the tail size; past that the file counts as idle.
-fn last_event(path: &Path) -> Option<i64> {
-    const KEY: &[u8] = b"\"timestamp\":\"";
-    for len in [PROBE_BYTES, 1 << 20, TAIL_BYTES] {
-        let (buf, _) = read_tail(path, len).ok()?;
-        // Complete lines only: a record still being written can hold half a
-        // timestamp. Walk back past any value that does not parse.
-        let mut hay = &buf[..memchr::memrchr(b'\n', &buf).unwrap_or(0)];
-        while let Some(i) = memchr::memmem::rfind(hay, KEY) {
-            let value = &hay[i + KEY.len()..];
-            let at = value
-                .iter()
-                .position(|b| *b == b'"')
-                .and_then(|end| std::str::from_utf8(&value[..end]).ok())
-                .and_then(parse_iso_to_unix);
-            if at.is_some() {
-                return at;
-            }
-            hay = &hay[..i];
-        }
-    }
-    None
-}
 
 fn file_stem(path: &Path) -> String {
     path.file_stem()

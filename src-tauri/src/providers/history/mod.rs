@@ -16,9 +16,11 @@ mod agy;
 mod claude;
 mod codex;
 mod cursor;
+mod leaks;
 mod opencode;
 mod proto;
 pub(crate) mod sqlite;
+mod tail;
 
 use std::collections::HashMap;
 use std::fs::{self, File};

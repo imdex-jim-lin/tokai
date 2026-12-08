@@ -61,6 +61,11 @@ export type ActiveSession = {
   hourTokens: number;
   /** Input and cache tokens of the last turn: how full the context is. */
   contextTokens: number;
+  /** Leak counts over the recent part of the transcript (OpenCode and Antigravity report 0). */
+  reads: number;
+  wakeups: number;
+  turns: number;
+  prompts: number;
 };
 
 export type HistorySource = {

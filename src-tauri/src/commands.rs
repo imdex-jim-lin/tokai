@@ -119,6 +119,22 @@ pub(crate) async fn get_active_sessions(
         .map_err(|e| format!("session read failed: {e}"))
 }
 
+/// Claude Code and Codex settings judged against their targets (reads only).
+#[tauri::command]
+pub(crate) async fn get_checkup() -> Result<crate::checkup::Checkup, String> {
+    tauri::async_runtime::spawn_blocking(crate::checkup::collect)
+        .await
+        .map_err(|e| format!("checkup failed: {e}"))
+}
+
+/// Auto Fix: backs up, then writes the repairs the user ticked.
+#[tauri::command]
+pub(crate) async fn apply_repairs(ids: Vec<String>) -> Result<crate::checkup::Applied, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::checkup::fix(&ids))
+        .await
+        .map_err(|e| format!("auto fix failed: {e}"))?
+}
+
 /// Collection makes several network calls (seconds). Run it off the main
 /// thread so the panel keeps painting and handling window events meanwhile.
 /// While it runs, each provider that answers is sent as a `usage-partial`

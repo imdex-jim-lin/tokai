@@ -22,6 +22,10 @@ export function sampleSessions(): ActiveSession[] {
     lastAt: now - idleMin * 60,
     hourTokens,
     contextTokens,
+    reads: Math.round(hourTokens / 20_000),
+    wakeups: 0,
+    turns: Math.round(ageMin * 1.5),
+    prompts: Math.max(1, Math.round(ageMin / 60)),
   });
   return [
     session(
