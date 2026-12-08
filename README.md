@@ -122,7 +122,7 @@ Without a tray (plain GNOME), clicking away minimizes the panel to the dock and 
 
 ### Notifications
 
-Off until you turn them on in **Settings → Notifications**. Then your desktop's own notifications tell you when a limit passes a level you choose (80% by default) or reaches 100%, when a busy window resets, and when a limit reset becomes available or is about to expire. Each alert fires once per window, even across restarts.
+Off until you turn them on in **Settings → Notifications**. Then your desktop's own notifications tell you when a limit passes a level you choose (80% by default) or reaches 100%, when a busy window resets, when a limit reset becomes available or is about to expire, and (opt-in) when one session burns a weekly limit at more than twice the pace that lasts to the reset. Each alert fires once per window, even across restarts.
 
 <p align="center">
   <img src="docs/screenshots/settings.png" alt="Settings: notifications, each alert with its own switch" width="560">

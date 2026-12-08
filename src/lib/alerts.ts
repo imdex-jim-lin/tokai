@@ -14,6 +14,7 @@ export type AlertSettings = {
   newBankedReset: boolean;
   expiryReminder: boolean;
   expiryLeadMins: number;
+  sessionSpike: boolean;
 };
 
 export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
@@ -24,6 +25,7 @@ export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
   newBankedReset: true,
   expiryReminder: true,
   expiryLeadMins: 1440,
+  sessionSpike: false,
 };
 
 const PREVIEW_KEY = "tokai.alerts.preview";

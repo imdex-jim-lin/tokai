@@ -16,7 +16,7 @@ const LEADS = [
   { mins: 10080, label: "7 days" },
 ];
 
-type Toggle = "limitAlerts" | "windowReset" | "newBankedReset" | "expiryReminder";
+type Toggle = "limitAlerts" | "windowReset" | "newBankedReset" | "expiryReminder" | "sessionSpike";
 
 export default function NotificationsSection() {
   const [loaded] = createResource(getAlertSettings);
@@ -127,6 +127,12 @@ export default function NotificationsSection() {
                   <For each={LEADS}>{(l) => <option value={l.mins}>{l.label}</option>}</For>
                 </select>
               </div>
+              {row(
+                "sessionSpike",
+                "alerts-spike",
+                "Burn spike",
+                "One session burns a weekly limit at more than twice the pace that lasts to the reset. Reads the token history on each refresh.",
+              )}
             </div>
 
             <div class="setting setting--divided">
