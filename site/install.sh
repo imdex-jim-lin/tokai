@@ -66,7 +66,18 @@ need_sudo() {
 }
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT INT TERM
+mounted=""
+staged=""
+# Detach first: a mounted disk image inside $tmp cannot be removed. Ctrl-C
+# exits here too, rather than going on with the next step.
+cleanup() {
+  if [ -n "$mounted" ]; then hdiutil detach -quiet "$mounted" 2>/dev/null || true; fi
+  if [ -n "$staged" ]; then rm -rf "$staged" 2>/dev/null || true; fi
+  rm -rf "$tmp" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Put the staged app $1 in place of $2. The old one is kept aside until the new
 # one is in, and comes back if the move fails, so a failed install never
@@ -103,16 +114,18 @@ install_macos() {
   mount="$tmp/mount"
   run mkdir -p "$mount"
   run hdiutil attach -nobrowse -quiet -mountpoint "$mount" "$dmg"
+  if [ -z "$DRY_RUN" ]; then mounted="$mount"; fi
   # Copy beside the installed app (same disk), then swap it in.
-  staged="$dest/.Tokai.app.new"
-  run rm -rf "$staged"
-  if ! run cp -R "$mount/Tokai.app" "$staged" || { [ -z "$DRY_RUN" ] && [ ! -d "$staged/Contents" ]; }; then
-    rm -rf "$staged"
-    hdiutil detach -quiet "$mount" || true
+  new="$dest/.Tokai.app.new"
+  run rm -rf "$new"
+  if [ -z "$DRY_RUN" ]; then staged="$new"; fi
+  if ! run cp -R "$mount/Tokai.app" "$new" || { [ -z "$DRY_RUN" ] && [ ! -d "$new/Contents" ]; }; then
     fail "could not copy Tokai.app into $dest; the installed one is unchanged."
   fi
   run hdiutil detach -quiet "$mount"
-  replace "$staged" "$dest/Tokai.app"
+  mounted=""
+  staged=""
+  replace "$new" "$dest/Tokai.app"
   # The build is not notarised yet. Files fetched with curl carry no quarantine
   # flag, but clear it in case the copy picked one up.
   run xattr -dr com.apple.quarantine "$dest/Tokai.app" 2>/dev/null || true
