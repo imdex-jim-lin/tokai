@@ -397,7 +397,8 @@ fn summary_on_demand(summary: &Value) -> Option<(u32, String)> {
 
 /// Seats on a pooled contract (Enterprise, token based) have no cap of their
 /// own: the summary reports what was spent and a null limit. Spend with no
-/// cap is a value, never a bar.
+/// cap is a value, never a bar. "Your spend" is this seat's own; "Team spend"
+/// is the whole organisation's usage-billed spend, every seat together.
 fn summary_uncapped_spend(summary: &Value) -> Vec<InfoRow> {
     let spent = |pointer: &str| {
         let node = summary.pointer(pointer)?;
@@ -407,9 +408,9 @@ fn summary_uncapped_spend(summary: &Value) -> Vec<InfoRow> {
         json_f64(node, "used").filter(|cents| *cents > 0.0)
     };
     [
-        ("Your usage", "/individualUsage/overall"),
+        ("Your spend", "/individualUsage/overall"),
         ("On-demand spent", "/individualUsage/onDemand"),
-        ("Team on-demand spent", "/teamUsage/onDemand"),
+        ("Team spend", "/teamUsage/onDemand"),
     ]
     .into_iter()
     .filter_map(|(label, pointer)| {
@@ -1002,11 +1003,11 @@ mod tests {
             bundle.provider.info,
             vec![
                 InfoRow {
-                    label: "Your usage".into(),
+                    label: "Your spend".into(),
                     detail: "$0.45 this cycle".into()
                 },
                 InfoRow {
-                    label: "Team on-demand spent".into(),
+                    label: "Team spend".into(),
                     detail: "$3736.52 this cycle".into()
                 },
             ]
