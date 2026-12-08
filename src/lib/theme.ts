@@ -1,5 +1,4 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { ThemeTokens } from "./types";
 import catppuccinMocha from "../themes/catppuccin-mocha.json";
 import dracula from "../themes/dracula.json";
 import editorial from "../themes/editorial.json";
@@ -10,6 +9,7 @@ import oneDark from "../themes/one-dark.json";
 import rosePine from "../themes/rose-pine.json";
 import solarizedDark from "../themes/solarized-dark.json";
 import tokyoNight from "../themes/tokyo-night.json";
+import type { ThemeTokens } from "./types";
 
 const STORAGE_KEY = "tokai-theme";
 const STORAGE_VERSION_KEY = "tokai-theme-version";
@@ -63,8 +63,7 @@ export const DEFAULT_APPEARANCE: Appearance = { translucent: false, opacity: 0.8
  * reliably) and fades the whole window through the window manager, text
  * included. macOS and Windows draw see-through backgrounds instead.
  */
-export const WHOLE_WINDOW_OPACITY =
-  /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
+export const WHOLE_WINDOW_OPACITY = /Linux/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent);
 export const MIN_OPACITY = 0.4;
 
 export function getStoredAppearance(): Appearance {
@@ -123,7 +122,13 @@ function layersFor(theme: ThemeTokens): Layers {
 
 function rgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
-  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  const full =
+    h.length === 3
+      ? h
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : h;
   const n = parseInt(full.slice(0, 6), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
@@ -151,10 +156,7 @@ export function applyTheme(theme: ThemeTokens, appearance: Appearance = getStore
   root.style.setProperty("--tokai-fill", theme.accent);
   root.style.setProperty("--tokai-cyan", theme.id === "dracula" ? "#8BE9FD" : theme.accent);
   root.style.setProperty("--tokai-pink", theme.id === "dracula" ? "#FF79C6" : theme.warn);
-  root.style.setProperty(
-    "--tokai-border",
-    theme.id === "dracula" ? "rgba(68, 71, 90, 0.9)" : theme.border,
-  );
+  root.style.setProperty("--tokai-border", theme.id === "dracula" ? "rgba(68, 71, 90, 0.9)" : theme.border);
   root.style.setProperty(
     "--tokai-border-soft",
     theme.id === "dracula" ? "rgba(68, 71, 90, 0.55)" : rgba(theme.border, 0.75),

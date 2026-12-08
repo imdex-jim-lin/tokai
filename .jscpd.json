@@ -1,0 +1,24 @@
+{
+  "path": [
+    "src",
+    "src-tauri/src"
+  ],
+  "format": [
+    "typescript",
+    "tsx",
+    "css",
+    "rust"
+  ],
+  "ignore": [
+    "**/src/mocks/**",
+    "**/src/themes/**",
+    "**/*.check.ts"
+  ],
+  "minLines": 8,
+  "minTokens": 70,
+  "threshold": 1,
+  "reporters": [
+    "console"
+  ],
+  "gitignore": true
+}

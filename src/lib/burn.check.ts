@@ -67,10 +67,19 @@ const groups = [
   { label: "Gemini weekly", usedPercent: 12, resetsIn: "4d", resetsAt: start + 7 * DAY, windowSecs: 7 * DAY },
   { label: "Claude and GPT weekly", usedPercent: 40, resetsIn: "4d", resetsAt: start + 7 * DAY, windowSecs: 7 * DAY },
 ];
-check(weeklyOf({ ...provider, limits: groups })?.limit === groups[1], "with no plan-wide weekly limit, the most-used weekly group");
+check(
+  weeklyOf({ ...provider, limits: groups })?.limit === groups[1],
+  "with no plan-wide weekly limit, the most-used weekly group",
+);
 check(weeklyOf({ ...provider, limits: [provider.limits[0]] }) === null, "a 5-hour window is never the weekly limit");
 // A provider whose plan runs monthly (Cursor) keeps a side weekly pool ("Grok Bot weekly") out of the chart.
-const monthly = { label: "Cursor models", usedPercent: 30, resetsIn: "18d", resetsAt: start + 30 * DAY, windowSecs: 30 * DAY };
+const monthly = {
+  label: "Cursor models",
+  usedPercent: 30,
+  resetsIn: "18d",
+  resetsAt: start + 30 * DAY,
+  windowSecs: 30 * DAY,
+};
 check(weeklyOf({ ...provider, limits: [monthly, groups[0]] }) === null, "a monthly plan has no weekly fallback");
 
 // Calibration: 7500 tokens measured = 60%, so 400 tokens in the last hour = 3.2 %/h.
@@ -88,14 +97,20 @@ const curve = weeklyCurve(buckets, w, now)!;
 check(curve[0].pct === 0 && curve[0].t === start, "curve starts at the window start");
 near(curve[curve.length - 1].pct, 60, 1e-9, "curve ends at the live meter");
 check(curve[curve.length - 1].t === now, "curve ends now");
-check(curve.every((p, i) => i === 0 || p.pct >= curve[i - 1].pct), "curve is monotonic");
+check(
+  curve.every((p, i) => i === 0 || p.pct >= curve[i - 1].pct),
+  "curve is monotonic",
+);
 
 // F09: an expired meter keeps its curve inside its own window: a bucket after
 // the reset belongs to the next window and must not bend the old curve.
 const later = w.end + 2 * HOUR;
 const expired = weeklyCurve([...buckets, bucket(w.end + HOUR, 50_000)], w, later)!;
-check(expired[expired.length - 1].t === w.end, `expired curve ends at its reset, not ${expired[expired.length - 1].t - w.end}s after`);
-near(expired.find((p) => p.t >= now)!.pct, 60 * 7500 / 7500, 1e-9, "next-window tokens do not rescale the old curve");
+check(
+  expired[expired.length - 1].t === w.end,
+  `expired curve ends at its reset, not ${expired[expired.length - 1].t - w.end}s after`,
+);
+near(expired.find((p) => p.t >= now)!.pct, (60 * 7500) / 7500, 1e-9, "next-window tokens do not rescale the old curve");
 // The meter was read at seenAt: tokens after that are not part of its percent.
 const seen = weeklyCurve([...buckets, bucket(now, 7500)], { ...w, seenAt: now }, now + HOUR)!;
 check(seen[seen.length - 1].t === now, "curve ends when the meter was read");
@@ -110,11 +125,7 @@ check(proj.runsOutAt !== null && proj.endPct === 100, "runs out before the reset
 check(runOutText(proj, now) === "At this pace (estimated): runs out in ~1d 20h, before the reset", "run-out text");
 
 // A slow week reaches the reset with room to spare and says nothing.
-const slow = projectWeekly(
-  [bucket(start, 7500), bucket(now - HOUR, 1)],
-  w,
-  now,
-)!;
+const slow = projectWeekly([bucket(start, 7500), bucket(now - HOUR, 1)], w, now)!;
 check(slow.runsOutAt === null && slow.endAt === w.end && slow.endPct < 100, "resets before running out");
 check(runOutText(slow, now) === null, "no text when the limit lasts");
 
@@ -132,6 +143,9 @@ near(avg.endAt - now, 48 * HOUR, 1, "average run-out");
 check(avg.basis === "average", "average basis");
 check(projectAverage({ ...weeklyLimit, usedPercent: 100 }, now) === null, "spent limit has no projection");
 
-check(spanText(4 * HOUR + 600) === "4h 10m" && spanText(2400) === "40m" && spanText(DAY + 4 * HOUR) === "1d 4h", "span text");
+check(
+  spanText(4 * HOUR + 600) === "4h 10m" && spanText(2400) === "40m" && spanText(DAY + 4 * HOUR) === "1d 4h",
+  "span text",
+);
 
 console.log("burn checks passed");

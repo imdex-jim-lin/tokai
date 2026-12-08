@@ -94,9 +94,9 @@ flowchart LR
 ## Acceptance Criteria
 
 - [x] AC-1 [local]: Rust crate compiles cleanly under strict complexity, safety, and dead-code Clippy lints with zero function-length suppressions — proof: `cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` — Evidence: 2026-12-08, on `upstream/main` 701df8a + Phase 1: fmt clean, clippy `-D warnings` clean, `cargo test` 172 passed; native debug launch reaches tray, `show_panel`, placement and focus-hide.
-- [ ] AC-2 [local]: Frontend passes Biome check (SolidJS domain + TypeScript/CSS lint & format), Knip dead-code audit, plus jscpd duplication gate with zero errors — proof: `npm run lint && npm run check:dead-code && npm run check:dup` — Evidence: pending.
-- [ ] AC-3 [local]: Architecture guard catches size-ratchet growth, hardcoded theme hex leaks, mock-import leaks, plus banned Rust path/sqlite/suppression patterns — proof: `node --test scripts/check-arch.test.mjs && npm run check:arch` — Evidence: pending.
-- [ ] AC-4 [local]: Unified local quality command runs typecheck, linters, burn math check, plus production Vite build cleanly on Node 20+ — proof: `npm run check` — Evidence: pending.
+- [x] AC-2 [local]: Frontend passes Biome check (SolidJS domain + TypeScript/CSS lint & format), Knip dead-code audit, plus jscpd duplication gate with zero errors — proof: `npm run lint && npm run check:dead-code && npm run check:dup` — Evidence: 2026-12-08, Node 20.19.6: Biome 73 files clean, Knip clean, jscpd 0.67% (threshold 1%). Red check: a 92-line function fails Biome, an unused file fails Knip.
+- [x] AC-3 [local]: Architecture guard catches size-ratchet growth, hardcoded theme hex leaks, mock-import leaks, plus banned Rust path/sqlite/suppression patterns — proof: `node --test scripts/check-arch.test.mjs && npm run check:arch` — Evidence: 2026-12-08: 10/10 tests pass, `check:arch` ok; a planted `#ff0000` in a component fails it.
+- [x] AC-4 [local]: Unified local quality command runs typecheck, linters, burn math check, plus production Vite build cleanly on Node 20+ — proof: `npm run check` — Evidence: 2026-12-08, Node 20.19.6: exit 0; `check:unit` runs all 6 `src/lib/*.check.ts` (burn included) plus the arch tests, 16/16 pass; Vite build ok.
 - [ ] AC-5 [shared]: GitHub Actions CI enforces the quality job (Biome, Knip, jscpd, arch guard, burn check, cargo-machete) alongside the 3-OS Rust check matrix on a pull request — proof: GitHub Actions `CI` workflow green on PR — Evidence: pending.
 
 ## Integration Ledger
@@ -134,7 +134,17 @@ flowchart LR
 
 #### Phase 2: Frontend Biome v2, Knip, jscpd & Architecture Guard
 
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-08)
+
+**Notes:**
+- Biome 2.6.10, `lineWidth: 120` (the smallest reformat of the three widths measured: 100, 110, 120). JSON uses `expand: "always"`, so `scripts/set-version.mjs` output (`JSON.stringify`) stays lint-clean. Markdown, SVG assets and `site/` are outside Biome.
+- Biome counts function lines differently from `wc`: only 5 files exceed 80 lines (`App`, `QuickPanel`, `UsageCards`, `AnalyticsView`, `NotificationsSection`). Each has its own override locked at its current worst function (lines and cognitive complexity), so it can shrink but not grow.
+- Recommended Biome rules also flagged legacy components: 40 a11y, 22 non-null assertions, 15 CSS specificity. They are off only in the 5 legacy component files and in `analytics.css`/`panel.css`. That is follow-up refactor work (Non-Goals).
+- Fixed: `history.columns` (complexity 24, split into hour and day helpers), 2 optional chains, a `forEach` callback return, a duplicate `height` in `analytics.css`. Three `biome-ignore` lines carry reasons (reduced-motion `!important` twice, ThemePicker `role="radio"` tiles).
+- Knip removed dead code: `showPanel`, `hideMainWindow`, `ShiftArrowIcon`, `RangeId`, and the unused npm package `@tauri-apps/plugin-global-shortcut` (the Rust plugin stays). `ignoreExportsUsedInFile` keeps the IPC types in `types.ts` exported.
+- jscpd baseline 0.67%, so the threshold is 1%.
+- `check:unit` runs every `src/lib/*.check.ts` with `node --import tsx --test`, not only the burn check. `check:burn` now uses `tsx` and runs on Node 20.
+- `check-arch.mjs` requires `reason = "..."` on every Rust `#[allow]`/`#[expect]`, not only the three listed patterns. All current ones already comply.
 **Files:** `package.json`, `package-lock.json`, `biome.json`, `knip.json`, `.jscpd.json`, `scripts/check-arch.mjs`, `scripts/size-ratchet.json`, `scripts/check-arch.test.mjs`, plus targeted dead-code or Biome cleanups in `src/`
 **Implementation:**
 1. Install `@biomejs/biome`, `knip`, `jscpd`, and `tsx` as `devDependencies`; update `"check:burn"` to `"tsx src/lib/burn.check.ts"` and add `"lint": "biome check ."`, `"check:dead-code"`, `"check:dup"`, `"check:arch"`, and `"check"` scripts in `package.json`.
@@ -142,7 +152,7 @@ flowchart LR
 3. Add `knip.json` and `.jscpd.json` calibrated to `src/` and non-test `src-tauri/src/`, fixing any real dead code or Biome lint defects surfaced in `src/`.
 4. Implement `scripts/check-arch.mjs`, `scripts/size-ratchet.json`, and `scripts/check-arch.test.mjs` to enforce file-size ratchets, CSS theme-token compliance, `src/mocks/` isolation, banned `HOME`/`USERPROFILE`/`sqlite3` usage, and justified-only suppression markers (`#![allow(...)]`, `#[allow(dead_code)]`, `#[allow(clippy::too_many_lines)]`, `biome-ignore`).
 
-- [ ] Frontend Biome check, dead-code, duplication, architecture guard, plus unified `npm run check` pass on Node 20+ — proof: `node --test scripts/check-arch.test.mjs && npm run check` — covers AC-2, AC-3, AC-4.
+- [x] Frontend Biome check, dead-code, duplication, architecture guard, plus unified `npm run check` pass on Node 20+ — proof: `node --test scripts/check-arch.test.mjs && npm run check` — covers AC-2, AC-3, AC-4.
 
 #### Phase 3: CI Pipeline Integration & Contributor Docs
 

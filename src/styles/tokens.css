@@ -83,7 +83,9 @@ select {
   *,
   *::before,
   *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component animation */
     animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component transition */
     transition: none !important;
   }
 }

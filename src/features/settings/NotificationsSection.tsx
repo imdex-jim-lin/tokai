@@ -1,14 +1,14 @@
-import { For, Show, createResource, createSignal } from "solid-js";
-import { isBrowserPreview } from "../../lib/usage";
-import { latestSave } from "../../lib/latestSave";
+import { createResource, createSignal, For, Show } from "solid-js";
 import {
+  type AlertSettings,
+  getAlertSettings,
+  type PushChannel,
   sendTestNotification,
   sendTestPush,
-  type PushChannel,
   setAlertSettings,
-  getAlertSettings,
-  type AlertSettings,
 } from "../../lib/alerts";
+import { latestSave } from "../../lib/latestSave";
+import { isBrowserPreview } from "../../lib/usage";
 
 const THRESHOLDS = [50, 60, 70, 75, 80, 85, 90, 95];
 const LEADS = [
@@ -61,7 +61,9 @@ export default function NotificationsSection() {
     setNote("");
     try {
       await sendTestNotification();
-      setNote(isBrowserPreview ? "Preview only: the app sends a real notification." : "Sent. Check your notifications.");
+      setNote(
+        isBrowserPreview ? "Preview only: the app sends a real notification." : "Sent. Check your notifications.",
+      );
     } catch (err) {
       setNote(`Could not send: ${String(err)}`);
     }
@@ -118,7 +120,9 @@ export default function NotificationsSection() {
   const row = (toggle: Toggle, id: string, label: string, hint: string) => (
     <div class="setting">
       <div class="setting__text">
-        <span class="setting__label" id={id}>{label}</span>
+        <span class="setting__label" id={id}>
+          {label}
+        </span>
         <span class="setting__hint">{hint}</span>
       </div>
       <button
@@ -142,10 +146,12 @@ export default function NotificationsSection() {
           <>
             <div class="setting">
               <div class="setting__text">
-                <span class="setting__label" id="alerts-master">Desktop notifications</span>
+                <span class="setting__label" id="alerts-master">
+                  Desktop notifications
+                </span>
                 <span class="setting__hint">
-                  Off by default. Alerts are checked on every refresh, also while Tokai sits in the tray.
-                  Nothing about you is sent over the network unless you switch on a phone channel below.
+                  Off by default. Alerts are checked on every refresh, also while Tokai sits in the tray. Nothing about
+                  you is sent over the network unless you switch on a phone channel below.
                 </span>
               </div>
               <button
@@ -161,10 +167,17 @@ export default function NotificationsSection() {
             </div>
 
             <div class={`settings-group${s().enabled ? "" : " is-disabled"}`}>
-              {row("limitAlerts", "alerts-limit", "Limit alerts", "Once per limit and window, at the level below and again at 100%.")}
+              {row(
+                "limitAlerts",
+                "alerts-limit",
+                "Limit alerts",
+                "Once per limit and window, at the level below and again at 100%.",
+              )}
               <div class={`setting${s().limitAlerts ? "" : " is-disabled"}`}>
                 <div class="setting__text">
-                  <label class="setting__label" for="alerts-threshold">Alert at</label>
+                  <label class="setting__label" for="alerts-threshold">
+                    Alert at
+                  </label>
                   <span class="setting__hint">Used share of a limit.</span>
                 </div>
                 <select
@@ -174,17 +187,30 @@ export default function NotificationsSection() {
                   value={String(s().thresholdPercent)}
                   onChange={(e) => void update({ thresholdPercent: Number(e.currentTarget.value) })}
                 >
-                  <For each={THRESHOLDS.includes(s().thresholdPercent) ? THRESHOLDS : [...THRESHOLDS, s().thresholdPercent].sort((a, b) => a - b)}>
+                  <For
+                    each={
+                      THRESHOLDS.includes(s().thresholdPercent)
+                        ? THRESHOLDS
+                        : [...THRESHOLDS, s().thresholdPercent].sort((a, b) => a - b)
+                    }
+                  >
                     {(t) => <option value={t}>{t}%</option>}
                   </For>
                 </select>
               </div>
               {row("windowReset", "alerts-window", "Window reset", "A limit that was high starts a new window.")}
               {row("newBankedReset", "alerts-new", "New limit reset", "A limit reset you can spend becomes available.")}
-              {row("expiryReminder", "alerts-expiry", "Limit reset expiring", "One reminder before an unused limit reset expires.")}
+              {row(
+                "expiryReminder",
+                "alerts-expiry",
+                "Limit reset expiring",
+                "One reminder before an unused limit reset expires.",
+              )}
               <div class={`setting${s().expiryReminder ? "" : " is-disabled"}`}>
                 <div class="setting__text">
-                  <label class="setting__label" for="alerts-lead">Remind me</label>
+                  <label class="setting__label" for="alerts-lead">
+                    Remind me
+                  </label>
                   <span class="setting__hint">How long before it expires.</span>
                 </div>
                 <select
@@ -217,7 +243,9 @@ export default function NotificationsSection() {
               )}
               <div class={`setting${s().feedUpcoming ? "" : " is-disabled"}`}>
                 <div class="setting__text">
-                  <label class="setting__label" for="alerts-feed-lead">Warn me</label>
+                  <label class="setting__label" for="alerts-feed-lead">
+                    Warn me
+                  </label>
                   <span class="setting__hint">How long before the announced reset.</span>
                 </div>
                 <select
@@ -239,8 +267,22 @@ export default function NotificationsSection() {
                 "Every alert also goes to an ntfy topic. Install the ntfy app and subscribe to a topic name only you know: anyone with the name can read it.",
               )}
               <Show when={s().ntfyEnabled}>
-                {field("ntfyTopic", "alerts-ntfy-topic", "Topic", "1-64 letters, digits, - or _.", false, "my-tokai-alerts")}
-                {field("ntfyServer", "alerts-ntfy-server", "Server", "ntfy.sh, or your own server (https).", false, "https://ntfy.sh")}
+                {field(
+                  "ntfyTopic",
+                  "alerts-ntfy-topic",
+                  "Topic",
+                  "1-64 letters, digits, - or _.",
+                  false,
+                  "my-tokai-alerts",
+                )}
+                {field(
+                  "ntfyServer",
+                  "alerts-ntfy-server",
+                  "Server",
+                  "ntfy.sh, or your own server (https).",
+                  false,
+                  "https://ntfy.sh",
+                )}
                 {field("ntfyToken", "alerts-ntfy-token", "Access token", "Only for a protected topic. Optional.", true)}
                 {testRow("ntfy", "ntfy")}
               </Show>
@@ -251,8 +293,21 @@ export default function NotificationsSection() {
                 "Every alert also goes to a Telegram chat through your own bot. Create one with @BotFather and send it a message first.",
               )}
               <Show when={s().telegramEnabled}>
-                {field("telegramBotToken", "alerts-telegram-token", "Bot token", "From @BotFather. Saved only on this computer.", true)}
-                {field("telegramChatId", "alerts-telegram-chat", "Chat id", "Your numeric chat id, such as 123456789.", false, "123456789")}
+                {field(
+                  "telegramBotToken",
+                  "alerts-telegram-token",
+                  "Bot token",
+                  "From @BotFather. Saved only on this computer.",
+                  true,
+                )}
+                {field(
+                  "telegramChatId",
+                  "alerts-telegram-chat",
+                  "Chat id",
+                  "Your numeric chat id, such as 123456789.",
+                  false,
+                  "123456789",
+                )}
                 {testRow("telegram", "Telegram")}
               </Show>
             </div>

@@ -1,10 +1,8 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { SourceId, UsageSnapshot } from "../lib/types";
+import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
 import { usageTone } from "../lib/usageTone";
 import { dragFromBar, fitPanelHeight, setPanelPinned, setPanelShape } from "../lib/windowMode";
-import { API_SEPARATE, bottomRows, staleLabel, unavailableNote } from "../lib/usageRows";
-import ProgressBar from "./ProgressBar";
-import UsageCards from "./UsageCards";
 import {
   AgyIcon,
   ChartIcon,
@@ -18,6 +16,8 @@ import {
   PinIcon,
   RefreshIcon,
 } from "./icons";
+import ProgressBar from "./ProgressBar";
+import UsageCards from "./UsageCards";
 
 const PIN_STORAGE_KEY = "tokai.panel.pinned";
 
@@ -130,9 +130,7 @@ export default function QuickPanel(props: QuickPanelProps) {
   );
   let panelEl: HTMLDivElement | undefined;
 
-  const models = createMemo(() =>
-    props.snapshot.models.filter((m) => m.source === source()),
-  );
+  const models = createMemo(() => props.snapshot.models.filter((m) => m.source === source()));
 
   const limitsMissing = () => {
     const k = props.snapshot.kpis;
@@ -145,11 +143,9 @@ export default function QuickPanel(props: QuickPanelProps) {
   };
 
   /** Enterprise is billed by what it spends, so its extra usage is the bill. */
-  const spendLabel = () =>
-    props.snapshot.account.mode === "enterprise" ? "Spend" : "Extra Credits";
+  const spendLabel = () => (props.snapshot.account.mode === "enterprise" ? "Spend" : "Extra Credits");
 
-  const providerFor = (id: SourceId) =>
-    props.snapshot.providers.find((provider) => provider.source === id);
+  const providerFor = (id: SourceId) => props.snapshot.providers.find((provider) => provider.source === id);
   const tabProvider = () => providerFor(source());
 
   /**
@@ -174,7 +170,6 @@ export default function QuickPanel(props: QuickPanelProps) {
     if (!visibleTabs().some((tab) => tab.id === source())) setSource("all");
   });
 
-
   /** Claude Monitor-shaped meter list, in Tokai row layout. */
   const meters = createMemo(() => {
     const k = props.snapshot.kpis;
@@ -194,10 +189,7 @@ export default function QuickPanel(props: QuickPanelProps) {
     }[] = [];
 
     /** Value rows go last, below a divider, with limit resets closing the list. */
-    const pushBottom = (
-      source: ProviderSource,
-      info: readonly { label: string; detail: string }[],
-    ) => {
+    const pushBottom = (source: ProviderSource, info: readonly { label: string; detail: string }[]) => {
       bottomRows(info).forEach((row, index) => {
         rows.push({
           id: `${source}-info-${row.label}`,
@@ -315,7 +307,7 @@ export default function QuickPanel(props: QuickPanelProps) {
         missing: limitsMissing(),
         missingNote: (() => {
           const claude = providerFor("claude");
-          return claude && claude.status && claude.status !== "connected"
+          return claude?.status && claude.status !== "connected"
             ? unavailableNote("Claude", claude.status, claude.note)
             : props.snapshot.account.planModeNote;
         })(),
@@ -436,8 +428,7 @@ export default function QuickPanel(props: QuickPanelProps) {
     if (!el) return;
     const style = getComputedStyle(el);
     syncPanelShape(el, style);
-    const marginY =
-      (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+    const marginY = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
     // offsetHeight = content + padding + border; margins sit outside and must
     // be counted or the opaque window clips the rounded bottom edge.
     const height = Math.ceil(el.offsetHeight + marginY + 10);
@@ -516,9 +507,7 @@ export default function QuickPanel(props: QuickPanelProps) {
               value={String(props.refreshMs)}
               onChange={(event) => props.onRefreshInterval(Number(event.currentTarget.value))}
             >
-              <For each={props.refreshOptions}>
-                {(option) => <option value={option.ms}>{option.label}</option>}
-              </For>
+              <For each={props.refreshOptions}>{(option) => <option value={option.ms}>{option.label}</option>}</For>
             </select>
           </label>
           <button
@@ -636,51 +625,47 @@ export default function QuickPanel(props: QuickPanelProps) {
                 </Show>
               </div>
               <Show when={staleLabel(tabProvider()?.fetchedAt, Date.now(), tabProvider()?.status === "error")}>
-              {(label) => (
-                <span class="usage-stale" title="Live data could not be read; these are the last figures">
-                  {label()}
-                </span>
-              )}
-            </Show>
-            <span class="panel__app-version">v{__APP_VERSION__}</span>
-            </div>
-          </div>
-
-          <Show
-            when={!shown().missing}
-            fallback={<p class="panel__empty">{shown().missingNote}</p>}
-          >
-          <div class="panel__hero-top">
-            <div class="ring-mini" aria-hidden="true">
-              <svg class="ring-mini__svg" viewBox="0 0 74 74">
-                <circle class="ring-mini__track" cx="37" cy="37" r={radius} />
-                <circle
-                  class="ring-mini__value"
-                  cx="37"
-                  cy="37"
-                  r={radius}
-                  stroke={usageTone(primary())}
-                  stroke-dasharray={`${circumference}`}
-                  stroke-dashoffset={`${offset()}`}
-                />
-              </svg>
-              <div class="ring-mini__center" style={{ color: usageTone(primary()) }}>
-                {primary()}%
-              </div>
-            </div>
-            <div class="panel__hero-copy">
-              <div class="panel__hero-title">{heroTitle().title}</div>
-              <Show when={heroTitle().qualifier}>
-                <div class="panel__hero-qualifier">{heroTitle().qualifier}</div>
+                {(label) => (
+                  <span class="usage-stale" title="Live data could not be read; these are the last figures">
+                    {label()}
+                  </span>
+                )}
               </Show>
-              <div class="panel__hero-sub">{primarySub()}</div>
+              <span class="panel__app-version">v{__APP_VERSION__}</span>
             </div>
-            <Show when={shown().resets !== "n/a" && shown().resets !== "unknown"}>
-              <div class="panel__hero-reset">Reset in {shown().resets}</div>
-            </Show>
           </div>
-          </Show>
 
+          <Show when={!shown().missing} fallback={<p class="panel__empty">{shown().missingNote}</p>}>
+            <div class="panel__hero-top">
+              <div class="ring-mini" aria-hidden="true">
+                <svg class="ring-mini__svg" viewBox="0 0 74 74">
+                  <circle class="ring-mini__track" cx="37" cy="37" r={radius} />
+                  <circle
+                    class="ring-mini__value"
+                    cx="37"
+                    cy="37"
+                    r={radius}
+                    stroke={usageTone(primary())}
+                    stroke-dasharray={`${circumference}`}
+                    stroke-dashoffset={`${offset()}`}
+                  />
+                </svg>
+                <div class="ring-mini__center" style={{ color: usageTone(primary()) }}>
+                  {primary()}%
+                </div>
+              </div>
+              <div class="panel__hero-copy">
+                <div class="panel__hero-title">{heroTitle().title}</div>
+                <Show when={heroTitle().qualifier}>
+                  <div class="panel__hero-qualifier">{heroTitle().qualifier}</div>
+                </Show>
+                <div class="panel__hero-sub">{primarySub()}</div>
+              </div>
+              <Show when={shown().resets !== "n/a" && shown().resets !== "unknown"}>
+                <div class="panel__hero-reset">Reset in {shown().resets}</div>
+              </Show>
+            </div>
+          </Show>
         </section>
 
         <div class="panel__models" data-no-drag>
@@ -721,9 +706,7 @@ export default function QuickPanel(props: QuickPanelProps) {
                     usedPercent={meter.usedPercent ?? 0}
                     tone={meter.usedPercent == null ? "muted" : "semantic"}
                   />
-                  <span class="model-row__pct">
-                    {meter.usedPercent == null ? "–" : `${meter.usedPercent}%`}
-                  </span>
+                  <span class="model-row__pct">{meter.usedPercent == null ? "–" : `${meter.usedPercent}%`}</span>
                 </div>
               </Show>
             )}

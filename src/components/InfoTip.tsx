@@ -8,12 +8,7 @@ export default function InfoTip(props: { text: string; label?: string }) {
   const id = `info-tip-${++nextId}`;
   return (
     <span class="info-tip">
-      <button
-        type="button"
-        class="info-tip__btn"
-        aria-label={props.label ?? "What is this?"}
-        aria-describedby={id}
-      >
+      <button type="button" class="info-tip__btn" aria-label={props.label ?? "What is this?"} aria-describedby={id}>
         i
       </button>
       <span role="tooltip" id={id} class="info-tip__bubble">

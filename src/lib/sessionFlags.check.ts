@@ -22,7 +22,10 @@ const session = (over: Partial<ActiveSession>): ActiveSession => ({
   contextTokens: 100_000,
   ...over,
 });
-const kinds = (s: ActiveSession) => sessionFlags(s, now).map((f) => f.kind).join(",");
+const kinds = (s: ActiveSession) =>
+  sessionFlags(s, now)
+    .map((f) => f.kind)
+    .join(",");
 
 // Context: over each tool's own target, and exactly at the target is fine.
 check(kinds(session({})) === "", "a small, young session has no flag");
@@ -47,6 +50,9 @@ check(
 const [ctx, age] = sessionFlags(session({ startedAt: now - 16 * 3600, contextTokens: 452_000 }), now);
 check(ctx.hint.includes("452k") && ctx.hint.includes("400k"), `context hint: ${ctx.hint}`);
 check(age.hint.includes("16h"), `age hint: ${age.hint}`);
-check(sessionFlags(session({ startedAt: now - 16 * 3600 + 30 }), now)[0].hint.includes("16h"), "age rounds like the Age column");
+check(
+  sessionFlags(session({ startedAt: now - 16 * 3600 + 30 }), now)[0].hint.includes("16h"),
+  "age rounds like the Age column",
+);
 
 console.log("session flag checks passed");

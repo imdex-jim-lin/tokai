@@ -1,18 +1,17 @@
-import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { listen } from "@tauri-apps/api/event";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import QuickPanel from "./components/QuickPanel";
 import AnalyticsView from "./features/analytics/AnalyticsView";
 import {
+  type Appearance,
   applyTheme,
   getStoredAppearance,
   getStoredThemeId,
   getThemeById,
   storeAppearance,
-  type Appearance,
 } from "./lib/theme";
-import type { AppView, UsageSnapshot } from "./lib/types";
-import { listen } from "@tauri-apps/api/event";
 import { trayStatus } from "./lib/trayStatus";
-import { expirePending, keepLastFigures } from "./lib/usageRows";
+import type { AppView, UsageSnapshot } from "./lib/types";
 import {
   checkingSnapshot,
   emptySnapshot,
@@ -20,16 +19,11 @@ import {
   isBrowserPreview,
   isPreviewFirstRun,
   onUsagePartial,
-  saveSnapshot,
   savedSnapshot,
+  saveSnapshot,
 } from "./lib/usage";
-import {
-  enterAnalyticsMode,
-  closePanel,
-  getTrayMode,
-  setTrayStatus,
-  enterPanelMode,
-} from "./lib/windowMode";
+import { expirePending, keepLastFigures } from "./lib/usageRows";
+import { closePanel, enterAnalyticsMode, enterPanelMode, getTrayMode, setTrayStatus } from "./lib/windowMode";
 import "./styles/tokens.css";
 import "./styles/panel.css";
 import "./styles/analytics.css";
@@ -59,17 +53,13 @@ export default function App() {
   const [appearance, setAppearance] = createSignal<Appearance>(getStoredAppearance());
   // Browser preview only: `?view=analytics` opens Analytics directly.
   const [view, setView] = createSignal<AppView>(
-    isBrowserPreview && new URLSearchParams(window.location.search).get("view") === "analytics"
-      ? "analytics"
-      : "panel",
+    isBrowserPreview && new URLSearchParams(window.location.search).get("view") === "analytics" ? "analytics" : "panel",
   );
   // A first launch has no saved snapshot: it shows every tool being checked and
   // fills in each as it answers. Later launches open on the saved figures.
   const saved = isPreviewFirstRun ? null : savedSnapshot();
   const firstRun = !saved;
-  const [snapshot, setSnapshot] = createSignal<UsageSnapshot>(
-    saved ? saved.snapshot : checkingSnapshot(),
-  );
+  const [snapshot, setSnapshot] = createSignal<UsageSnapshot>(saved ? saved.snapshot : checkingSnapshot());
   /** When the shown figures were saved, while they are a previous launch's. */
   const [savedAt, setSavedAt] = createSignal<number | null>(saved?.savedAt ?? null);
   const [refreshFailed, setRefreshFailed] = createSignal(false);
@@ -107,7 +97,8 @@ export default function App() {
       // replace the loading state. Tools that already answered stay.
       if (!refreshCancelled && !haveLiveSnapshot) {
         if (savedAt() !== null) setRefreshFailed(true);
-        else if (snapshot().providers.length) setSnapshot(expirePending(snapshot(), `No answer in time. ${String(err)}`));
+        else if (snapshot().providers.length)
+          setSnapshot(expirePending(snapshot(), `No answer in time. ${String(err)}`));
         else setSnapshot(emptySnapshot(`Could not load usage. ${String(err)}`));
       }
     } finally {

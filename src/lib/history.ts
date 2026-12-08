@@ -120,12 +120,7 @@ export function freshTokens(b: Pick<HourBucket, "input" | "output" | "cacheWrite
 export const SLOT = 900;
 const middle = (b: HourBucket) => b.hour + SLOT / 2;
 
-export function inRange(
-  buckets: HourBucket[],
-  range: RangeKey,
-  source: SourceId,
-  now = new Date(),
-): HourBucket[] {
+export function inRange(buckets: HourBucket[], range: RangeKey, source: SourceId, now = new Date()): HourBucket[] {
   const since = rangeStart(range, now);
   return buckets.filter((b) => middle(b) >= since && (source === "all" || b.source === source));
 }
@@ -166,65 +161,66 @@ export type Column = {
   total: number;
 };
 
+const emptySources = (): Record<ProviderSource, number> => ({ claude: 0, codex: 0, cursor: 0, opencode: 0, agy: 0 });
+
+function addBucket(col: Column | undefined, b: HourBucket): void {
+  if (!col) return;
+  col.bySource[b.source] += freshTokens(b);
+  col.total += freshTokens(b);
+}
+
 /** Hourly columns for Today, daily columns otherwise, in local time. */
 export function columns(buckets: HourBucket[], range: RangeKey, now = new Date()): Column[] {
+  return range === "today" ? hourColumns(buckets, now) : dayColumns(buckets, range === "7d" ? 7 : 30, now);
+}
+
+function hourColumns(buckets: HourBucket[], now: Date): Column[] {
   const cols: Column[] = [];
-  const empty = () => ({ claude: 0, codex: 0, cursor: 0, opencode: 0, agy: 0 });
-  if (range === "today") {
-    // Slots step through real instants, so a fall-back day has 25 and a
-    // spring-forward day 23, and a repeated hour keeps its own slot.
-    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
-    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() / 1000;
-    const hh = (secs: number) => String(new Date(secs * 1000).getHours()).padStart(2, "0");
-    const zone = (secs: number) =>
-      new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
-        .formatToParts(new Date(secs * 1000))
-        .find((p) => p.type === "timeZoneName")?.value ?? "";
-    const oddDay = next - midnight !== 86_400;
-    for (let start = midnight; start < next; start += 3600) {
-      const h = new Date(start * 1000).getHours();
-      cols.push({
-        start,
-        label: h % 6 === 0 ? `${hh(start)}:00` : "",
-        title: `${hh(start)}:00–${hh(start + 3600)}:00${oddDay ? ` ${zone(start)}` : ""}`,
-        bySource: empty(),
-        total: 0,
-      });
-    }
-    for (const b of buckets) {
-      const col = cols[Math.floor((middle(b) - midnight) / 3600)];
-      if (!col) continue;
-      col.bySource[b.source] += freshTokens(b);
-      col.total += freshTokens(b);
-    }
-    return cols;
+  // Slots step through real instants, so a fall-back day has 25 and a
+  // spring-forward day 23, and a repeated hour keeps its own slot.
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() / 1000;
+  const hh = (secs: number) => String(new Date(secs * 1000).getHours()).padStart(2, "0");
+  const zone = (secs: number) =>
+    new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
+      .formatToParts(new Date(secs * 1000))
+      .find((p) => p.type === "timeZoneName")?.value ?? "";
+  const oddDay = next - midnight !== 86_400;
+  for (let start = midnight; start < next; start += 3600) {
+    const h = new Date(start * 1000).getHours();
+    cols.push({
+      start,
+      label: h % 6 === 0 ? `${hh(start)}:00` : "",
+      title: `${hh(start)}:00–${hh(start + 3600)}:00${oddDay ? ` ${zone(start)}` : ""}`,
+      bySource: emptySources(),
+      total: 0,
+    });
   }
-  const days = range === "7d" ? 7 : 30;
+  for (const b of buckets) addBucket(cols[Math.floor((middle(b) - midnight) / 3600)], b);
+  return cols;
+}
+
+function dayLabel(day: Date, days: number, ago: number): string {
+  if (days === 7) return day.toLocaleDateString(undefined, { weekday: "short" });
+  return ago % 5 === 0 ? day.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+}
+
+function dayColumns(buckets: HourBucket[], days: number, now: Date): Column[] {
+  const cols: Column[] = [];
   const index = new Map<string, Column>();
   for (let d = days - 1; d >= 0; d--) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d);
-    const key = day.toDateString();
     const col: Column = {
       start: Math.floor(day.getTime() / 1000),
-      label:
-        days === 7
-          ? day.toLocaleDateString(undefined, { weekday: "short" })
-          : d % 5 === 0
-            ? day.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-            : "",
+      label: dayLabel(day, days, d),
       title: day.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }),
-      bySource: empty(),
+      bySource: emptySources(),
       total: 0,
     };
-    index.set(key, col);
+    index.set(day.toDateString(), col);
     cols.push(col);
   }
-  for (const b of buckets) {
-    const col = index.get(new Date(middle(b) * 1000).toDateString());
-    if (!col) continue;
-    col.bySource[b.source] += freshTokens(b);
-    col.total += freshTokens(b);
-  }
+  for (const b of buckets) addBucket(index.get(new Date(middle(b) * 1000).toDateString()), b);
   return cols;
 }
 

@@ -1,6 +1,6 @@
 import { For } from "solid-js";
 import InfoTip from "../../components/InfoTip";
-import { MIN_OPACITY, WHOLE_WINDOW_OPACITY, type Appearance } from "../../lib/theme";
+import { type Appearance, MIN_OPACITY, WHOLE_WINDOW_OPACITY } from "../../lib/theme";
 import NotificationsSection from "./NotificationsSection";
 import ThemePicker from "./ThemePicker";
 
@@ -134,8 +134,14 @@ export default function SettingsPane(props: {
       <section class="card settings-section">
         <h2 class="card__title">Your data</h2>
         <ul class="settings-facts">
-          <li>Tokai reads each tool's sign-in read-only. It never changes, refreshes or stores another tool's tokens.</li>
-          <li>Logs on this computer are read in place. Nothing is uploaded; the only requests are to each tool's own usage service, plus the public reset feed at agentresets.com when its alerts are on, and your ntfy or Telegram channel when you switch one on.</li>
+          <li>
+            Tokai reads each tool's sign-in read-only. It never changes, refreshes or stores another tool's tokens.
+          </li>
+          <li>
+            Logs on this computer are read in place. Nothing is uploaded; the only requests are to each tool's own usage
+            service, plus the public reset feed at agentresets.com when its alerts are on, and your ntfy or Telegram
+            channel when you switch one on.
+          </li>
           <li>
             Its own cache (the last live Claude reading and the token-history index) is in <code>{cacheFolder()}</code>.
             Deleting that folder is safe; Tokai rebuilds it.

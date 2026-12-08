@@ -1,9 +1,10 @@
+// @ts-expect-error type error without @types/node package
+import process from "node:process";
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 // One version for the whole app: package.json, mirrored in Cargo.toml and tauri.conf.json.
 import pkg from "./package.json" with { type: "json" };
-// @ts-expect-error type error without @types/node package
-import process from "node:process";
+
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/

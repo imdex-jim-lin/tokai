@@ -47,7 +47,9 @@ env.TZ = "Asia/Kathmandu";
   const late = bucket("claude", at("2026-12-06T18:00:00Z"), 5); // 23:45 local, yesterday
   const early = bucket("claude", at("2026-12-06T18:15:00Z"), 9); // 00:00 local, today
   assert(
-    inRange([late, early], "today", "all", now).map((b) => b.input).join() === "9",
+    inRange([late, early], "today", "all", now)
+      .map((b) => b.input)
+      .join() === "9",
     "Kathmandu: the slots around midnight land on the wrong day",
   );
 }

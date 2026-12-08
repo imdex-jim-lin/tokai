@@ -4,10 +4,7 @@ import type { ProviderUsage, UsageSnapshot } from "./types";
 export const RESETS_LABEL = "Limit resets";
 
 export function bottomRows<T extends { label: string }>(rows: readonly T[]): T[] {
-  return [
-    ...rows.filter((row) => row.label !== RESETS_LABEL),
-    ...rows.filter((row) => row.label === RESETS_LABEL),
-  ];
+  return [...rows.filter((row) => row.label !== RESETS_LABEL), ...rows.filter((row) => row.label === RESETS_LABEL)];
 }
 
 /** What the API row says for providers whose API spend Tokai cannot read yet. */
@@ -20,11 +17,7 @@ const STALE_AFTER_SECS = 10 * 60;
  * "as of 12h ago" for old figures; null while they are fresh or undated. Figures
  * kept from before a failed read (`failed`) always say so.
  */
-export function staleLabel(
-  fetchedAt: number | null | undefined,
-  nowMs = Date.now(),
-  failed = false,
-): string | null {
+export function staleLabel(fetchedAt: number | null | undefined, nowMs = Date.now(), failed = false): string | null {
   if (!fetchedAt) return null;
   const age = Math.floor(nowMs / 1000) - fetchedAt;
   if (age < STALE_AFTER_SECS) return failed ? "not refreshed" : null;
