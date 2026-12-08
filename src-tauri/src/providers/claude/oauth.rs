@@ -369,7 +369,7 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
 /// key on a hash of their own refresh (else access) token instead; a refresh
 /// then costs one cache miss. The token itself is never written.
 fn cache_identity(root: &Value) -> String {
-    use std::hash::{Hash, Hasher};
+    use sha2::{Digest, Sha256};
     let field = |name: &str| {
         root.pointer(&format!("/claudeAiOauth/{name}"))
             .and_then(|v| v.as_str())
@@ -378,12 +378,12 @@ fn cache_identity(root: &Value) -> String {
     if let Some(account) = field("accountUuid") {
         return account.to_string();
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    field("refreshToken")
+    let token = field("refreshToken")
         .or_else(|| field("accessToken"))
-        .unwrap_or("")
-        .hash(&mut hasher);
-    format!("token:{:016x}", hasher.finish())
+        .unwrap_or("");
+    let digest = Sha256::digest(token.as_bytes());
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("token:{hex}")
 }
 
 /// Records a fresh usage body in `cache` only when it decodes, so a malformed
@@ -591,6 +591,8 @@ mod tests {
             cache_identity(&creds(None, "org", "seat-b")),
             "two seats of one organization share a cache"
         );
+        // The token itself is never written.
+        assert!(!cache_identity(&creds(None, "org", "seat-a")).contains("seat-a"));
         // The bare organization id never matches an account's figures.
         assert_ne!(cache_identity(&creds(None, "org", "r")), "org");
     }

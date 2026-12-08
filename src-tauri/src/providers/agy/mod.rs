@@ -198,7 +198,8 @@ mod tests {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let started = Instant::now();
-        let _ = run_bounded(command, Duration::from_millis(500));
+        let got = run_bounded(command, Duration::from_millis(500));
+        assert!(got.is_err(), "the read past the deadline is an error");
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "waited {:?}",

@@ -488,13 +488,22 @@ mod tests {
         };
         let line = line.replace(&format!("{}Z", now - 60), &iso(now - 60));
         fs::write(home.join("sessions").join("s.jsonl"), format!("{line}\n")).unwrap();
-        let denied = Err(ProviderError::Auth(
-            "Could not read Codex's sign-in (denied).".into(),
-        ));
-        let got = collect_with_auth(&home, denied);
+        let denied = || {
+            Err(ProviderError::Auth(
+                "Could not read Codex's sign-in (denied).".into(),
+            ))
+        };
+        let got = collect_with_auth(&home, denied());
+        // No session logs: the sign-in error shows.
+        fs::remove_dir_all(home.join("sessions")).unwrap();
+        let empty = collect_with_auth(&home, denied());
         let _ = fs::remove_dir_all(&home);
         let bundle = got.expect("the session logs still show the limits");
         assert!(!bundle.provider.limits.is_empty());
+        assert!(
+            matches!(empty, Err(ProviderError::Auth(ref m)) if m.contains("denied")),
+            "with no session logs the store error shows"
+        );
     }
 
     /// Days since 1970-01-01 to (year, month, day).
