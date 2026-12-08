@@ -2,7 +2,7 @@
  * Self-check for the Analytics calendar and cache. Run: `node src/lib/history.check.ts`
  * (Node 22.18+ strips the types). Prints "history checks passed" or throws on the first failure.
  */
-import { columns, inRange, mergeHistory } from "./history.ts";
+import { columns, inRange, mergeHistory, sourceNotes } from "./history.ts";
 import type { HourBucket, UsageHistory } from "./types.ts";
 
 const failures: string[] = [];
@@ -85,6 +85,15 @@ env.TZ = "America/Los_Angeles";
     sources: [{ source: "cursor", status: "not_set_up", note: "" }, next.sources[1]],
   });
   assert(!gone.buckets.some((b) => b.source === "cursor"), "H05: a source that is not set up kept buckets");
+}
+
+// A source that fails with nothing earlier to show is still named beside the totals.
+{
+  const names = { cursor: "Cursor", codex: "Codex" };
+  const notes = sourceNotes([{ source: "cursor", status: "error", note: "HTTP 500" }], names, 0);
+  assert(notes.includes("Cursor failed"), `a first-read failure is not mentioned: "${notes}"`);
+  const ok = sourceNotes([{ source: "codex", status: "ok", note: "3 sessions read" }], names, 0);
+  assert(ok === "", `an ok source adds a note: "${ok}"`);
 }
 
 if (failures.length) throw new Error(`history checks failed:\n${failures.join("\n")}`);

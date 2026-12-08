@@ -75,6 +75,22 @@ function rememberHistory(history: UsageHistory) {
 }
 
 /** How old a read is: "just now", "12m ago", "3h ago", "2d ago". */
+/** What the Analytics status line adds per source: failed reads and cut-short ones. */
+export function sourceNotes(
+  sources: UsageHistory["sources"],
+  names: Record<string, string>,
+  nowMs = Date.now(),
+): string {
+  return sources
+    .map((s) => {
+      if (s.readAt) return `. ${names[s.source]} failed, showing its read from ${ageText(s.readAt, nowMs)}`;
+      if (s.status === "partial") return `. ${names[s.source]} history is incomplete: ${s.note}`;
+      if (s.status === "error") return `. ${names[s.source]} failed: ${s.note}`;
+      return "";
+    })
+    .join("");
+}
+
 export function ageText(readAt: number, nowMs = Date.now()): string {
   const age = Math.max(0, Math.floor(nowMs / 1000) - readAt);
   if (age < 60) return "just now";

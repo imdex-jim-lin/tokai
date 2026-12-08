@@ -17,6 +17,7 @@ import {
   getUsageHistory,
   inRange,
   modelName,
+  sourceNotes,
   sum,
   weekGrid,
   type Column,
@@ -236,13 +237,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                         ? `Loading analytics. Last update ${ageText(shown().readAt, now())}.`
                         : historyError()
                           ? `Sync failed. Last update ${ageText(shown().readAt, now())}.`
-                          : `Updated ${ageText(shown().readAt, now())}${shown()
-                              .sources.filter((s) => s.readAt)
-                              .map((s) => `. ${NAMES[s.source]} failed, showing its read from ${ageText(s.readAt!, now())}`)
-                              .join("")}${shown()
-                              .sources.filter((s) => s.status === "partial")
-                              .map((s) => `. ${NAMES[s.source]} history is incomplete: ${s.note}`)
-                              .join("")}`}
+                          : `Updated ${ageText(shown().readAt, now())}${sourceNotes(shown().sources, NAMES, now())}`}
                     </span>
                   )}
                 </Show>
