@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { ActiveSession } from "./types";
+import type { ActiveSession, SourceId } from "./types";
 
 /** Longest a read may take before the card shows an error. The reader has its own, shorter deadline. */
 const TIMEOUT_MS = 10_000;
@@ -40,4 +40,18 @@ export function idleText(secs: number): string {
   if (secs < 3600) return `${Math.floor(secs / 60)}m`;
   const hours = secs / 3600;
   return `${hours < 10 ? hours.toFixed(1) : Math.round(hours)}h`;
+}
+
+/** Display names for the tools, so a session never shows a raw id ("agy"). */
+export const TOOL_NAMES: Record<ActiveSession["source"], string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  opencode: "OpenCode",
+  agy: "Antigravity",
+};
+
+/** The sessions of the tool picked in Analytics' sidebar, or all of them. */
+export function sessionsFor(sessions: ActiveSession[], source: SourceId): ActiveSession[] {
+  return source === "all" ? sessions : sessions.filter((s) => s.source === source);
 }

@@ -360,6 +360,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                 providers={providers()}
                 buckets={history()?.buckets ?? []}
                 now={now()}
+                source={source()}
               />
             </Show>
 
