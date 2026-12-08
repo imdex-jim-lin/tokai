@@ -69,6 +69,12 @@ function withProviders(providers: ProviderUsage[]): UsageSnapshot {
 
 export function scenario(name: string | null): UsageSnapshot | null {
   switch (name) {
+    case "core":
+      // The common setup: Claude Code, Codex and Cursor (README screenshots).
+      return {
+        ...mockUsage,
+        providers: mockUsage.providers.filter((p) => ["claude", "codex", "cursor"].includes(p.source)),
+      };
     case "none":
       return withProviders(Object.values(notSetUp));
     case "codex":
