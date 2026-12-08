@@ -59,7 +59,6 @@ check(
   "age rounds like the Age column",
 );
 
-
 // Leaks: Token Furnace's thresholds, each at its exact edge.
 check(kinds(session({ reads: 99 })) === "", "99 caller reads is fine");
 check(kinds(session({ reads: 100 })) === "reads", "100 caller reads is flagged");
