@@ -18,6 +18,13 @@ export type AlertSettings = {
   feedAnnouncements: boolean;
   feedUpcoming: boolean;
   feedLeadMins: number;
+  ntfyEnabled: boolean;
+  ntfyServer: string;
+  ntfyTopic: string;
+  ntfyToken: string;
+  telegramEnabled: boolean;
+  telegramBotToken: string;
+  telegramChatId: string;
 };
 
 export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
@@ -32,6 +39,13 @@ export const DEFAULT_ALERT_SETTINGS: AlertSettings = {
   feedAnnouncements: false,
   feedUpcoming: false,
   feedLeadMins: 60,
+  ntfyEnabled: false,
+  ntfyServer: "https://ntfy.sh",
+  ntfyTopic: "",
+  ntfyToken: "",
+  telegramEnabled: false,
+  telegramBotToken: "",
+  telegramChatId: "",
 };
 
 const PREVIEW_KEY = "tokai.alerts.preview";
@@ -53,6 +67,14 @@ export async function setAlertSettings(settings: AlertSettings): Promise<AlertSe
     return settings;
   }
   return invoke<AlertSettings>("set_alert_settings", { settings });
+}
+
+export type PushChannel = "ntfy" | "telegram";
+
+/** Sends one test message over ntfy or Telegram with the saved settings. */
+export async function sendTestPush(channel: PushChannel): Promise<void> {
+  if (isBrowserPreview) return;
+  await invoke("send_test_push", { channel });
 }
 
 /** Sends one real notification. The browser preview has no OS to send to. */

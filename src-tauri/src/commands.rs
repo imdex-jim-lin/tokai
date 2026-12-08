@@ -138,6 +138,18 @@ pub fn set_alert_settings(settings: AlertSettings) -> Result<AlertSettings, Stri
     alerts::save_settings(settings)
 }
 
+/// Sends one message now over ntfy or Telegram, with the saved settings, so
+/// the user can check the channel. The error never carries the token.
+#[tauri::command]
+pub async fn send_test_push(channel: String) -> Result<(), String> {
+    let channel = crate::push::Channel::parse(&channel).ok_or("unknown channel")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::push::send_test(&alerts::load_settings(), channel)
+    })
+    .await
+    .map_err(|e| format!("test send failed: {e}"))?
+}
+
 /// Sends one notification now, so the user can see how alerts will look.
 #[tauri::command]
 pub fn send_test_notification(app: AppHandle) -> Result<(), String> {
