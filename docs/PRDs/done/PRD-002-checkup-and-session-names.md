@@ -1,6 +1,6 @@
 # PRD-002: Checkup, Auto Fix and session names
 
-**Status:** IN PROGRESS
+**Status:** DONE
 **Owner:** João (agent: Claude Code)
 **Source:** Token Furnace (`~/projects/token-furnace`): `core/analyze/config-checks.ts`, `issues.ts`, `flags.ts`, `sources/agent-source.ts`, `setup/agents.ts` (`runFixConfig`), PRD-023/025 (session names)
 **Branch:** `feat/checkup-and-session-names`, stacked on PR #9 (quality guardrails)
@@ -23,12 +23,14 @@ Tokai shows where tokens go, but not which settings and habits waste them. Codex
 
 ## Acceptance criteria
 
-- [ ] Checkup tab lists the Claude and Codex checks for installed tools, with value, target and status; failing rows copy a fix prompt.
-- [ ] Active agents flags caller reads, wakeups and loops with the Token Furnace thresholds; unit tests cover the read and prompt classifiers.
-- [ ] Auto Fix applies only the checked repairs, backs up first, keeps unrelated settings, comments and key order; Rust tests cover JSON, TOML, lower-cap preservation, backup naming and invalid files.
-- [ ] Codex and Claude native names show on Active agents; rename persists across reloads and clears back.
-- [ ] `npm run check` and `cargo test` / `cargo clippy` pass locally; the Checkup tab is checked visually in the browser preview.
+- [x] Checkup tab lists the Claude and Codex checks for installed tools, with value, target and status; failing rows copy a fix prompt.
+- [x] Active agents flags caller reads, wakeups and loops with the Token Furnace thresholds; unit tests cover the read and prompt classifiers.
+- [x] Auto Fix applies only the checked repairs, backs up first, keeps unrelated settings, comments and key order; Rust tests cover JSON, TOML, lower-cap preservation, backup naming and invalid files.
+- [x] Codex and Claude native names show on Active agents; rename persists across reloads and clears back.
+- [x] `npm run check` and `cargo test` / `cargo clippy` pass locally; the Checkup tab is checked visually in the browser preview.
 
 ## Progress log
 
 - 2026-12-08: PRD written; branch opened.
+- 2026-12-08: Done. Local verification: `npm run check` exit 0 (17 unit checks incl. new `sessionNames.check.ts` and leak-flag edges); `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` clean; `cargo test` 185 passed (8 Checkup/Auto Fix tests, 4 leak-count tests, 1 Codex thread-name test). Read-only probes on the real machine: leak counts read from live Claude transcripts (e.g. 181 reads / 245 turns / 10 prompts in one session); Checkup judged the real `settings.json` and `config.toml` (10 checks, all ok, no pending repairs). Browser preview: Checkup tab, Auto Fix checklist (untick + apply + result), Caller reads chip, Rename (Enter saves, Escape keeps, empty restores) checked by hand.
+- Not verified: Auto Fix writing a real user's files inside the native app (covered by tests on temp files only), and the native window (debug binary needs the appindicator workaround).
