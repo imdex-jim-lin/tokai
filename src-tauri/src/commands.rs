@@ -13,12 +13,28 @@ pub fn show_panel(app: AppHandle) -> Result<(), String> {
     window::show_panel(&app).map_err(|e| e.to_string())
 }
 
-/// The panel's X: quit Tokai. GNOME has no tray, so hiding would leave a
-/// minimized window in the dock that looks like the close did nothing.
+/// The panel's X: hide to the tray when there is one, otherwise quit (a
+/// hidden window with no tray would have no way back).
 #[tauri::command]
-pub fn quit_app(app: AppHandle) {
-    eprintln!("[tokai] quit (close button)");
-    app.exit(0);
+pub fn close_panel(app: AppHandle) -> Result<(), String> {
+    if crate::tray::tray_mode() {
+        window::hide_panel(&app).map_err(|e| e.to_string())
+    } else {
+        app.exit(0);
+        Ok(())
+    }
+}
+
+/// Whether dismissing the panel hides it to a tray icon.
+#[tauri::command]
+pub fn tray_mode() -> bool {
+    crate::tray::tray_mode()
+}
+
+/// The tray tooltip ("Tokai: Claude 42%, Codex 80%") and its warning dot.
+#[tauri::command]
+pub fn set_tray_status(app: AppHandle, tooltip: String, warn: bool) {
+    crate::tray::set_status(&app, &tooltip, warn);
 }
 
 #[tauri::command]

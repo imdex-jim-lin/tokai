@@ -166,10 +166,23 @@ fn present_window(window: &WebviewWindow) {
     let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
 }
 
+/// A login start with a tray: wait there, as if dismissed, without a hint.
+pub fn start_in_tray(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    PANEL_DISMISSED.store(true, Ordering::SeqCst);
+    let _ = window.set_skip_taskbar(true);
+    let _ = window.hide();
+    eprintln!("[tokai] started in the tray");
+}
+
 pub fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
+    // In tray mode the panel is a pop-up from the tray, not a taskbar window.
+    let _ = window.set_skip_taskbar(crate::tray::tray_mode());
 
     PANEL_DISMISSED.store(false, Ordering::SeqCst);
     CANCEL_PANEL_SNAP.store(false, Ordering::SeqCst);
@@ -197,12 +210,19 @@ pub fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
 
     PANEL_DISMISSED.store(true, Ordering::SeqCst);
     cancel_panel_snap();
-    eprintln!("[tokai] hide_panel");
-
-    // Do NOT call window.hide() on Linux: Withdrawn windows stop receiving
-    // global-shortcut events, so Ctrl+Shift+U cannot bring Tokai back.
-    // Minimize keeps the X11 client alive for the hotkey grab.
     let _ = window.set_always_on_top(false);
+
+    if crate::tray::tray_mode() {
+        // The tray icon brings it back: leave no taskbar or Dock entry.
+        eprintln!("[tokai] hide_panel -> tray");
+        window.hide()?;
+        crate::tray::hint_once(app);
+        return Ok(());
+    }
+
+    // No tray: minimize so the dock can bring it back. Not hide(): a
+    // withdrawn window has no dock entry and stops receiving the X11 hotkey.
+    eprintln!("[tokai] hide_panel -> minimize");
     let _ = window.minimize();
     Ok(())
 }
@@ -391,6 +411,8 @@ pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
     PANEL_DISMISSED.store(false, Ordering::SeqCst);
     cancel_panel_snap();
     clear_shape(&window);
+    // Analytics is a normal window: it belongs in the taskbar.
+    let _ = window.set_skip_taskbar(false);
     window.set_always_on_top(false)?;
     window.set_resizable(true)?;
     window.set_size(LogicalSize::new(ANALYTICS_WIDTH, ANALYTICS_HEIGHT))?;

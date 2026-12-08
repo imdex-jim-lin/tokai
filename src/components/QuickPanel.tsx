@@ -35,6 +35,8 @@ type QuickPanelProps = {
   savedAt: number | null;
   /** The refresh after launch failed, so the saved figures stay. */
   refreshFailed: boolean;
+  /** With a tray, the X hides Tokai there; without one it quits. */
+  trayMode: boolean;
   onClose: () => void;
 };
 
@@ -506,8 +508,8 @@ export default function QuickPanel(props: QuickPanelProps) {
           <button
             class="panel__icon-btn panel__icon-btn--solid"
             type="button"
-            aria-label="Quit Tokai"
-            title="Quit Tokai"
+            aria-label={props.trayMode ? "Hide to tray" : "Quit Tokai"}
+            title={props.trayMode ? "Hide to tray (quit from the tray menu)" : "Quit Tokai"}
             onClick={props.onClose}
           >
             <CloseIcon />

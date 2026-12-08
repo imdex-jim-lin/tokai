@@ -442,6 +442,11 @@ fn chrono_now_iso() -> String {
     format!("{secs}")
 }
 
+/// Tokai's own cache folder, for app state outside the providers.
+pub(crate) fn tokai_cache_dir() -> Option<std::path::PathBuf> {
+    paths::tokai_cache()
+}
+
 /// Tests that read this machine's real sign-ins and call the providers run only
 /// with `TOKAI_LIVE_TESTS=1`, so a plain `cargo test` never touches anyone's accounts.
 #[cfg(test)]

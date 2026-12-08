@@ -25,9 +25,23 @@ export async function enterAnalyticsMode(): Promise<void> {
   await call("enter_analytics_mode");
 }
 
-/** Quit Tokai (the panel's X). */
-export async function quitApp(): Promise<void> {
-  await call("quit_app");
+/** The panel's X: hides to the tray when there is one, otherwise quits. */
+export async function closePanel(): Promise<void> {
+  await call("close_panel");
+}
+
+/** Whether dismissing the panel hides it to a tray icon (false in the browser preview). */
+export async function getTrayMode(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("tray_mode");
+  } catch {
+    return false;
+  }
+}
+
+/** The tray tooltip and its warning dot. */
+export async function setTrayStatus(tooltip: string, warn: boolean): Promise<void> {
+  await call("set_tray_status", { tooltip, warn });
 }
 
 export async function hideMainWindow(): Promise<void> {

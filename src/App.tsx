@@ -10,6 +10,8 @@ import {
   type Appearance,
 } from "./lib/theme";
 import type { AppView, UsageSnapshot } from "./lib/types";
+import { listen } from "@tauri-apps/api/event";
+import { trayStatus } from "./lib/trayStatus";
 import {
   checkingSnapshot,
   emptySnapshot,
@@ -22,7 +24,9 @@ import {
 } from "./lib/usage";
 import {
   enterAnalyticsMode,
-  quitApp,
+  closePanel,
+  getTrayMode,
+  setTrayStatus,
   showPanel,
 } from "./lib/windowMode";
 import "./styles/tokens.css";
@@ -118,6 +122,30 @@ export default function App() {
     });
   });
 
+  // Tray mode: the X hides to the tray instead of quitting. Re-checked when
+  // the window gains focus, since a tray extension can be turned on or off.
+  const [trayMode, setTrayMode] = createSignal(false);
+  onMount(() => {
+    const check = () => void getTrayMode().then(setTrayMode);
+    check();
+    window.addEventListener("focus", check);
+    onCleanup(() => window.removeEventListener("focus", check));
+    if (isBrowserPreview) return;
+    const stops = [
+      listen("tray-refresh", () => void refreshSnapshot()),
+      listen("tray-open-analytics", () => void openAnalytics()),
+    ];
+    onCleanup(() => stops.forEach((stop) => void stop.then((unlisten) => unlisten())));
+  });
+
+  // The tray tooltip follows each complete snapshot.
+  createEffect(() => {
+    const current = snapshot();
+    if (current.pending?.length || !current.providers.length || isBrowserPreview) return;
+    const { tooltip, warn } = trayStatus(current);
+    void setTrayStatus(tooltip, warn);
+  });
+
   createEffect(() => {
     const ms = refreshMs();
     const timer = window.setInterval(() => void refreshSnapshot(), ms);
@@ -169,7 +197,8 @@ export default function App() {
           onRefreshInterval={handleRefreshInterval}
           onRefresh={() => void refreshSnapshot()}
           onOpenAnalytics={() => void openAnalytics()}
-          onClose={() => void quitApp()}
+          trayMode={trayMode()}
+          onClose={() => void closePanel()}
         />
       }
     >

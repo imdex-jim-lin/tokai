@@ -88,7 +88,11 @@ On Linux, Tokai runs through XWayland by default (`GDK_BACKEND=x11,wayland`, set
 bash -lc 'cd /path/to/tokai && npm run toggle'
 ```
 
-A tray icon needs an AppIndicator / StatusNotifier host (on GNOME, the AppIndicator extension).
+### Tray
+
+Where there is a tray (Windows, the macOS menu bar, KDE, XFCE, Cinnamon, Ubuntu, or GNOME with the AppIndicator extension), Tokai lives there: clicking away or the panel's X hides it to the tray, and the tray menu has Show Tokai, Refresh now, Open Analytics, Start at login and Quit. The icon's tooltip shows each tool's highest use, and a dot appears when a limit passes 80%. On macOS there is no Dock icon.
+
+Without a tray (plain GNOME), clicking away minimizes the panel to the dock and the X quits, since a hidden app would have no way back. Tokai checks for a tray each time, so turning the AppIndicator extension on or off takes effect without a restart.
 
 ### Tests
 

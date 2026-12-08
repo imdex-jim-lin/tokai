@@ -64,5 +64,6 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Background colors come from theme variables set in `src/lib/theme.ts` (`--tokai-panel-bg`, `--tokai-window-bg`, …), never hard-coded hex, so translucency and themes apply everywhere
 - Never make the Linux window transparent: WebKitGTK stops repainting. Linux translucency is whole-window opacity (`set_window_opacity`); only macOS/Windows configs set `transparent: true`
 - Linux runs through XWayland (`linux_display_defaults` in `lib.rs`): native Wayland cannot place the panel or keep it on top. Round corners come from an X11 window shape (`set_panel_shape`), not transparency
+- Tray mode (`tray.rs`): with a tray to come back to, dismissing the panel hides it there (`window.hide()`, skip taskbar); without one, the panel minimizes and the X quits. On Linux a tray exists only when `org.kde.StatusNotifierWatcher` is on the session bus, checked on each use. Linux trays do not report clicks, so every action must be in the tray menu
 - Linux is the verified target for Milestone A
 - Do not expand scope into SQLite history, notifications, auth, or packaging unless asked

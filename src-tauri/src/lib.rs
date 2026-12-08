@@ -1,12 +1,9 @@
 mod commands;
 mod providers;
+mod tray;
 mod window;
 
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager,
-};
+use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 /// Run the panel through XWayland on Linux unless the user chose a backend.
@@ -40,12 +37,19 @@ pub fn run() {
         // Must be first so a second launch can hand off before other setup runs.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let wants_toggle = argv.iter().any(|a| a == "--toggle" || a == "toggle");
-            if wants_toggle {
+            if argv.iter().any(|a| a == tray::HIDDEN_ARG) {
+                // A login start while Tokai already runs: nothing to show.
+            } else if wants_toggle {
                 let _ = window::toggle_panel(app);
             } else {
                 let _ = window::show_panel(app);
             }
         }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::HIDDEN_ARG]),
+        ))
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -61,7 +65,9 @@ pub fn run() {
             commands::toggle_panel,
             commands::show_panel,
             commands::hide_panel,
-            commands::quit_app,
+            commands::close_panel,
+            commands::tray_mode,
+            commands::set_tray_status,
             commands::enter_panel_mode,
             commands::enter_analytics_mode,
             commands::cancel_panel_snap,
@@ -74,45 +80,7 @@ pub fn run() {
             commands::set_window_opacity
         ])
         .setup(|app| {
-            let show_i = MenuItem::with_id(app, "show", "Show / Hide", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
-
-            match TrayIconBuilder::new()
-                .icon(
-                    app.default_window_icon()
-                        .expect("missing default window icon")
-                        .clone(),
-                )
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .tooltip("Tokai")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        let _ = window::toggle_panel(app);
-                    }
-                    "quit" => {
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        let _ = window::toggle_panel(tray.app_handle());
-                    }
-                })
-                .build(app)
-            {
-                Ok(_tray) => {}
-                Err(err) => {
-                    eprintln!("[tokai] tray unavailable (common on GNOME Wayland without AppIndicator): {err}");
-                }
-            }
+            tray::setup(app.handle())?;
 
             // On GNOME Wayland, X11 global-hotkey grabs only work while the XWayland
             // window is focused. After hide/minimize, Ctrl+Shift+U never arrives.
@@ -137,8 +105,14 @@ pub fn run() {
                 }
             }
 
-            // Always show on startup. Do not hide: tray/hotkey are unreliable on GNOME Wayland.
-            let _ = window::show_panel(app.handle());
+            // Show on startup, except a login start with a tray to wait in.
+            // Without a tray, always show: there would be no way to open it.
+            let login_start = std::env::args().any(|a| a == tray::HIDDEN_ARG);
+            if login_start && tray::tray_mode() {
+                window::start_in_tray(app.handle());
+            } else {
+                let _ = window::show_panel(app.handle());
+            }
 
             // Initial bottom-right placement after the first configure/map.
             // Only for compact panel sizes; never re-snap once the user can drag.
