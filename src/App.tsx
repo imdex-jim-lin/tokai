@@ -28,7 +28,7 @@ import {
   closePanel,
   getTrayMode,
   setTrayStatus,
-  showPanel,
+  enterPanelMode,
 } from "./lib/windowMode";
 import "./styles/tokens.css";
 import "./styles/panel.css";
@@ -118,8 +118,8 @@ export default function App() {
 
   onMount(() => {
     applyTheme(getThemeById(themeId()), appearance());
-    // Ensure panel mode lands bottom-right even if Rust setup raced Wayland configure.
-    void showPanel();
+    // Rust shows the panel at startup, or keeps it in the tray on a login start;
+    // QuickPanel's fitPanelHeight parks it bottom-right once it has a size.
 
     refreshCancelled = false;
     // Tool by tool, only while a first launch is still filling in.
@@ -191,7 +191,7 @@ export default function App() {
 
   async function backToPanel() {
     setView("panel");
-    await showPanel();
+    await enterPanelMode();
   }
 
   return (
