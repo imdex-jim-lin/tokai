@@ -138,11 +138,9 @@ pub fn run() {
                         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
                             if !placed_flag.load(std::sync::atomic::Ordering::SeqCst) =>
                         {
-                            // Skip analytics-sized frames so Open Analytics can stay centered.
-                            if let Ok(size) = window_for_event.outer_size() {
-                                if size.width > 900 {
-                                    return;
-                                }
+                            // Skip Analytics so Open Analytics can stay centered.
+                            if window::in_analytics() {
+                                return;
                             }
                             if window::position_bottom_right(&window_for_event).is_ok() {
                                 placed_flag.store(true, std::sync::atomic::Ordering::SeqCst);

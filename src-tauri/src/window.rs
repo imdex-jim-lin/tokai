@@ -17,6 +17,14 @@ static CANCEL_PANEL_SNAP: AtomicBool = AtomicBool::new(false);
 /// in a permanent hide loop.
 static PANEL_DISMISSED: AtomicBool = AtomicBool::new(false);
 
+/// The window shows Analytics (set by `enter_analytics_mode`, cleared by
+/// `enter_panel_mode`). Pixel sizes cannot tell: they change with the scale.
+static ANALYTICS: AtomicBool = AtomicBool::new(false);
+
+pub fn in_analytics() -> bool {
+    ANALYTICS.load(Ordering::SeqCst)
+}
+
 /// When pinned, the panel stays always-on-top and does not auto-hide on focus loss.
 static PANEL_PINNED: AtomicBool = AtomicBool::new(false);
 
@@ -177,24 +185,56 @@ pub fn start_in_tray(app: &AppHandle) {
     eprintln!("[tokai] started in the tray");
 }
 
+/// What `show_panel` restores.
+#[derive(Debug, PartialEq, Eq)]
+enum ShowRoute {
+    /// Analytics was hidden by the tray or shortcut: bring it back as it was.
+    Analytics,
+    /// The panel at its fitted height.
+    KeepPanel,
+    /// The panel at its default size.
+    ResetPanel,
+}
+
+fn show_route(analytics: bool, height_px: u32, scale: f64) -> ShowRoute {
+    let logical_h = f64::from(height_px) / scale.max(0.1);
+    if analytics {
+        ShowRoute::Analytics
+    } else if (300.0..=1000.0).contains(&logical_h) {
+        ShowRoute::KeepPanel
+    } else {
+        ShowRoute::ResetPanel
+    }
+}
+
 pub fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
-    // In tray mode the panel is a pop-up from the tray, not a taskbar window.
-    let _ = window.set_skip_taskbar(crate::tray::tray_mode());
-
     PANEL_DISMISSED.store(false, Ordering::SeqCst);
-    CANCEL_PANEL_SNAP.store(false, Ordering::SeqCst);
     // Keep current height when already in panel-ish size so content fit is not
     // yanked back to the 640 default on every toggle/show.
     let current_h = window.outer_size().ok().map(|s| s.height).unwrap_or(0);
-    if !(300..=1000).contains(&current_h) {
-        let _ = enter_panel_mode(app);
-    } else {
-        window.set_resizable(false)?;
-        apply_pin_top(&window);
+    let scale = window.scale_factor().unwrap_or(1.0);
+    match show_route(in_analytics(), current_h, scale) {
+        ShowRoute::Analytics => {
+            // Same size, layer and place as when it was hidden.
+            let _ = window.set_skip_taskbar(false);
+            present_window(&window);
+            eprintln!("[tokai] show_panel -> analytics");
+            return Ok(());
+        }
+        ShowRoute::ResetPanel => {
+            let _ = enter_panel_mode(app);
+        }
+        ShowRoute::KeepPanel => {
+            window.set_resizable(false)?;
+            apply_pin_top(&window);
+        }
     }
+    // In tray mode the panel is a pop-up from the tray, not a taskbar window.
+    let _ = window.set_skip_taskbar(crate::tray::tray_mode());
+    CANCEL_PANEL_SNAP.store(false, Ordering::SeqCst);
     present_window(&window);
     arm_blur_grace(450);
     let _ = position_bottom_right(&window);
@@ -257,6 +297,7 @@ pub fn enter_panel_mode(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     };
 
+    ANALYTICS.store(false, Ordering::SeqCst);
     window.set_resizable(false)?;
     // Default height; frontend fitPanelHeight tightens to content afterward.
     window.set_size(LogicalSize::new(PANEL_WIDTH, PANEL_HEIGHT))?;
@@ -325,10 +366,7 @@ fn focus_action(
 /// Fold the panel when focus is lost, unless the user pinned it.
 pub fn on_focus_changed(app: &AppHandle, focused: bool) {
     let window = app.get_webview_window("main");
-    let analytics = window
-        .as_ref()
-        .and_then(|w| w.outer_size().ok())
-        .is_some_and(|size| size.width > 900);
+    let analytics = in_analytics();
     let action = focus_action(
         focused,
         PANEL_PINNED.load(Ordering::SeqCst),
@@ -408,9 +446,17 @@ pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     };
 
+    ANALYTICS.store(true, Ordering::SeqCst);
     PANEL_DISMISSED.store(false, Ordering::SeqCst);
     cancel_panel_snap();
     clear_shape(&window);
+    // fit_panel_height pins a GTK minimum size; drop it or Analytics keeps
+    // the panel's height as its minimum.
+    #[cfg(target_os = "linux")]
+    if let Ok(gtk_window) = window.gtk_window() {
+        use gtk::prelude::WidgetExt;
+        gtk_window.set_size_request(-1, -1);
+    }
     // Analytics is a normal window: it belongs in the taskbar.
     let _ = window.set_skip_taskbar(false);
     window.set_always_on_top(false)?;
@@ -460,7 +506,7 @@ pub fn set_panel_shape(
         return Ok(());
     };
     // Only the compact panel is shaped; Analytics is a normal window.
-    if window.outer_size().map(|s| s.width > 900).unwrap_or(false) {
+    if in_analytics() {
         return Ok(());
     }
     #[cfg(target_os = "linux")]
@@ -525,7 +571,7 @@ pub fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{focus_action, rounded_rect_rows, FocusAction};
+    use super::{focus_action, rounded_rect_rows, show_route, FocusAction, ShowRoute};
 
     #[test]
     fn rounded_rect_covers_the_middle_and_narrows_at_the_corners() {
@@ -549,6 +595,17 @@ mod tests {
         assert!(rounded_rect_rows(0, 0, 0, 10, 20).is_empty());
         let rows = rounded_rect_rows(0, 0, 10, 10, 20); // radius clamps to 5
         assert_eq!(rows.iter().map(|r| r.3).sum::<i32>(), 10);
+    }
+
+    #[test]
+    fn show_restores_the_window_mode_that_was_hidden() {
+        // Analytics hidden by the tray or shortcut comes back as Analytics.
+        assert_eq!(show_route(true, 760, 1.0), ShowRoute::Analytics);
+        assert_eq!(show_route(true, 1520, 2.0), ShowRoute::Analytics);
+        // A fitted 900 px panel at 200% keeps its height.
+        assert_eq!(show_route(false, 1800, 2.0), ShowRoute::KeepPanel);
+        assert_eq!(show_route(false, 640, 1.0), ShowRoute::KeepPanel);
+        assert_eq!(show_route(false, 0, 1.0), ShowRoute::ResetPanel);
     }
 
     #[test]
