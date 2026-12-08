@@ -12,15 +12,16 @@ function toneFor(usedPercent: number, mode: "accent" | "semantic" | "muted"): st
 }
 
 export default function ProgressBar(props: ProgressBarProps) {
-  const clamped = Math.max(0, Math.min(100, props.usedPercent));
-  const mode = props.tone ?? "accent";
+  // Accessors: a Solid component runs once, so plain values would freeze the bar.
+  const clamped = () => Math.max(0, Math.min(100, props.usedPercent));
+  const mode = () => props.tone ?? "accent";
   return (
-    <div class="progress" role="progressbar" aria-valuenow={clamped} aria-valuemin={0} aria-valuemax={100}>
+    <div class="progress" role="progressbar" aria-valuenow={clamped()} aria-valuemin={0} aria-valuemax={100}>
       <div
         class="progress__fill"
         style={{
-          width: `${clamped}%`,
-          "background-color": toneFor(clamped, mode),
+          width: `${clamped()}%`,
+          "background-color": toneFor(clamped(), mode()),
         }}
       />
     </div>
