@@ -133,7 +133,8 @@ install_linux() {
   run chmod +x "$tmp/tokai.AppImage"
   say "Unpacking"
   if [ -z "$DRY_RUN" ]; then
-    (cd "$tmp" && ./tokai.AppImage --appimage-extract >/dev/null) ||
+    # Quiet: AppImageLauncher, when installed, wraps the run and prints Qt noise.
+    (cd "$tmp" && ./tokai.AppImage --appimage-extract >/dev/null 2>&1) ||
       fail "could not unpack the AppImage."
   fi
   run rm -rf "$home/app"
@@ -146,6 +147,10 @@ install_linux() {
     chmod +x "$bin/tokai"
   fi
   run curl -fsSL -o "$icons/tokai.png" "https://rsaz.github.io/tokai/icon.png" || true
+  # A stale icon index hides a new icon: refresh one if it is there.
+  if [ -z "$DRY_RUN" ] && [ -f "$HOME/.local/share/icons/hicolor/icon-theme.cache" ]; then
+    gtk-update-icon-cache -f -t -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+  fi
   if [ -n "$DRY_RUN" ]; then
     say "would write: $apps/tokai.desktop"
   else
@@ -155,7 +160,7 @@ Type=Application
 Name=Tokai
 Comment=Claude Code, Codex and Cursor usage limits
 Exec=$bin/tokai
-Icon=tokai
+Icon=$icons/tokai.png
 # GNOME finds a window's icon through this launcher, by window class.
 StartupWMClass=tokai
 Categories=Development;Utility;
