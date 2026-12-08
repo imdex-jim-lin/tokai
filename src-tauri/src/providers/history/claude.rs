@@ -53,18 +53,41 @@ struct Usage {
 /// Where Claude Code keeps transcripts: `CLAUDE_CONFIG_DIR`, `~/.claude`, and
 /// the XDG-style `~/.config/claude` newer versions use.
 pub(super) fn roots() -> Vec<PathBuf> {
+    roots_from(
+        std::env::var_os("CLAUDE_CONFIG_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+        crate::providers::paths::home().ok(),
+        crate::providers::paths::config(),
+    )
+}
+
+fn roots_from(
+    env: Option<PathBuf>,
+    home: Option<PathBuf>,
+    config: Option<PathBuf>,
+) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
-        roots.push(PathBuf::from(dir).join("projects"));
+    if let Some(dir) = env {
+        roots.push(dir.join("projects"));
     }
-    if let Ok(home) = crate::providers::paths::home() {
+    if let Some(home) = &home {
         roots.push(home.join(".claude").join("projects"));
     }
-    if let Some(config) = crate::providers::paths::config() {
+    if let Some(config) = config {
         roots.push(config.join("claude").join("projects"));
     }
-    roots.dedup();
-    roots.into_iter().filter(|r| r.is_dir()).collect()
+    // macOS: config() is Application Support, but ~/.config/claude is used too.
+    if let Some(home) = home {
+        roots.push(home.join(".config").join("claude").join("projects"));
+    }
+    // The same folder can arrive by two routes (CLAUDE_CONFIG_DIR and XDG).
+    let mut seen = std::collections::HashSet::new();
+    roots
+        .into_iter()
+        .filter(|r| r.is_dir())
+        .filter(|r| seen.insert(std::fs::canonicalize(r).unwrap_or_else(|_| r.clone())))
+        .collect()
 }
 
 pub fn read(since: i64, _now: i64) -> SourceRead {
@@ -162,6 +185,33 @@ pub(super) fn parse(raw: &[u8], since: i64) -> Option<(Option<u64>, i64, String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_transcript_folder_is_read_once_and_xdg_is_found_everywhere() {
+        let home = std::env::temp_dir().join(format!("tokai-a06-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let xdg = home.join(".config").join("claude");
+        std::fs::create_dir_all(xdg.join("projects")).unwrap();
+        std::fs::create_dir_all(home.join(".claude").join("projects")).unwrap();
+        // Linux: CLAUDE_CONFIG_DIR names the same XDG folder paths::config() gives.
+        let linux = roots_from(
+            Some(xdg.clone()),
+            Some(home.clone()),
+            Some(home.join(".config")),
+        );
+        // macOS: paths::config() is Application Support; ~/.config/claude still holds transcripts.
+        let mac = roots_from(
+            None,
+            Some(home.clone()),
+            Some(home.join("Library/Application Support")),
+        );
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(linux.len(), 2, "a folder read twice: {linux:?}");
+        assert!(
+            mac.contains(&xdg.join("projects")),
+            "~/.config/claude missed: {mac:?}"
+        );
+    }
 
     #[test]
     fn parses_a_reply_and_skips_synthetic_or_old_ones() {
