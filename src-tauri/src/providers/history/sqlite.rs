@@ -29,9 +29,13 @@ pub fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
-/// `file:/home/me/a b.db?immutable=1`, with the path percent-encoded.
+/// `file:/home/me/a b.db?immutable=1`, with the path percent-encoded. A
+/// relative path is made absolute first, as the plain open would resolve it.
 fn immutable_uri(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
     let mut uri = String::from("file:");
     if !text.starts_with('/') {
         uri.push('/'); // Windows drive paths: file:/C:/…
@@ -54,10 +58,12 @@ mod tests {
 
     #[test]
     fn opens_without_creating_wal_files_and_encodes_the_path() {
+        #[cfg(not(windows))]
         assert_eq!(
             immutable_uri(Path::new("/tmp/a b/c#1.db")),
             "file:/tmp/a%20b/c%231.db?immutable=1"
         );
+        #[cfg(windows)]
         assert_eq!(
             immutable_uri(Path::new("C:\\Users\\me\\x.db")),
             "file:/C:/Users/me/x.db?immutable=1"
@@ -89,5 +95,21 @@ mod tests {
         names.sort();
         assert_eq!(names, ["a b.db"], "the read left nothing behind");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_relative_path_opens_the_same_file() {
+        // Tests run in the crate folder; a relative path stays relative to it.
+        let rel = format!("target/tokai-x04-{}.db", std::process::id());
+        let path = Path::new(&rel);
+        let _ = std::fs::remove_file(path);
+        Connection::open(path)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (7);")
+            .unwrap();
+        let read = open_read_only(path)
+            .and_then(|db| db.query_row("SELECT x FROM t", [], |r| r.get::<_, i64>(0)));
+        let _ = std::fs::remove_file(path);
+        assert_eq!(read.ok(), Some(7));
     }
 }
