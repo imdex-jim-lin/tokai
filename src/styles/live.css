@@ -31,6 +31,7 @@
 }
 
 .live__select {
+  appearance: none;
   background: rgba(255, 255, 255, 0.05);
   color: var(--tokai-fg);
   border: 1px solid var(--tokai-border-soft);
