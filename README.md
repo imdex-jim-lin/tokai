@@ -35,6 +35,7 @@ The install scripts are in [`site/`](site/); read them before you pipe them to a
 - **Every limit, per tool:** Claude's session, weekly and per-model caps, Extra Credits; Codex's 5-hour and weekly windows; Cursor's included pools, on-demand spend and Grok Bot. Each with its reset time.
 - **Pace:** how much of a window has passed against how much you have used, with a warning when you are burning faster than an even pace.
 - **Limit resets** you can spend, and when they expire.
+- **Notifications** (off until you turn them on in Settings): your desktop's own notification when a limit passes a level you pick (80% by default) or reaches 100%, when a window resets, and when a limit reset appears or is about to expire. They are checked on every refresh, also while Tokai sits in the tray, and nothing leaves your computer.
 - **Analytics:** tokens by day or hour, share by tool, every model's input, output and cache usage, and when you work, for today, 7 or 30 days.
 - **Plans** for each account type: Claude Free, Pro, Max, Ultra, Team, Enterprise and API; Codex Free through Pro, Business and Enterprise; Cursor Free through Ultra, Teams and Enterprise.
 

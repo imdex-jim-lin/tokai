@@ -1006,7 +1006,8 @@
   border-top: 1px solid var(--tokai-border-soft);
   padding-top: 16px;
 }
-.setting.is-disabled {
+.setting.is-disabled,
+.settings-group.is-disabled {
   opacity: 0.5;
 }
 .setting__text {

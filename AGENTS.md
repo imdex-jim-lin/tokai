@@ -65,4 +65,4 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Never make the Linux window transparent: WebKitGTK stops repainting. Linux translucency is whole-window opacity (`set_window_opacity`); only macOS/Windows configs set `transparent: true`
 - Linux runs through XWayland (`linux_display_defaults` in `lib.rs`): native Wayland cannot place the panel or keep it on top. Round corners come from an X11 window shape (`set_panel_shape`), not transparency
 - Linux is the verified target for Milestone A
-- Do not expand scope into SQLite history, notifications, auth, or packaging unless asked
+- Do not expand scope into SQLite history, auth, or packaging unless asked. Notifications exist only as the opt-in alerts in `src-tauri/src/alerts.rs`; keep new alert conditions inside that module and its `evaluate` tests
