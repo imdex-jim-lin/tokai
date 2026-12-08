@@ -18,7 +18,7 @@ mod codex;
 mod cursor;
 mod opencode;
 mod proto;
-mod sqlite;
+pub(crate) mod sqlite;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
