@@ -24,6 +24,7 @@ src-tauri/src/providers/
   opencode/            # OpenCode Go meters: auth.json key -> opencode.ai/zen/go/v1/usage
   agy/                 # Antigravity: agy -p /usage (no model call), cached 5 minutes
   meter.rs             # shared bundle for plans that report only percent meters
+  reset_feed.rs        # public agentresets.com feed (no sign-in), read only while its opt-in alerts are on
   history/             # measured token history for Analytics (get_usage_history)
     claude.rs          #   Claude Code transcripts, deduped by message id + request id
     codex.rs           #   Codex session logs, deltas of running totals

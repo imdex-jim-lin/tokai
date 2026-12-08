@@ -17,7 +17,22 @@ const LEADS = [
   { mins: 10080, label: "7 days" },
 ];
 
-type Toggle = "limitAlerts" | "windowReset" | "newBankedReset" | "expiryReminder" | "sessionSpike";
+const FEED_LEADS = [
+  { mins: 15, label: "15 minutes" },
+  { mins: 30, label: "30 minutes" },
+  { mins: 60, label: "1 hour" },
+  { mins: 180, label: "3 hours" },
+  { mins: 1440, label: "1 day" },
+];
+
+type Toggle =
+  | "limitAlerts"
+  | "windowReset"
+  | "newBankedReset"
+  | "expiryReminder"
+  | "sessionSpike"
+  | "feedAnnouncements"
+  | "feedUpcoming";
 
 export default function NotificationsSection() {
   const [loaded] = createResource(getAlertSettings);
@@ -74,7 +89,7 @@ export default function NotificationsSection() {
                 <span class="setting__label" id="alerts-master">Desktop notifications</span>
                 <span class="setting__hint">
                   Off by default. Alerts are checked on every refresh, also while Tokai sits in the tray.
-                  Nothing is sent over the network.
+                  Nothing about you is sent over the network.
                 </span>
               </div>
               <button
@@ -132,6 +147,33 @@ export default function NotificationsSection() {
                 "Burn spike",
                 "One session burns a weekly limit at more than twice the pace that lasts to the reset. Reads the token history on each refresh.",
               )}
+              {row(
+                "feedAnnouncements",
+                "alerts-feed-new",
+                "Reset announced",
+                "A vendor announces a reset for everyone (Claude, Codex). Reads the public feed at agentresets.com every 5 minutes. It sends nothing about you.",
+              )}
+              {row(
+                "feedUpcoming",
+                "alerts-feed-soon",
+                "Announced reset soon",
+                "A reset the vendor scheduled is about to happen. Same public feed.",
+              )}
+              <div class={`setting${s().feedUpcoming ? "" : " is-disabled"}`}>
+                <div class="setting__text">
+                  <label class="setting__label" for="alerts-feed-lead">Warn me</label>
+                  <span class="setting__hint">How long before the announced reset.</span>
+                </div>
+                <select
+                  id="alerts-feed-lead"
+                  class="theme-picker__select"
+                  disabled={!s().feedUpcoming}
+                  value={String(s().feedLeadMins)}
+                  onChange={(e) => void update({ feedLeadMins: Number(e.currentTarget.value) })}
+                >
+                  <For each={FEED_LEADS}>{(l) => <option value={l.mins}>{l.label}</option>}</For>
+                </select>
+              </div>
             </div>
 
             <div class="setting setting--divided">

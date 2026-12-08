@@ -12,6 +12,7 @@ mod jwt;
 mod meter;
 mod opencode;
 pub(crate) mod paths;
+pub mod reset_feed;
 mod secrets;
 mod snapshot;
 mod timefmt;
