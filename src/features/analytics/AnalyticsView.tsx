@@ -60,6 +60,8 @@ const NAMES: Record<ProviderSource, string> = {
   claude: "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
+  opencode: "OpenCode",
+  agy: "Antigravity",
 };
 
 const HISTORY_REFRESH_MS = 5 * 60_000;
@@ -372,7 +374,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
               </span>
               <span>
                 Limits: live from each provider. Tokens: Claude Code transcripts, Codex session logs, Cursor
-                usage events.
+                usage events, OpenCode and Antigravity conversation databases.
               </span>
             </footer>
           </Show>

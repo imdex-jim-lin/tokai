@@ -75,7 +75,7 @@ export function emptySnapshot(note: string): UsageSnapshot {
 }
 
 /** Every provider, in panel order: what a first launch shows as "Checking…". */
-export const ALL_SOURCES = ["claude", "codex", "cursor"] as const;
+export const ALL_SOURCES = ["claude", "codex", "cursor", "opencode", "agy"] as const;
 
 /** The first launch's starting state: every provider still being checked. */
 export function checkingSnapshot(): UsageSnapshot {

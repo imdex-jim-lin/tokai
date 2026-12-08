@@ -107,7 +107,7 @@ export function sum(buckets: HourBucket[]): Totals {
   return t;
 }
 
-export const SOURCE_ORDER: ProviderSource[] = ["claude", "codex", "cursor"];
+export const SOURCE_ORDER: ProviderSource[] = ["claude", "codex", "cursor", "opencode", "agy"];
 
 export type Column = {
   /** Local start of the slot, unix seconds. */
@@ -123,7 +123,7 @@ export type Column = {
 export function columns(buckets: HourBucket[], range: RangeKey): Column[] {
   const now = new Date();
   const cols: Column[] = [];
-  const empty = () => ({ claude: 0, codex: 0, cursor: 0 });
+  const empty = () => ({ claude: 0, codex: 0, cursor: 0, opencode: 0, agy: 0 });
   if (range === "today") {
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     for (let h = 0; h < 24; h++) {
@@ -208,10 +208,13 @@ export function weekGrid(buckets: HourBucket[]): number[][] {
   return grid;
 }
 
-/** "claude-opus-5-5" -> "Opus 5.5", "gpt-6.1-terra" -> "GPT-6.1 Terra", Cursor "default" -> "Auto". */
+/** "claude-opus-5-5" -> "Opus 5.5", "gpt-6.1-terra" -> "GPT-6.1 Terra", Cursor "default" -> "Auto", "opencode-go/deepseek-v4.1-flash" -> "Deepseek V4.1 Flash (opencode-go)". */
 export function modelName(raw: string): string {
   if (raw === "default") return "Auto";
   if (raw === "unknown") return "Unknown model";
+  // OpenCode ids are "provider/model": name the model, keep the provider beside it.
+  const slash = raw.indexOf("/");
+  if (slash > 0) return `${modelName(raw.slice(slash + 1))} (${raw.slice(0, slash)})`;
   const name = raw.replace(/^claude-/, "");
   // Claude ids: family-major-minor[-variant]
   const claude = /^(opus|sonnet|haiku|fable)-(\d+)-(\d+)(?:-(.+))?$/.exec(name);
@@ -225,8 +228,7 @@ export function modelName(raw: string): string {
     const [, version, ...rest] = name.split("-");
     return [`GPT-${version}`, ...rest.map(cap)].join(" ");
   }
-  const [first, ...rest] = name.split("-");
-  return [cap(first), ...rest].join(" ");
+  return name.split("-").map(cap).join(" ");
 }
 
 /** 1284 -> "1,284", 12_900 -> "12.9K", 4_200_000 -> "4.2M", 1.2e9 -> "1.2B". */

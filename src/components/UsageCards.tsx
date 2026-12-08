@@ -32,6 +32,8 @@ const ORDER: { source: ProviderSource; name: string }[] = [
   { source: "claude", name: "Claude" },
   { source: "codex", name: "Codex" },
   { source: "cursor", name: "Cursor" },
+  { source: "opencode", name: "OpenCode" },
+  { source: "agy", name: "Antigravity" },
 ];
 
 /** "$312.06 / $400.00" -> "$312 / $400": the trailing column is narrow. */
@@ -141,7 +143,7 @@ export default function UsageCards(props: {
     }
     if (!props.firstRun) return null;
     if (pending().length) {
-      return "Welcome. Tokai is looking for Claude Code, Codex and Cursor on this computer. It only reads what they already store.";
+      return "Welcome. Tokai is looking for Claude Code, Codex, Cursor, OpenCode and Antigravity on this computer. It only reads what they already store.";
     }
     return `Found ${found().length} of ${ORDER.length} tools.`;
   };
@@ -243,6 +245,8 @@ const TOOL_NAMES: Record<ProviderSource, string> = {
   claude: "Claude Code",
   codex: "Codex",
   cursor: "Cursor",
+  opencode: "OpenCode",
+  agy: "Antigravity",
 };
 
 /** "a moment ago", "12m ago", "3h ago", "2d ago". */

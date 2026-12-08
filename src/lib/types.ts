@@ -1,6 +1,6 @@
 export type Confidence = "high" | "medium" | "low" | "unavailable";
 
-export type SourceId = "all" | "claude" | "codex" | "cursor";
+export type SourceId = "all" | "claude" | "codex" | "cursor" | "opencode" | "agy";
 
 /** Primary Claude shape. A machine can also list several pockets. */
 export type AccountMode = "individual" | "team" | "enterprise" | "api" | "unknown";
