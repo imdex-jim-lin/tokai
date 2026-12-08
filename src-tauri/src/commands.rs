@@ -1,5 +1,6 @@
 use tauri::{AppHandle, Emitter};
 
+use crate::alerts::{self, AlertSettings};
 use crate::providers::{self, UsageSnapshot};
 use crate::window;
 
@@ -101,10 +102,32 @@ pub async fn get_active_sessions() -> Result<providers::history::sessions::Activ
 #[tauri::command]
 pub async fn get_usage_snapshot(app: AppHandle) -> Result<UsageSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        providers::collect_usage_snapshot_with(|partial| {
+        let snapshot = providers::collect_usage_snapshot_with(|partial| {
             let _ = app.emit("usage-partial", partial);
-        })
+        });
+        alerts::process(&app, &snapshot);
+        snapshot
     })
     .await
     .map_err(|e| format!("usage collection failed: {e}"))
+}
+
+#[tauri::command]
+pub fn get_alert_settings() -> AlertSettings {
+    alerts::load_settings()
+}
+
+#[tauri::command]
+pub fn set_alert_settings(settings: AlertSettings) -> Result<AlertSettings, String> {
+    alerts::save_settings(settings)
+}
+
+/// Sends one notification now, so the user can see how alerts will look.
+#[tauri::command]
+pub fn send_test_notification(app: AppHandle) -> Result<(), String> {
+    alerts::notify(
+        &app,
+        "Tokai test notification",
+        "Alerts will look like this.",
+    )
 }
