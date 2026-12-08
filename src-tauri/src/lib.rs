@@ -71,6 +71,7 @@ pub fn run() {
             commands::set_panel_shape,
             commands::get_usage_snapshot,
             commands::get_usage_history,
+            commands::get_active_sessions,
             commands::set_window_opacity
         ])
         .setup(|app| {
