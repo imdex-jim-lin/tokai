@@ -58,7 +58,11 @@ const SUMMARY_CHARS: usize = 180;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
-pub struct AlertSettings {
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one switch per alert kind; this struct is the saved alerts.json schema"
+)]
+pub(crate) struct AlertSettings {
     /// Master switch. Off by default.
     pub enabled: bool,
     /// A limit passes `threshold_percent`, and again at 100%.
@@ -119,7 +123,7 @@ impl Default for AlertSettings {
 
 impl AlertSettings {
     /// Keeps hand-edited or stale values in range.
-    pub fn sanitized(mut self) -> Self {
+    pub(crate) fn sanitized(mut self) -> Self {
         self.threshold_percent = self.threshold_percent.clamp(1, 99);
         self.expiry_lead_mins = self.expiry_lead_mins.clamp(1, 30 * 24 * 60);
         self.feed_lead_mins = self.feed_lead_mins.clamp(5, 24 * 60);
@@ -140,7 +144,7 @@ impl AlertSettings {
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
-pub struct AlertState {
+pub(crate) struct AlertState {
     limits: BTreeMap<String, LimitState>,
     grants: BTreeMap<String, GrantState>,
     /// Alerts the OS refused, sent again on the next refreshes.
@@ -172,7 +176,7 @@ struct GrantState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AlertKind {
+pub(crate) enum AlertKind {
     Limit,
     WindowReset,
     NewBankedReset,
@@ -183,15 +187,121 @@ pub enum AlertKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Alert {
+pub(crate) struct Alert {
     pub kind: AlertKind,
     pub title: String,
     pub body: String,
 }
 
+/// Window-reset and threshold alerts for one limit.
+fn evaluate_limit(
+    state: &mut AlertState,
+    provider_name: &str,
+    provider_id: &str,
+    limit: &UsageLimit,
+    threshold: u32,
+    alerts: &mut Vec<Alert>,
+) {
+    let key = format!("{}|{}", provider_id, limit.label);
+    let used = limit.used_percent;
+    let name = limit_name(provider_name, &limit.label);
+    let known = state.limits.contains_key(&key);
+    let st = state.limits.entry(key).or_insert(LimitState {
+        used,
+        resets_at: limit.resets_at,
+        peak: 0,
+        fired: Vec::new(),
+    });
+
+    // A dated window rolls only when its reset moves forward: a lower
+    // reading for the same reset is a stale source, not a new window.
+    let rolled = known
+        && match (st.resets_at, limit.resets_at) {
+            (Some(old), Some(new)) => new > old + ROLLED_SHIFT_SECS,
+            _ => used + ROLLED_DROP <= st.used,
+        };
+    if rolled {
+        if st.peak >= threshold {
+            alerts.push(Alert {
+                kind: AlertKind::WindowReset,
+                title: format!("{name} reset — {used}% used"),
+                body: format!("Next reset in {}.", reset_text(&limit.resets_in)),
+            });
+        }
+        st.peak = 0;
+        st.fired.clear();
+    }
+    st.used = used;
+    st.resets_at = limit.resets_at;
+    st.peak = st.peak.max(used);
+
+    let crossed: Vec<u32> = [threshold, 100]
+        .into_iter()
+        .filter(|t| used >= *t && !st.fired.contains(t))
+        .collect();
+    if let Some(&top) = crossed.last() {
+        st.fired.extend(&crossed);
+        alerts.push(Alert {
+            kind: AlertKind::Limit,
+            title: if top == 100 {
+                format!("{name} reached ({used}%)")
+            } else {
+                format!("{name} at {used}%")
+            },
+            body: format!("Resets in {}.", reset_text(&limit.resets_in)),
+        });
+    }
+}
+
+/// New banked resets, and reminders before one expires unused.
+fn evaluate_grants(
+    state: &mut AlertState,
+    provider: &ProviderUsage,
+    settings: &AlertSettings,
+    now: i64,
+    alerts: &mut Vec<Alert>,
+) {
+    let lead_secs = i64::from(settings.expiry_lead_mins) * 60;
+    for grant in &provider.resets {
+        let key = format!(
+            "{}|{}|{}|{}",
+            provider.id,
+            grant.title,
+            grant.granted_at.unwrap_or(0),
+            grant.expires_at
+        );
+        let known = state.grants.contains_key(&key);
+        let st = state.grants.entry(key).or_insert(GrantState {
+            expires_at: grant.expires_at,
+            reminded: false,
+        });
+        let left = grant.expires_at - now;
+        if !known && left > 0 {
+            alerts.push(Alert {
+                kind: AlertKind::NewBankedReset,
+                title: format!("{} limit reset available", provider.name),
+                body: format!("{} — expires in {}.", grant.title, span(left)),
+            });
+        }
+        if !st.reminded
+            && left > 0
+            && left <= lead_secs
+            && settings.enabled
+            && settings.expiry_reminder
+        {
+            st.reminded = true;
+            alerts.push(Alert {
+                kind: AlertKind::BankedExpiry,
+                title: format!("{} limit reset expires soon", provider.name),
+                body: format!("{} — expires in {}.", grant.title, span(left)),
+            });
+        }
+    }
+}
+
 /// What to announce for `snapshot`, updating `state`. `seed` records state and
 /// announces nothing (see the module note).
-pub fn evaluate(
+pub(crate) fn evaluate(
     state: &mut AlertState,
     snapshot: &UsageSnapshot,
     settings: &AlertSettings,
@@ -200,7 +310,6 @@ pub fn evaluate(
 ) -> Vec<Alert> {
     let mut alerts = Vec::new();
     let threshold = settings.threshold_percent.clamp(1, 99);
-    let lead_secs = i64::from(settings.expiry_lead_mins) * 60;
 
     for provider in snapshot
         .providers
@@ -208,92 +317,16 @@ pub fn evaluate(
         .filter(|p| p.status == ProviderStatus::Connected)
     {
         for limit in &provider.limits {
-            let key = format!("{}|{}", provider.id, limit.label);
-            let used = limit.used_percent;
-            let name = limit_name(&provider.name, &limit.label);
-            let known = state.limits.contains_key(&key);
-            let st = state.limits.entry(key).or_insert(LimitState {
-                used,
-                resets_at: limit.resets_at,
-                peak: 0,
-                fired: Vec::new(),
-            });
-
-            // A dated window rolls only when its reset moves forward: a lower
-            // reading for the same reset is a stale source, not a new window.
-            let rolled = known
-                && match (st.resets_at, limit.resets_at) {
-                    (Some(old), Some(new)) => new > old + ROLLED_SHIFT_SECS,
-                    _ => used + ROLLED_DROP <= st.used,
-                };
-            if rolled {
-                if st.peak >= threshold {
-                    alerts.push(Alert {
-                        kind: AlertKind::WindowReset,
-                        title: format!("{name} reset — {used}% used"),
-                        body: format!("Next reset in {}.", reset_text(&limit.resets_in)),
-                    });
-                }
-                st.peak = 0;
-                st.fired.clear();
-            }
-            st.used = used;
-            st.resets_at = limit.resets_at;
-            st.peak = st.peak.max(used);
-
-            let crossed: Vec<u32> = [threshold, 100]
-                .into_iter()
-                .filter(|t| used >= *t && !st.fired.contains(t))
-                .collect();
-            if let Some(&top) = crossed.last() {
-                st.fired.extend(&crossed);
-                alerts.push(Alert {
-                    kind: AlertKind::Limit,
-                    title: if top == 100 {
-                        format!("{name} reached ({used}%)")
-                    } else {
-                        format!("{name} at {used}%")
-                    },
-                    body: format!("Resets in {}.", reset_text(&limit.resets_in)),
-                });
-            }
-        }
-
-        for grant in &provider.resets {
-            let key = format!(
-                "{}|{}|{}|{}",
-                provider.id,
-                grant.title,
-                grant.granted_at.unwrap_or(0),
-                grant.expires_at
+            evaluate_limit(
+                state,
+                &provider.name,
+                &provider.id,
+                limit,
+                threshold,
+                &mut alerts,
             );
-            let known = state.grants.contains_key(&key);
-            let st = state.grants.entry(key).or_insert(GrantState {
-                expires_at: grant.expires_at,
-                reminded: false,
-            });
-            let left = grant.expires_at - now;
-            if !known && left > 0 {
-                alerts.push(Alert {
-                    kind: AlertKind::NewBankedReset,
-                    title: format!("{} limit reset available", provider.name),
-                    body: format!("{} — expires in {}.", grant.title, span(left)),
-                });
-            }
-            if !st.reminded
-                && left > 0
-                && left <= lead_secs
-                && settings.enabled
-                && settings.expiry_reminder
-            {
-                st.reminded = true;
-                alerts.push(Alert {
-                    kind: AlertKind::BankedExpiry,
-                    title: format!("{} limit reset expires soon", provider.name),
-                    body: format!("{} — expires in {}.", grant.title, span(left)),
-                });
-            }
         }
+        evaluate_grants(state, provider, settings, now, &mut alerts);
     }
     state
         .grants
@@ -317,7 +350,7 @@ pub fn evaluate(
 
 /// Sessions announced as spiking and still spiking. A session that calms down
 /// or ends leaves the set, so a later spike is announced again.
-pub type SpikeState = BTreeSet<String>;
+pub(crate) type SpikeState = BTreeSet<String>;
 
 /// A provider's overall weekly limit, as `weeklyOf` in src/lib/burn.ts: a
 /// 6-to-8-day window labelled "Weekly…", else the most-used weekly group
@@ -350,7 +383,7 @@ fn weekly_of(provider: &ProviderUsage) -> Option<&UsageLimit> {
 /// measured since the window began), as the Live gauge does. Above
 /// [`SPIKE_MULTIPLE`] times the pace that lasts exactly to the reset, it is a
 /// spike, announced once until it calms down. `seed` records and stays quiet.
-pub fn spikes(
+pub(crate) fn spikes(
     state: &mut SpikeState,
     snapshot: &UsageSnapshot,
     sessions: &[ActiveSession],
@@ -421,7 +454,7 @@ pub fn spikes(
 /// races [`process`] over `alerts-state.json`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct FeedState {
+pub(crate) struct FeedState {
     /// The first feed only records what is already announced.
     seeded: bool,
     /// Event keys in the last feed, announced or recorded.
@@ -434,7 +467,7 @@ pub struct FeedState {
 /// announced reset coming within the lead time (once per reset, also on the
 /// first feed, as the expiry reminder). A stale feed (the last fetch failed)
 /// runs no condition: an old copy has no news and may miss a cancellation.
-pub fn feed_alerts(
+pub(crate) fn feed_alerts(
     state: &mut FeedState,
     feed: &Feed,
     fresh: bool,
@@ -561,11 +594,11 @@ fn write_json<T: Serialize>(path: Option<PathBuf>, value: &T) -> Result<(), Stri
     std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
-pub fn load_settings() -> AlertSettings {
+pub(crate) fn load_settings() -> AlertSettings {
     read_json::<AlertSettings>(settings_path()).sanitized()
 }
 
-pub fn save_settings(settings: AlertSettings) -> Result<AlertSettings, String> {
+pub(crate) fn save_settings(settings: AlertSettings) -> Result<AlertSettings, String> {
     let settings = settings.sanitized();
     let path = settings_path().ok_or("no folder for Tokai's files")?;
     write_private(&path, &settings)?;
@@ -601,7 +634,7 @@ fn write_private<T: Serialize>(path: &std::path::Path, value: &T) -> Result<(), 
     Ok(())
 }
 
-pub fn notify(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
+pub(crate) fn notify(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
     app.notification()
         .builder()
         .title(title)
@@ -619,7 +652,7 @@ static FEED_BUSY: Mutex<()> = Mutex::new(());
 
 /// Called with every complete snapshot. Partial ones (providers still pending)
 /// are ignored so a half-loaded refresh never looks like a reset.
-pub fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
+pub(crate) fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
     if !snapshot.pending.is_empty() {
         return;
     }
@@ -1335,7 +1368,7 @@ mod tests {
         )
         .is_empty());
         let new = event(NOW - 60, false, "One free full reset for everyone.");
-        let both = feed(vec![new.clone(), old.clone()], None);
+        let both = feed(vec![new, old], None);
         let a = feed_alerts(&mut st, &both, true, &feed_on(), NOW + 300);
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].kind, AlertKind::FeedAnnouncement);

@@ -14,7 +14,83 @@ use crate::providers::{
     UsageLimit,
 };
 
-pub fn bundle_from_cursor(
+/// A pool billed on the cycle; `apply_billing_cycle` fills in its window.
+fn cycle_limit(label: &str, percent: u32, resets: &str, detail: Option<String>) -> UsageLimit {
+    UsageLimit {
+        label: label.into(),
+        used_percent: percent,
+        resets_in: resets.into(),
+        detail,
+        resets_at: None,
+        window_secs: None,
+    }
+}
+
+/// The included pools: Auto and API when reported, else included spend.
+fn included_pools(usage: &Value, resets: &str) -> Vec<UsageLimit> {
+    let pools: Vec<UsageLimit> = [
+        ("Cursor models", "autoPercentUsed"),
+        ("Other models", "apiPercentUsed"),
+    ]
+    .into_iter()
+    .filter_map(|(label, key)| {
+        json_percent(usage, key).map(|percent| cycle_limit(label, percent, resets, None))
+    })
+    .collect();
+    if pools.is_empty() {
+        included_usage(usage, resets).into_iter().collect()
+    } else {
+        pools
+    }
+}
+
+fn cursor_note(identity: &CursorIdentity, empty: bool) -> String {
+    let seat = match &identity.option {
+        Some(option) => format!("{} {option}", identity.account_type),
+        None => identity.account_type.clone(),
+    };
+    if empty {
+        format!("Cursor {seat} is signed in, but this period has no usage figures.")
+    } else {
+        format!("Cursor {seat} usage for this billing period.")
+    }
+}
+
+/// The usage summary's on-demand wallet, when the period payload had none.
+fn summary_on_demand_rows(limits: &mut Vec<UsageLimit>, info: &mut Vec<InfoRow>, summary: &Value) {
+    let has_on_demand = limits
+        .iter()
+        .any(|limit| limit.label == "On-demand" || limit.label == "Team spend")
+        || !info.is_empty();
+    if has_on_demand {
+        return;
+    }
+    if let Some((percent, detail)) = summary_on_demand(summary) {
+        let resets = resets_for(limits);
+        limits.push(cycle_limit("On-demand", percent, &resets, Some(detail)));
+    }
+    info.extend(summary_uncapped_spend(summary));
+}
+
+/// Everything but Grok Bot runs on the billing cycle. A row that already
+/// knows its window (Grok's week) keeps it even without a reset time.
+fn apply_billing_cycle(limits: &mut [UsageLimit], period: &Value, cycle_end: Option<i64>) {
+    let cycle_start = json_i64(period, "billingCycleStart").map(|raw| to_unix_ms(raw) / 1000);
+    let cycle_end_secs = cycle_end.map(|raw| to_unix_ms(raw) / 1000);
+    let cycle_secs = match (cycle_start, cycle_end_secs) {
+        (Some(start), Some(end)) if end > start => Some(end - start),
+        _ => None,
+    };
+    for limit in limits
+        .iter_mut()
+        .filter(|l| l.resets_at.is_none() && l.window_secs.is_none())
+    {
+        limit.resets_at = cycle_end_secs;
+        limit.window_secs = cycle_secs;
+    }
+}
+
+pub(super) fn bundle_from_cursor(
     membership: &str,
     plan_info: &Value,
     period: &Value,
@@ -38,47 +114,20 @@ pub fn bundle_from_cursor(
         .map(|raw| format_resets_in_unix_ms(to_unix_ms(raw)))
         .unwrap_or_else(|| "n/a".into());
 
-    let mut limits = Vec::new();
-    if let Some(percent) = json_percent(usage, "autoPercentUsed") {
-        limits.push(UsageLimit {
-            label: "Cursor models".into(),
-            used_percent: percent,
-            resets_in: resets.clone(),
-            detail: None,
-            resets_at: None,
-            window_secs: None,
-        });
-    }
-    if let Some(percent) = json_percent(usage, "apiPercentUsed") {
-        limits.push(UsageLimit {
-            label: "Other models".into(),
-            used_percent: percent,
-            resets_in: resets.clone(),
-            detail: None,
-            resets_at: None,
-            window_secs: None,
-        });
-    }
-    if limits.is_empty() {
-        if let Some(limit) = included_usage(usage, &resets) {
-            limits.push(limit);
-        }
-    }
+    let mut limits = included_pools(usage, &resets);
     let mut info = Vec::new();
     match on_demand(period.get("spendLimitUsage")) {
         Some(OnDemand::Capped {
             percent,
             detail,
             pooled,
-        }) => limits.push(UsageLimit {
+        }) => limits.push(cycle_limit(
             // A pooled limit is the team's wallet, not this seat's.
-            label: if pooled { "Team spend" } else { "On-demand" }.into(),
-            used_percent: percent,
-            resets_in: resets.clone(),
-            detail: Some(detail),
-            resets_at: None,
-            window_secs: None,
-        }),
+            if pooled { "Team spend" } else { "On-demand" },
+            percent,
+            &resets,
+            Some(detail),
+        )),
         Some(OnDemand::Uncapped { spent }) => info.push(InfoRow {
             label: "On-demand spent".into(),
             detail: format!("{spent} this cycle"),
@@ -94,60 +143,22 @@ pub fn bundle_from_cursor(
     {
         limits.splice(0..0, summary_plan_limits(summary, &resets));
     }
-    let has_on_demand = limits
-        .iter()
-        .any(|limit| limit.label == "On-demand" || limit.label == "Team spend")
-        || !info.is_empty();
-    if !has_on_demand {
-        if let Some((percent, detail)) = summary_on_demand(summary) {
-            let resets = resets_for(&limits);
-            limits.push(UsageLimit {
-                label: "On-demand".into(),
-                used_percent: percent,
-                resets_in: resets,
-                detail: Some(detail),
-                resets_at: None,
-                window_secs: None,
-            });
-        }
-        info.extend(summary_uncapped_spend(summary));
-    }
+    summary_on_demand_rows(&mut limits, &mut info, summary);
     // A seat with spend but no meter has no bar to carry the reset or the
     // kind of plan, so they get rows of their own.
     if limits.is_empty() && !info.is_empty() {
         info.extend(pooled_seat_rows(plan_info, grok_bot, summary));
     }
 
-    let confidence = if limits.is_empty() && info.is_empty() {
+    let empty = limits.is_empty() && info.is_empty();
+    let confidence = if empty {
         Confidence::Unavailable
     } else {
         Confidence::High
     };
-    let seat = match &identity.option {
-        Some(option) => format!("{} {option}", identity.account_type),
-        None => identity.account_type.clone(),
-    };
-    let note = if limits.is_empty() && info.is_empty() {
-        format!("Cursor {seat} is signed in, but this period has no usage figures.")
-    } else {
-        format!("Cursor {seat} usage for this billing period.")
-    };
+    let note = cursor_note(&identity, empty);
 
-    // Everything but Grok Bot runs on the billing cycle. A row that already
-    // knows its window (Grok's week) keeps it even without a reset time.
-    let cycle_start = json_i64(period, "billingCycleStart").map(|raw| to_unix_ms(raw) / 1000);
-    let cycle_end_secs = cycle_end.map(|raw| to_unix_ms(raw) / 1000);
-    let cycle_secs = match (cycle_start, cycle_end_secs) {
-        (Some(start), Some(end)) if end > start => Some(end - start),
-        _ => None,
-    };
-    for limit in limits
-        .iter_mut()
-        .filter(|l| l.resets_at.is_none() && l.window_secs.is_none())
-    {
-        limit.resets_at = cycle_end_secs;
-        limit.window_secs = cycle_secs;
-    }
+    apply_billing_cycle(&mut limits, period, cycle_end);
     let hero_label = hero_label(&limits);
     ProviderBundle {
         provider: ProviderUsage {
@@ -470,7 +481,7 @@ fn pooled_seat_rows(plan_info: &Value, grok_bot: &Value, summary: &Value) -> Vec
 
 /// The organisation the seat belongs to, as Cursor caches it locally
 /// (`cursorAuth/cachedTeam`: `{"teamId": 1, "name": "…"}`).
-pub fn apply_team(bundle: &mut ProviderBundle, cached_team: Option<&str>) {
+pub(super) fn apply_team(bundle: &mut ProviderBundle, cached_team: Option<&str>) {
     let name = cached_team
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
         .and_then(|team| Some(team.get("name")?.as_str()?.trim().to_string()))
@@ -573,7 +584,7 @@ fn on_demand(spend: Option<&Value>) -> Option<OnDemand> {
 /// Plan facts from cursor.com's Stripe view and the credit-grant balance:
 /// credits left, a pending cancellation, a failed payment. Missing pieces
 /// (signed-out cookie, network) add nothing.
-pub fn apply_billing(bundle: &mut ProviderBundle, stripe: &Value, grants: &Value, now: i64) {
+pub(super) fn apply_billing(bundle: &mut ProviderBundle, stripe: &Value, grants: &Value, now: i64) {
     let mut rows = Vec::new();
 
     let grant_cents = if grants.get("hasCreditGrants").and_then(|v| v.as_bool()) == Some(true) {
@@ -622,7 +633,7 @@ pub fn apply_billing(bundle: &mut ProviderBundle, stripe: &Value, grants: &Value
 
 /// Words that mark a team seat in the Stripe view, added to the membership
 /// before the seat is resolved.
-pub fn stripe_seat_words(stripe: &Value) -> String {
+pub(super) fn stripe_seat_words(stripe: &Value) -> String {
     if stripe.get("isTeamMember").and_then(|v| v.as_bool()) != Some(true) {
         return String::new();
     }

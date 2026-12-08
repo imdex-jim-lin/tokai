@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::providers::{AccountMode, AccountPocket, IndividualTier};
 
 #[derive(Debug, Clone, Default)]
-pub struct AccountSignals {
+pub(super) struct AccountSignals {
     pub organization_type: Option<String>,
     pub plan_display_name: Option<String>,
     /// Team / Enterprise seat level (for example `premium`). Empty on Individual.
@@ -20,7 +20,7 @@ pub struct AccountSignals {
 }
 
 #[derive(Debug, Clone)]
-pub struct ResolvedAccount {
+pub(super) struct ResolvedAccount {
     pub mode: AccountMode,
     pub tier: IndividualTier,
     pub plan_label: String,
@@ -29,7 +29,7 @@ pub struct ResolvedAccount {
     pub no_session_plan: bool,
 }
 
-pub fn load_account_signals() -> AccountSignals {
+pub(super) fn load_account_signals() -> AccountSignals {
     let mut signals = AccountSignals::default();
     let Ok(home) = crate::providers::paths::home() else {
         return signals;
@@ -80,7 +80,7 @@ pub fn load_account_signals() -> AccountSignals {
     signals
 }
 
-pub fn resolve_account(
+pub(super) fn resolve_account(
     subscription: &str,
     rate_tier: Option<&str>,
     signals: &AccountSignals,
@@ -148,7 +148,7 @@ pub fn resolve_account(
         || signals.organization_type.is_some()
         || signals.plan_display_name.is_some();
     if has_org {
-        pockets.push(org_pocket.clone());
+        pockets.push(org_pocket);
     }
     if signals.has_api {
         pockets.push(AccountPocket::Api);

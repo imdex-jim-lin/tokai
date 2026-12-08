@@ -57,7 +57,7 @@ pub(super) fn sessions_dir() -> Option<PathBuf> {
     Some(home.join("sessions")).filter(|dir| dir.is_dir())
 }
 
-pub fn read(since: i64, _now: i64) -> SourceRead {
+pub(super) fn read(since: i64, _now: i64) -> SourceRead {
     let Some(dir) = sessions_dir() else {
         return SourceRead::not_set_up("codex", "No Codex session logs on this machine.");
     };

@@ -8,14 +8,14 @@ mod local;
 mod map;
 mod oauth;
 
-pub use local::ClaudeLocalProvider;
-pub use oauth::ClaudeOauthProvider;
+pub(super) use local::ClaudeLocalProvider;
+pub(super) use oauth::ClaudeOauthProvider;
 
 use crate::providers::{ProviderBundle, ProviderError, UsageProvider};
 
 /// Collect Claude usage: OAuth first, local cache as redundancy. A machine that
 /// only has a Console API login still gets an API account instead of an error.
-pub fn collect_claude() -> Result<ProviderBundle, ProviderError> {
+pub(super) fn collect_claude() -> Result<ProviderBundle, ProviderError> {
     let oauth_err = match ClaudeOauthProvider.collect() {
         Ok(bundle) => return Ok(bundle),
         Err(err) => err,

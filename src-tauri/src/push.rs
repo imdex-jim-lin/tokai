@@ -17,20 +17,20 @@ use crate::alerts::{Alert, AlertSettings};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// A message is sent at most this many times per channel, then dropped.
-pub const MAX_TRIES: u32 = 3;
+pub(crate) const MAX_TRIES: u32 = 3;
 /// The queue never grows past this; the oldest messages go first.
 const QUEUE_MAX: usize = 50;
 const TELEGRAM_API: &str = "https://api.telegram.org";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Channel {
+pub(crate) enum Channel {
     Ntfy,
     Telegram,
 }
 
 impl Channel {
-    pub fn parse(name: &str) -> Option<Self> {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
         match name {
             "ntfy" => Some(Self::Ntfy),
             "telegram" => Some(Self::Telegram),
@@ -48,7 +48,7 @@ impl Channel {
 
 /// The channels that are switched on. Whether each one is set up right is
 /// [`problem`]'s question.
-pub fn enabled(settings: &AlertSettings) -> Vec<Channel> {
+pub(crate) fn enabled(settings: &AlertSettings) -> Vec<Channel> {
     let mut on = Vec::new();
     if settings.ntfy_enabled {
         on.push(Channel::Ntfy);
@@ -60,7 +60,7 @@ pub fn enabled(settings: &AlertSettings) -> Vec<Channel> {
 }
 
 /// What is wrong with a channel's settings, in words the user can act on.
-pub fn problem(settings: &AlertSettings, channel: Channel) -> Option<String> {
+pub(crate) fn problem(settings: &AlertSettings, channel: Channel) -> Option<String> {
     match channel {
         Channel::Ntfy => {
             let topic = settings.ntfy_topic.trim();
@@ -130,7 +130,7 @@ fn url_problem(url: &str) -> Option<&'static str> {
 
 /// One HTTP request, built apart from sending so it can be checked.
 #[derive(Debug, PartialEq)]
-pub struct Request {
+pub(crate) struct Request {
     pub url: String,
     pub bearer: Option<String>,
     pub body: Value,
@@ -138,7 +138,12 @@ pub struct Request {
 
 /// ntfy takes JSON at the server root, which keeps UTF-8 titles intact
 /// (a `Title` header cannot); Telegram gets title and body as one text.
-pub fn request(settings: &AlertSettings, channel: Channel, title: &str, body: &str) -> Request {
+pub(crate) fn request(
+    settings: &AlertSettings,
+    channel: Channel,
+    title: &str,
+    body: &str,
+) -> Request {
     match channel {
         Channel::Ntfy => Request {
             url: format!("{}/", settings.ntfy_server.trim().trim_end_matches('/')),
@@ -187,7 +192,7 @@ fn post(channel: Channel, req: &Request) -> Result<(), String> {
 }
 
 /// Sends one message now over one channel, for the Settings test button.
-pub fn send_test(settings: &AlertSettings, channel: Channel) -> Result<(), String> {
+pub(crate) fn send_test(settings: &AlertSettings, channel: Channel) -> Result<(), String> {
     if let Some(p) = problem(settings, channel) {
         return Err(p);
     }
@@ -202,7 +207,7 @@ pub fn send_test(settings: &AlertSettings, channel: Channel) -> Result<(), Strin
 
 /// A message still to deliver on one channel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Pending {
+pub(crate) struct Pending {
     pub channel: Channel,
     pub title: String,
     pub body: String,
@@ -213,7 +218,7 @@ pub struct Pending {
 /// through `send`. A message that fails stays queued until [`MAX_TRIES`].
 /// Messages for a channel that was switched off are dropped. Returns what is
 /// left to try on the next refresh.
-pub fn drain(
+pub(crate) fn drain(
     mut queue: Vec<Pending>,
     alerts: &[Alert],
     settings: &AlertSettings,
@@ -257,14 +262,14 @@ static BUSY: Mutex<()> = Mutex::new(());
 
 /// Called with every refresh's alerts. Does nothing (and starts no thread)
 /// unless a channel is on or a retry is waiting.
-pub fn send(settings: &AlertSettings, alerts: Vec<Alert>) {
+pub(crate) fn send(settings: &AlertSettings, alerts: Vec<Alert>) {
     start(settings, alerts, true);
 }
 
 /// Sends only `alerts`, from a side check (burn spike, reset feed). Retrying
 /// the queue is left to [`send`], once per refresh: a side check that also
 /// retried would spend all [`MAX_TRIES`] in one refresh.
-pub fn send_new(settings: &AlertSettings, alerts: Vec<Alert>) {
+pub(crate) fn send_new(settings: &AlertSettings, alerts: Vec<Alert>) {
     start(settings, alerts, false);
 }
 

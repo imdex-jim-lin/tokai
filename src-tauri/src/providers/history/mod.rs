@@ -31,18 +31,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::providers::timefmt::now_unix_ms;
 
-pub mod sessions;
+pub(crate) mod sessions;
 
 /// The widest range the UI asks for (30 days), plus a day of slack for time zones.
-pub const MAX_DAYS: u32 = 31;
+pub(crate) const MAX_DAYS: u32 = 31;
 
 /// Bucket length. Every time zone offset in use is a multiple of 15 minutes.
-pub const BUCKET_SECS: i64 = 900;
+pub(crate) const BUCKET_SECS: i64 = 900;
 
 /// Tokens one model used in one UTC hour.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct HourBucket {
+pub(crate) struct HourBucket {
     pub source: String,
     pub model: String,
     /// Start of its [`BUCKET_SECS`] slot, unix seconds (UTC). Named `hour`
@@ -72,7 +72,7 @@ impl HourBucket {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Tokens {
+pub(crate) struct Tokens {
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
@@ -84,7 +84,7 @@ pub struct Tokens {
 /// How a source's history read went.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HistorySource {
+pub(crate) struct HistorySource {
     pub source: String,
     /// "ok", "not_set_up", or "error".
     pub status: String,
@@ -93,7 +93,7 @@ pub struct HistorySource {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsageHistory {
+pub(crate) struct UsageHistory {
     pub buckets: Vec<HourBucket>,
     pub sources: Vec<HistorySource>,
     /// When the history was read, unix seconds.
@@ -104,7 +104,7 @@ pub struct UsageHistory {
 static COLLECTING: Mutex<()> = Mutex::new(());
 
 /// Read every source's history for the last `days` days (at most `MAX_DAYS`).
-pub fn collect(days: u32) -> UsageHistory {
+pub(crate) fn collect(days: u32) -> UsageHistory {
     let _guard = COLLECTING
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -145,7 +145,7 @@ pub fn collect(days: u32) -> UsageHistory {
     }
 }
 
-pub struct SourceRead {
+pub(crate) struct SourceRead {
     pub buckets: Vec<HourBucket>,
     pub status: HistorySource,
 }
@@ -187,27 +187,27 @@ impl SourceRead {
 
 /// Hourly totals keyed by (hour, model).
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct Totals {
+pub(crate) struct Totals {
     #[serde(default)]
     pub buckets: Vec<HourBucket>,
 }
 
 impl Totals {
-    pub fn into_map(self) -> HashMap<(i64, String), HourBucket> {
+    pub(crate) fn into_map(self) -> HashMap<(i64, String), HourBucket> {
         self.buckets
             .into_iter()
             .map(|b| ((b.hour, b.model.clone()), b))
             .collect()
     }
 
-    pub fn from_map(map: HashMap<(i64, String), HourBucket>, since: i64) -> Self {
+    pub(crate) fn from_map(map: HashMap<(i64, String), HourBucket>, since: i64) -> Self {
         Self {
             buckets: map.into_values().filter(|b| b.hour >= since).collect(),
         }
     }
 }
 
-pub fn add_to(
+pub(crate) fn add_to(
     map: &mut HashMap<(i64, String), HourBucket>,
     source: &str,
     model: &str,
@@ -227,7 +227,7 @@ pub fn add_to(
 
 /// How far a log file has been read.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct FileCursor {
+pub(crate) struct FileCursor {
     pub offset: u64,
     /// Reader-specific state carried between reads (Codex: model and running totals).
     #[serde(default)]
@@ -235,7 +235,7 @@ pub struct FileCursor {
 }
 
 /// `.jsonl` files under `root` modified at or after `since` (unix seconds).
-pub fn recent_jsonl(root: &Path, since: i64) -> Vec<PathBuf> {
+pub(crate) fn recent_jsonl(root: &Path, since: i64) -> Vec<PathBuf> {
     let mut out = Vec::new();
     walk(root, since, &mut out, 0);
     out
@@ -271,7 +271,7 @@ fn walk(dir: &Path, since: i64, out: &mut Vec<PathBuf>, depth: usize) {
 /// `on_line`, then move the offset past the last complete line. A trailing
 /// line still being written is left for the next read. A file that shrank
 /// was rewritten, so it is read again from the start.
-pub fn read_new_lines(
+pub(crate) fn read_new_lines(
     path: &Path,
     cursor: &mut FileCursor,
     needles: &[&[u8]],
@@ -306,7 +306,7 @@ pub fn read_new_lines(
 }
 
 /// Index files live in Tokai's cache folder; a version bump rebuilds them.
-pub fn load_index<T: for<'de> Deserialize<'de> + Default>(name: &str, version: u32) -> T {
+pub(crate) fn load_index<T: for<'de> Deserialize<'de> + Default>(name: &str, version: u32) -> T {
     #[derive(Deserialize)]
     struct Versioned {
         version: u32,
@@ -323,7 +323,7 @@ pub fn load_index<T: for<'de> Deserialize<'de> + Default>(name: &str, version: u
     }
 }
 
-pub fn save_index<T: Serialize>(name: &str, index: &T) {
+pub(crate) fn save_index<T: Serialize>(name: &str, index: &T) {
     let Some(path) = index_path(name) else { return };
     let Some(dir) = path.parent() else { return };
     if fs::create_dir_all(dir).is_err() {

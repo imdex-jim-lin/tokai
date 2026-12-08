@@ -14,17 +14,17 @@ use serde_json::Value;
 
 use super::timefmt::parse_iso_to_unix;
 
-pub const FEED_URL: &str = "https://agentresets.com/api/v1/resets.json";
+pub(crate) const FEED_URL: &str = "https://agentresets.com/api/v1/resets.json";
 const REUSE_SECS: i64 = 300;
 const TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Feed {
+pub(crate) struct Feed {
     pub products: Vec<Product>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Product {
+pub(crate) struct Product {
     /// Feed key: "claude", "codex", …
     pub id: String,
     pub name: String,
@@ -34,7 +34,7 @@ pub struct Product {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Event {
+pub(crate) struct Event {
     /// "2026-11-10". Stable across fetches, part of the event's key.
     pub date: String,
     /// When it was announced, unix seconds; `None` for archive entries with only a day.
@@ -46,7 +46,7 @@ pub struct Event {
 
 impl Event {
     /// One event, stable across fetches: product, day, instant and kind.
-    pub fn key(&self, product: &str) -> String {
+    pub(crate) fn key(&self, product: &str) -> String {
         format!(
             "{product}|{}|{}|{}",
             self.date,
@@ -56,7 +56,7 @@ impl Event {
     }
 
     /// The instant, or the start of its day (UTC) for a day-only entry.
-    pub fn at(&self) -> Option<i64> {
+    pub(crate) fn at(&self) -> Option<i64> {
         self.time
             .or_else(|| parse_iso_to_unix(&format!("{}T00:00:00Z", self.date)))
     }
@@ -71,7 +71,7 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 /// The feed as Tokai uses it, or `None` when the body is not schema 1.
 /// Malformed products or events are dropped, never guessed.
-pub fn parse(body: &Value) -> Option<Feed> {
+pub(crate) fn parse(body: &Value) -> Option<Feed> {
     if body.get("schema_version").and_then(Value::as_u64) != Some(1) {
         return None;
     }
@@ -135,7 +135,7 @@ static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
 /// The feed and whether it is fresh (the last fetch succeeded). Fetches at
 /// most once per [`REUSE_SECS`]; `None` until a fetch has ever succeeded.
-pub fn current(now: i64) -> Option<(Feed, bool)> {
+pub(crate) fn current(now: i64) -> Option<(Feed, bool)> {
     current_with(now, fetch)
 }
 

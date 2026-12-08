@@ -46,7 +46,7 @@ struct Cursor {
     next_idx: i64,
 }
 
-pub fn read(since: i64, now: i64) -> SourceRead {
+pub(super) fn read(since: i64, now: i64) -> SourceRead {
     let root = match crate::providers::agy::base_dir() {
         Ok(base) if base.join("conversations").is_dir() => base.join("conversations"),
         _ => return SourceRead::not_set_up("agy", "No Antigravity conversations on this machine."),

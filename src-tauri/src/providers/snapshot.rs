@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Confidence {
+pub(crate) enum Confidence {
     High,
     Medium,
     Low,
@@ -13,7 +13,7 @@ pub enum Confidence {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum AccountMode {
+pub(crate) enum AccountMode {
     Individual,
     Team,
     Enterprise,
@@ -24,7 +24,7 @@ pub enum AccountMode {
 /// Every Claude shape visible on this machine. More than one is normal.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum AccountPocket {
+pub(crate) enum AccountPocket {
     Individual,
     Team,
     Enterprise,
@@ -33,7 +33,7 @@ pub enum AccountPocket {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum IndividualTier {
+pub(crate) enum IndividualTier {
     Free,
     Pro,
     Max,
@@ -43,7 +43,7 @@ pub enum IndividualTier {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum PlanMode {
+pub(crate) enum PlanMode {
     OnPlan,
     LimitHit,
     OnCredits,
@@ -52,7 +52,7 @@ pub enum PlanMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsageLimit {
+pub(crate) struct UsageLimit {
     pub label: String,
     pub used_percent: u32,
     pub resets_in: String,
@@ -71,7 +71,7 @@ pub struct UsageLimit {
 /// A one-off full limit reset the user can spend (Claude grants, Codex reset credits).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct ResetGrant {
+pub(crate) struct ResetGrant {
     pub title: String,
     /// When it was granted (or became usable), unix seconds.
     #[serde(default)]
@@ -85,7 +85,7 @@ pub struct ResetGrant {
 /// Whether a provider is set up on this machine, as opposed to failing.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum ProviderStatus {
+pub(crate) enum ProviderStatus {
     #[default]
     Connected,
     /// Not installed or not signed in. Nothing is wrong; there is nothing to read.
@@ -96,7 +96,7 @@ pub enum ProviderStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProviderUsage {
+pub(crate) struct ProviderUsage {
     pub id: String,
     pub name: String,
     pub symbol: String,
@@ -132,14 +132,14 @@ pub struct ProviderUsage {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct InfoRow {
+pub(crate) struct InfoRow {
     pub label: String,
     pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ModelUsage {
+pub(crate) struct ModelUsage {
     pub id: String,
     pub name: String,
     pub source: String,
@@ -150,7 +150,7 @@ pub struct ModelUsage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AccountInfo {
+pub(crate) struct AccountInfo {
     pub mode: AccountMode,
     pub tier: IndividualTier,
     pub plan_label: String,
@@ -162,7 +162,7 @@ pub struct AccountInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PanelKpis {
+pub(crate) struct PanelKpis {
     pub primary_label: String,
     pub primary_used_percent: u32,
     pub primary_resets_in: String,
@@ -186,7 +186,7 @@ pub struct PanelKpis {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SourceSlice {
+pub(crate) struct SourceSlice {
     pub id: String,
     pub name: String,
     pub percent: u32,
@@ -195,21 +195,21 @@ pub struct SourceSlice {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TrendDay {
+pub(crate) struct TrendDay {
     pub label: String,
     pub value: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HeatDay {
+pub(crate) struct HeatDay {
     pub label: String,
     pub intensity: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsageSnapshot {
+pub(crate) struct UsageSnapshot {
     /// Providers still being collected (a partial snapshot); empty once complete.
     #[serde(default)]
     pub pending: Vec<String>,

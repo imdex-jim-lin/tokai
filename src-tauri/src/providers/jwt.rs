@@ -3,14 +3,14 @@
 
 use serde_json::Value;
 
-pub fn claims(token: &str) -> Option<Value> {
+pub(super) fn claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     let bytes = b64url_decode(payload)?;
     serde_json::from_slice(&bytes).ok()
 }
 
 /// `exp` in unix milliseconds.
-pub fn exp_ms(token: &str) -> Option<u64> {
+pub(super) fn exp_ms(token: &str) -> Option<u64> {
     let exp = claims(token)?.get("exp")?.as_u64()?;
     Some(exp.saturating_mul(1000))
 }

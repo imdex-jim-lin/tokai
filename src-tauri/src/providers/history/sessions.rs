@@ -42,7 +42,7 @@ const TITLE_CHARS: usize = 80;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct ActiveSession {
+pub(crate) struct ActiveSession {
     pub source: String,
     pub id: String,
     /// The session's own name, or the start of its first prompt (80 characters at most).
@@ -62,7 +62,7 @@ pub struct ActiveSession {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ActiveSessions {
+pub(crate) struct ActiveSessions {
     pub sessions: Vec<ActiveSession>,
     /// True when the deadline stopped the read early.
     pub partial: bool,
@@ -87,7 +87,7 @@ const SOURCES: &[(&str, Source)] = &[
     ("agy", agy::active_sessions),
 ];
 
-pub fn collect() -> ActiveSessions {
+pub(crate) fn collect() -> ActiveSessions {
     let now = (now_unix_ms() / 1000) as i64;
     let deadline = Instant::now() + DEADLINE;
     let mut partial = false;
@@ -312,16 +312,19 @@ fn codex_files(since: i64) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
-    let (head, _) = read_window(path, 0, HEAD_BYTES).ok()?;
-    let (tail, tail_start) = read_tail(path, TAIL_BYTES).ok()?;
+/// What a Codex session log's head says: id, folder, start, first prompt, model.
+#[derive(Default)]
+struct CodexHead {
+    id: Option<String>,
+    cwd: Option<String>,
+    started: Option<i64>,
+    prompt: Option<String>,
+    model: Option<String>,
+}
 
-    let mut id = None;
-    let mut cwd = None;
-    let mut started = None;
-    let mut prompt = None;
-    let mut head_model = None;
-    for raw in lines(&head, false) {
+fn codex_head(head: &[u8]) -> CodexHead {
+    let mut meta = CodexHead::default();
+    for raw in lines(head, false) {
         if raw.len() > MAX_LINE
             || !(has(raw, b"\"session_meta\"")
                 || has(raw, b"\"role\":\"user\"")
@@ -335,32 +338,32 @@ fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
         let payload = line.get("payload");
         match line.get("type").and_then(Value::as_str) {
             Some("session_meta") => {
-                id = payload
+                meta.id = payload
                     .and_then(|p| p.get("id"))
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                cwd = payload
+                meta.cwd = payload
                     .and_then(|p| p.get("cwd"))
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                started = payload
+                meta.started = payload
                     .and_then(|p| p.get("timestamp"))
                     .and_then(Value::as_str)
                     .and_then(parse_iso_to_unix);
             }
-            Some("turn_context") if head_model.is_none() => {
-                head_model = payload
+            Some("turn_context") if meta.model.is_none() => {
+                meta.model = payload
                     .and_then(|p| p.get("model"))
                     .and_then(Value::as_str)
                     .map(str::to_string);
             }
-            Some("response_item") if prompt.is_none() => {
+            Some("response_item") if meta.prompt.is_none() => {
                 let is_user = payload.is_some_and(|p| {
                     p.get("type").and_then(Value::as_str) == Some("message")
                         && p.get("role").and_then(Value::as_str) == Some("user")
                 });
                 if is_user {
-                    prompt = payload
+                    meta.prompt = payload
                         .and_then(|p| p.get("content"))
                         .and_then(Value::as_array)
                         .and_then(|blocks| {
@@ -375,14 +378,18 @@ fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
             _ => {}
         }
     }
+    meta
+}
 
-    let hour_start = now - HOUR_SECS;
+/// Tokens the tail grew by since `hour_start`, the last context size, and the
+/// running state (its model).
+fn codex_tail(tail: &[u8], tail_start: u64, hour_start: i64) -> (codex::FileState, u64, u64) {
     let mut state = codex::FileState::default();
     // Mid-file, the first running total only sets the baseline.
     let mut primed = tail_start == 0;
     let mut hour_tokens = 0;
     let mut context_tokens = 0;
-    for raw in lines(&tail, tail_start > 0) {
+    for raw in lines(tail, tail_start > 0) {
         if raw.len() > MAX_CODEX_EVENT_LINE
             || !(has(raw, b"token_count") || has(raw, b"\"turn_context\""))
         {
@@ -410,13 +417,21 @@ fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
             }
         }
     }
+    (state, hour_tokens, context_tokens)
+}
+
+fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
+    let (head, _) = read_window(path, 0, HEAD_BYTES).ok()?;
+    let (tail, tail_start) = read_tail(path, TAIL_BYTES).ok()?;
+    let meta = codex_head(&head);
+    let (state, hour_tokens, context_tokens) = codex_tail(&tail, tail_start, now - HOUR_SECS);
     Some(ActiveSession {
         source: "codex".into(),
-        id: id.unwrap_or_else(|| file_stem(path)),
-        title: prompt.unwrap_or_else(|| "Untitled session".into()),
-        project: project_name(cwd.as_deref()),
-        model: state.model.or(head_model).unwrap_or_default(),
-        started_at: started.unwrap_or(last_at),
+        id: meta.id.unwrap_or_else(|| file_stem(path)),
+        title: meta.prompt.unwrap_or_else(|| "Untitled session".into()),
+        project: project_name(meta.cwd.as_deref()),
+        model: state.model.or(meta.model).unwrap_or_default(),
+        started_at: meta.started.unwrap_or(last_at),
         last_at,
         hour_tokens,
         context_tokens,

@@ -44,7 +44,7 @@ pub(crate) fn db_path() -> Result<PathBuf, ProviderError> {
     Ok(data_dir()?.join("opencode.db"))
 }
 
-pub fn collect_opencode() -> Result<ProviderBundle, ProviderError> {
+pub(super) fn collect_opencode() -> Result<ProviderBundle, ProviderError> {
     let dir = data_dir()?;
     let mut keys = Vec::new();
     // OpenCode's own login goes first; the env key is a fallback account.

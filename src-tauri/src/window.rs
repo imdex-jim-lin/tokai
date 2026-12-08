@@ -21,7 +21,7 @@ static PANEL_DISMISSED: AtomicBool = AtomicBool::new(false);
 /// `enter_panel_mode`). Pixel sizes cannot tell: they change with the scale.
 static ANALYTICS: AtomicBool = AtomicBool::new(false);
 
-pub fn in_analytics() -> bool {
+pub(crate) fn in_analytics() -> bool {
     ANALYTICS.load(Ordering::SeqCst)
 }
 
@@ -53,7 +53,7 @@ fn primary_monitor(window: &WebviewWindow) -> tauri::Result<tauri::Monitor> {
 }
 
 /// Place the window at the bottom-right of the primary (main) monitor.
-pub fn position_bottom_right(window: &WebviewWindow) -> tauri::Result<()> {
+pub(crate) fn position_bottom_right(window: &WebviewWindow) -> tauri::Result<()> {
     let monitor = primary_monitor(window)?;
     let origin = monitor.position();
     let screen = monitor.size();
@@ -165,7 +165,7 @@ fn schedule_reposition(window: WebviewWindow, kind: &'static str) {
 }
 
 /// Stop delayed placements; call when the user starts dragging the window.
-pub fn cancel_panel_snap() {
+pub(crate) fn cancel_panel_snap() {
     CANCEL_PANEL_SNAP.store(true, Ordering::SeqCst);
 }
 
@@ -196,7 +196,7 @@ fn present_window(window: &WebviewWindow) {
 }
 
 /// A login start with a tray: wait there, as if dismissed, without a hint.
-pub fn start_in_tray(app: &AppHandle) {
+pub(crate) fn start_in_tray(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -228,7 +228,7 @@ fn show_route(analytics: bool, height_px: u32, scale: f64) -> ShowRoute {
     }
 }
 
-pub fn show_panel(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
@@ -262,12 +262,12 @@ pub fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     present_window(&window);
     arm_blur_grace(450);
     let _ = position_bottom_right(&window);
-    schedule_reposition(window.clone(), "panel");
+    schedule_reposition(window, "panel");
     eprintln!("[tokai] show_panel");
     Ok(())
 }
 
-pub fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
@@ -291,7 +291,7 @@ pub fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn toggle_panel(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn toggle_panel(app: &AppHandle) -> tauri::Result<()> {
     // Always trust our flag first. GTK often reports minimized Tokai as still
     // visible + not-minimized, which used to trap toggle in a permanent hide.
     if PANEL_DISMISSED.load(Ordering::SeqCst) {
@@ -316,7 +316,7 @@ pub fn toggle_panel(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn enter_panel_mode(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn enter_panel_mode(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
@@ -340,7 +340,7 @@ fn apply_pin_top(window: &WebviewWindow) {
     }
 }
 
-pub fn set_panel_pinned(app: &AppHandle, pinned: bool) -> tauri::Result<()> {
+pub(crate) fn set_panel_pinned(app: &AppHandle, pinned: bool) -> tauri::Result<()> {
     PANEL_PINNED.store(pinned, Ordering::SeqCst);
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
@@ -363,6 +363,10 @@ enum FocusAction {
     GraceIgnored,
 }
 
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "a pure truth table over five independent window flags"
+)]
 fn focus_action(
     focused: bool,
     pinned: bool,
@@ -388,7 +392,7 @@ fn focus_action(
 }
 
 /// Fold the panel when focus is lost, unless the user pinned it.
-pub fn on_focus_changed(app: &AppHandle, focused: bool) {
+pub(crate) fn on_focus_changed(app: &AppHandle, focused: bool) {
     let window = app.get_webview_window("main");
     let analytics = in_analytics();
     let action = focus_action(
@@ -418,7 +422,7 @@ pub fn on_focus_changed(app: &AppHandle, focused: bool) {
     }
 }
 
-pub fn reposition_panel(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn reposition_panel(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
@@ -426,7 +430,7 @@ pub fn reposition_panel(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Resize the compact panel to content height and keep it bottom-right.
-pub fn fit_panel_height(app: &AppHandle, height: f64) -> tauri::Result<()> {
+pub(crate) fn fit_panel_height(app: &AppHandle, height: f64) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
@@ -461,11 +465,11 @@ pub fn fit_panel_height(app: &AppHandle, height: f64) -> tauri::Result<()> {
     // GTK grows/shrinks from the top-left; re-anchor bottom-right now and
     // again after the size settles so tab height changes stay parked.
     let _ = position_bottom_right(&window);
-    schedule_reposition(window.clone(), "panel");
+    schedule_reposition(window, "panel");
     Ok(())
 }
 
-pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };
@@ -488,7 +492,7 @@ pub fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
     window.set_size(LogicalSize::new(ANALYTICS_WIDTH, ANALYTICS_HEIGHT))?;
     present_window(&window);
     let _ = position_center_monitor(&window);
-    schedule_reposition(window.clone(), "analytics");
+    schedule_reposition(window, "analytics");
     Ok(())
 }
 
@@ -518,7 +522,7 @@ fn rounded_rect_rows(x: i32, y: i32, w: i32, h: i32, r: i32) -> Vec<(i32, i32, i
 /// window would do this with CSS but does not repaint reliably; an X11 shape
 /// needs no transparency. Ignored under native Wayland. macOS and Windows use
 /// transparent windows, so CSS already rounds them.
-pub fn set_panel_shape(
+pub(crate) fn set_panel_shape(
     app: &AppHandle,
     x: f64,
     y: f64,
@@ -576,7 +580,7 @@ fn clear_shape(window: &WebviewWindow) {
 /// and asks the window manager to blend all of it (`_NET_WM_WINDOW_OPACITY`,
 /// honored by KWin and Mutter). macOS and Windows use a transparent window
 /// with see-through CSS backgrounds instead, so this does nothing there.
-pub fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result<()> {
+pub(crate) fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
     };

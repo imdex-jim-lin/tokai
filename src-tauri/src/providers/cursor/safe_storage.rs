@@ -25,7 +25,7 @@ const UNREADABLE: &str =
 /// The usable token for a stored value: the value itself when Cursor stored
 /// it plain, else the decrypted one. `cursor_dir` is Cursor's data folder
 /// (the one holding `Local State`).
-pub fn token(stored: &str, cursor_dir: &Path) -> Result<String, ProviderError> {
+pub(super) fn token(stored: &str, cursor_dir: &Path) -> Result<String, ProviderError> {
     let Some(rest) = stored.strip_prefix(PREFIX) else {
         return Ok(stored.to_string());
     };

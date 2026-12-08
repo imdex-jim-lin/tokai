@@ -45,7 +45,7 @@ struct CodexAuth {
     chatgpt: bool,
 }
 
-pub fn collect_codex() -> Result<ProviderBundle, ProviderError> {
+pub(super) fn collect_codex() -> Result<ProviderBundle, ProviderError> {
     let home = codex_home()?;
     if !home.exists() {
         return Err(ProviderError::Missing(

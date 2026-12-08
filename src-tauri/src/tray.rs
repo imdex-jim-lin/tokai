@@ -23,13 +23,13 @@ use crate::window;
 const TRAY_ID: &str = "tokai";
 
 /// Passed by the login item, so a login start stays in the tray.
-pub const HIDDEN_ARG: &str = "--hidden";
+pub(crate) const HIDDEN_ARG: &str = "--hidden";
 
 static TRAY_BUILT: AtomicBool = AtomicBool::new(false);
 static ICONS: OnceLock<(Image<'static>, Image<'static>)> = OnceLock::new();
 
 /// True when the panel can hide to a tray icon the user can see.
-pub fn tray_mode() -> bool {
+pub(crate) fn tray_mode() -> bool {
     TRAY_BUILT.load(Ordering::SeqCst) && host_available()
 }
 
@@ -58,7 +58,7 @@ fn host_available() -> bool {
     true
 }
 
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let login_on = app.autolaunch().is_enabled().unwrap_or(false);
     let show = MenuItem::with_id(app, "show", "Show Tokai", true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh now", true, None::<&str>)?;
@@ -88,7 +88,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let builder = builder.icon_as_template(true);
 
-    let login_item = login.clone();
+    let login_item = login;
     let built = builder
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => {
@@ -142,7 +142,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Tooltip ("Tokai: Claude 42%, Codex 80%") and the warning dot past 80%.
-pub fn set_status(app: &AppHandle, tooltip: &str, warn: bool) {
+pub(crate) fn set_status(app: &AppHandle, tooltip: &str, warn: bool) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
@@ -160,7 +160,7 @@ pub fn set_status(app: &AppHandle, tooltip: &str, warn: bool) {
 }
 
 /// The first time the panel hides to the tray, say where it went. Once.
-pub fn hint_once(app: &AppHandle) {
+pub(crate) fn hint_once(app: &AppHandle) {
     let Some(marker) = crate::providers::tokai_cache_dir().map(|dir| dir.join("tray-hint-shown"))
     else {
         return;

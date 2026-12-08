@@ -9,7 +9,7 @@ use super::{
 
 /// Whole percent for display and alerts. Rounds, but a reading below the cap
 /// stays at 99: 100 means the limit is reached, and alerts and plan mode key off it.
-pub fn percent(value: f64) -> u32 {
+pub(super) fn percent(value: f64) -> u32 {
     if value >= 100.0 {
         100
     } else {
@@ -18,7 +18,7 @@ pub fn percent(value: f64) -> u32 {
 }
 
 /// One meter row. `resets_at` is unix seconds; None when the tool names no reset.
-pub fn limit(
+pub(super) fn limit(
     label: &str,
     used_percent: f64,
     resets_at: Option<i64>,
@@ -47,7 +47,7 @@ fn hero(limits: &[UsageLimit]) -> Option<String> {
         .map(|l| l.label.clone())
 }
 
-pub struct Meters<'a> {
+pub(super) struct Meters<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub symbol: &'a str,
@@ -56,7 +56,7 @@ pub struct Meters<'a> {
     pub updated_at: Option<String>,
 }
 
-pub fn bundle(meta: Meters<'_>, limits: Vec<UsageLimit>) -> ProviderBundle {
+pub(super) fn bundle(meta: Meters<'_>, limits: Vec<UsageLimit>) -> ProviderBundle {
     let confidence = if limits.is_empty() {
         Confidence::Unavailable
     } else {

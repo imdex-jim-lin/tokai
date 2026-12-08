@@ -35,7 +35,7 @@ struct Cached {
 
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
-pub fn collect_agy() -> Result<ProviderBundle, ProviderError> {
+pub(super) fn collect_agy() -> Result<ProviderBundle, ProviderError> {
     if !base_dir()?.exists() {
         return Err(ProviderError::Missing(NOT_INSTALLED.into()));
     }
