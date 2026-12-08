@@ -112,6 +112,11 @@ pub fn bundle_from_cursor(
         }
         info.extend(summary_uncapped_spend(summary));
     }
+    // A seat with spend but no meter has no bar to carry the reset or the
+    // kind of plan, so they get rows of their own.
+    if limits.is_empty() && !info.is_empty() {
+        info.extend(pooled_seat_rows(plan_info, grok_bot, summary));
+    }
 
     let confidence = if limits.is_empty() && info.is_empty() {
         Confidence::Unavailable
@@ -420,6 +425,62 @@ fn summary_uncapped_spend(summary: &Value) -> Vec<InfoRow> {
         })
     })
     .collect()
+}
+
+/// When the billing cycle ends and how the seat is billed, for a seat whose
+/// figures are values only. The period call repeats "now" as both ends of the
+/// cycle for these seats, so the dates come from the summary or the plan.
+fn pooled_seat_rows(plan_info: &Value, grok_bot: &Value, summary: &Value) -> Vec<InfoRow> {
+    let mut rows = Vec::new();
+    let cycle_end = summary
+        .get("billingCycleEnd")
+        .and_then(|v| v.as_str())
+        .and_then(parse_iso_to_unix)
+        .or_else(|| {
+            json_i64(plan_info, "/planInfo/billingCycleEnd").map(|raw| to_unix_ms(raw) / 1000)
+        });
+    if let Some(left) = cycle_end
+        .map(format_resets_in_unix)
+        .filter(|left| left != "now")
+    {
+        rows.push(InfoRow {
+            label: "Billing cycle".into(),
+            detail: format!("resets in {left}"),
+        });
+    }
+    let flag = |value: &Value, pointer: &str| value.pointer(pointer).and_then(|v| v.as_bool());
+    let pooled = flag(grok_bot, "/usesPooledEnterpriseAllowance") == Some(true);
+    let on_demand = flag(summary, "/teamUsage/onDemand/enabled")
+        .or_else(|| flag(grok_bot, "/onDemandSettings/enabled"));
+    let billing = match (pooled, on_demand) {
+        (true, Some(true)) => Some("Pooled, on-demand on"),
+        (true, Some(false)) => Some("Pooled, on-demand off"),
+        (true, None) => Some("Pooled across the team"),
+        (false, Some(true)) => Some("On-demand on"),
+        (false, _) => None,
+    };
+    if let Some(billing) = billing {
+        rows.push(InfoRow {
+            label: "Billing".into(),
+            detail: billing.into(),
+        });
+    }
+    rows
+}
+
+/// The organisation the seat belongs to, as Cursor caches it locally
+/// (`cursorAuth/cachedTeam`: `{"teamId": 1, "name": "…"}`).
+pub fn apply_team(bundle: &mut ProviderBundle, cached_team: Option<&str>) {
+    let name = cached_team
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|team| Some(team.get("name")?.as_str()?.trim().to_string()))
+        .filter(|name| !name.is_empty());
+    if let Some(name) = name {
+        bundle.provider.info.push(InfoRow {
+            label: "Team".into(),
+            detail: name,
+        });
+    }
 }
 
 fn resets_for(limits: &[UsageLimit]) -> String {
@@ -1000,8 +1061,8 @@ mod tests {
         assert_eq!(bundle.provider.account_type, "Enterprise");
         assert!(bundle.provider.limits.is_empty(), "no cap, so no bar");
         assert_eq!(
-            bundle.provider.info,
-            vec![
+            bundle.provider.info[..2],
+            [
                 InfoRow {
                     label: "Your spend".into(),
                     detail: "$0.45 this cycle".into()
@@ -1014,6 +1075,67 @@ mod tests {
         );
         assert_eq!(bundle.confidence, Confidence::High);
         assert!(!bundle.note.contains("no usage figures"), "{}", bundle.note);
+    }
+
+    #[test]
+    fn a_pooled_seat_says_when_its_cycle_ends_how_it_is_billed_and_its_team() {
+        let summary = json!({
+            "membershipType": "enterprise",
+            "billingCycleEnd": "2099-01-01T00:00:00.000Z",
+            "individualUsage": {"overall": {"limit": null, "used": 45}},
+            "teamUsage": {"onDemand": {"enabled": true, "limit": null, "used": 373652}}
+        });
+        let grok = json!({"usesPooledEnterpriseAllowance": true});
+        let mut bundle = bundle_from_cursor(
+            "enterprise",
+            &plan_named("Enterprise"),
+            &json!({"billingCycleStart": "1796756183414", "billingCycleEnd": "1796756183414"}),
+            &grok,
+            &summary,
+            None,
+        );
+        apply_team(&mut bundle, Some(r#"{"teamId":7,"name":" Acme Mining "}"#));
+        let row = |label: &str| {
+            bundle
+                .provider
+                .info
+                .iter()
+                .find(|r| r.label == label)
+                .map(|r| r.detail.clone())
+        };
+        let cycle = row("Billing cycle").expect("cycle row");
+        assert!(
+            cycle.starts_with("resets in ") && cycle.contains('d'),
+            "{cycle}"
+        );
+        assert_eq!(row("Billing").as_deref(), Some("Pooled, on-demand on"));
+        assert_eq!(row("Team").as_deref(), Some("Acme Mining"));
+        assert!(bundle.provider.limits.is_empty());
+    }
+
+    #[test]
+    fn seats_with_meters_or_no_figures_get_no_cycle_or_billing_rows() {
+        let grok = json!({"usesPooledEnterpriseAllowance": true});
+        let cycle = json!({"billingCycleEnd": "2099-01-01T00:00:00.000Z"});
+        // No figures at all: still "signed in, no figures", not a row of facts.
+        let empty =
+            bundle_from_cursor("free", &plan_named("Free"), &json!({}), &grok, &cycle, None);
+        assert!(empty.provider.info.is_empty(), "{:?}", empty.provider.info);
+        assert_eq!(empty.confidence, Confidence::Unavailable);
+        // A meter already shows its reset.
+        let period = json!({"planUsage": {"autoPercentUsed": 1, "apiPercentUsed": 2}});
+        let metered = bundle_from_cursor("pro", &plan_named("Pro"), &period, &grok, &cycle, None);
+        assert!(
+            metered.provider.info.is_empty(),
+            "{:?}",
+            metered.provider.info
+        );
+        // A missing or damaged team cache adds nothing.
+        let mut bundle = empty;
+        apply_team(&mut bundle, None);
+        apply_team(&mut bundle, Some("not json"));
+        apply_team(&mut bundle, Some(r#"{"name":"  "}"#));
+        assert!(bundle.provider.info.is_empty());
     }
 
     #[test]

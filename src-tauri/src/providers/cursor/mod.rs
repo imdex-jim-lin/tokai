@@ -68,6 +68,7 @@ pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
         Some(format_system_now()),
     );
     map::apply_billing(&mut bundle, &stripe, &grants, (now_unix_ms() / 1000) as i64);
+    map::apply_team(&mut bundle, auth.team.as_deref());
     Ok(bundle)
 }
 
@@ -101,6 +102,8 @@ fn db_path() -> Result<PathBuf, ProviderError> {
 struct CursorAuth {
     access_token: Option<String>,
     membership: Option<String>,
+    /// `cursorAuth/cachedTeam`: the organisation, as JSON.
+    team: Option<String>,
 }
 
 /// Cursor's sign-in from its state database, opened read-only with the SQLite
@@ -130,14 +133,19 @@ fn read_auth_from(path: &std::path::Path) -> Result<CursorAuth, ProviderError> {
     // Leaves no -wal/-shm files in Cursor's folder; waits briefly on a busy lock.
     let db = crate::providers::history::sqlite::open_read_only(path).map_err(unreadable)?;
     let mut query = db
-        .prepare("SELECT key, value FROM ItemTable WHERE key IN (?1, ?2)")
+        .prepare("SELECT key, value FROM ItemTable WHERE key IN (?1, ?2, ?3)")
         .map_err(unreadable)?;
     let mut auth = CursorAuth {
         access_token: None,
         membership: None,
+        team: None,
     };
     let mut rows = query
-        .query(["cursorAuth/accessToken", "cursorAuth/stripeMembershipType"])
+        .query([
+            "cursorAuth/accessToken",
+            "cursorAuth/stripeMembershipType",
+            "cursorAuth/cachedTeam",
+        ])
         .map_err(unreadable)?;
     while let Some(row) = rows.next().map_err(unreadable)? {
         let key: String = row.get(0).map_err(unreadable)?;
@@ -154,6 +162,7 @@ fn read_auth_from(path: &std::path::Path) -> Result<CursorAuth, ProviderError> {
         match key.as_str() {
             "cursorAuth/accessToken" => auth.access_token = Some(value),
             "cursorAuth/stripeMembershipType" => auth.membership = Some(value),
+            "cursorAuth/cachedTeam" => auth.team = Some(value),
             _ => {}
         }
     }
@@ -309,5 +318,8 @@ mod tests {
                 ))
                 .collect::<Vec<_>>()
         );
+        for row in &bundle.provider.info {
+            eprintln!("cursor info {}: {}", row.label, row.detail);
+        }
     }
 }
