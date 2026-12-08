@@ -698,7 +698,7 @@ fn check_feed(app: &AppHandle, settings: &AlertSettings, now: i64) {
         if let Err(err) = write_json(feed_state_path(), &state) {
             eprintln!("[tokai] feed alert state not saved: {err}");
         }
-        crate::push::send(&settings, alerts.clone());
+        crate::push::send_new(&settings, alerts.clone());
         for alert in alerts {
             if let Err(err) = notify(&app, &alert.title, &alert.body) {
                 eprintln!("[tokai] notification failed: {err}");
@@ -730,7 +730,7 @@ fn check_spikes(app: &AppHandle, snapshot: &UsageSnapshot, settings: &AlertSetti
         let seed = spikes_state.is_none();
         let state = spikes_state.get_or_insert_with(SpikeState::new);
         let alerts = spikes(state, &snapshot, &sessions, &history.buckets, now, seed);
-        crate::push::send(&settings, alerts.clone());
+        crate::push::send_new(&settings, alerts.clone());
         for alert in alerts {
             if let Err(err) = notify(&app, &alert.title, &alert.body) {
                 eprintln!("[tokai] notification failed: {err}");
