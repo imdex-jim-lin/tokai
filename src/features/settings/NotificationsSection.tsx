@@ -2,6 +2,8 @@ import { For, Show, createResource, createSignal } from "solid-js";
 import { isBrowserPreview } from "../../lib/usage";
 import {
   sendTestNotification,
+  sendTestPush,
+  type PushChannel,
   setAlertSettings,
   getAlertSettings,
   type AlertSettings,
@@ -16,12 +18,21 @@ const LEADS = [
   { mins: 10080, label: "7 days" },
 ];
 
-type Toggle = "limitAlerts" | "windowReset" | "newBankedReset" | "expiryReminder";
+type Toggle =
+  | "limitAlerts"
+  | "windowReset"
+  | "newBankedReset"
+  | "expiryReminder"
+  | "ntfyEnabled"
+  | "telegramEnabled";
+type Text = "ntfyServer" | "ntfyTopic" | "ntfyToken" | "telegramBotToken" | "telegramChatId";
 
 export default function NotificationsSection() {
   const [loaded] = createResource(getAlertSettings);
   const [override, setOverride] = createSignal<AlertSettings | null>(null);
   const [note, setNote] = createSignal("");
+  let saving: Promise<unknown> = Promise.resolve();
+  const [pushNote, setPushNote] = createSignal<Record<PushChannel, string>>({ ntfy: "", telegram: "" });
   const settings = () => override() ?? loaded();
 
   async function update(patch: Partial<AlertSettings>) {
@@ -29,7 +40,9 @@ export default function NotificationsSection() {
     if (!current) return;
     setOverride({ ...current, ...patch });
     try {
-      setOverride(await setAlertSettings({ ...current, ...patch }));
+      const save = setAlertSettings({ ...current, ...patch });
+      saving = save.catch(() => undefined);
+      setOverride(await save);
     } catch (err) {
       setNote(`Could not save: ${String(err)}`);
     }
@@ -44,6 +57,54 @@ export default function NotificationsSection() {
       setNote(`Could not send: ${String(err)}`);
     }
   }
+
+  async function testPush(channel: PushChannel) {
+    const say = (text: string) => setPushNote((n) => ({ ...n, [channel]: text }));
+    say("Sending…");
+    try {
+      // A field saves when it loses focus, which is this click: test what was typed.
+      await saving;
+      await sendTestPush(channel);
+      say(isBrowserPreview ? "Preview only: the app sends a real message." : "Sent. Check your phone.");
+    } catch (err) {
+      say(`Could not send: ${String(err)}`);
+    }
+  }
+
+  const field = (key: Text, id: string, label: string, hint: string, secret = false, placeholder = "") => (
+    <div class="setting">
+      <div class="setting__text">
+        <label class="setting__label" for={id}>
+          {label}
+        </label>
+        <span class="setting__hint">{hint}</span>
+      </div>
+      <input
+        id={id}
+        class="theme-picker__select setting__input"
+        type={secret ? "password" : "text"}
+        autocomplete="off"
+        spellcheck={false}
+        placeholder={placeholder}
+        value={settings()?.[key] ?? ""}
+        onChange={(e) => void update({ [key]: e.currentTarget.value.trim() })}
+      />
+    </div>
+  );
+
+  const testRow = (channel: PushChannel, label: string) => (
+    <div class="setting">
+      <div class="setting__text">
+        <span class="setting__label">Test {label}</span>
+        <span class="setting__hint" role="status">
+          {pushNote()[channel] || "Sends one message with the saved settings."}
+        </span>
+      </div>
+      <button type="button" class="analytics__back" onClick={() => void testPush(channel)}>
+        Send to {label}
+      </button>
+    </div>
+  );
 
   const row = (toggle: Toggle, id: string, label: string, hint: string) => (
     <div class="setting">
@@ -75,7 +136,7 @@ export default function NotificationsSection() {
                 <span class="setting__label" id="alerts-master">Desktop notifications</span>
                 <span class="setting__hint">
                   Off by default. Alerts are checked on every refresh, also while Tokai sits in the tray.
-                  Nothing is sent over the network.
+                  Nothing is sent over the network unless you switch on a phone channel below.
                 </span>
               </div>
               <button
@@ -127,6 +188,31 @@ export default function NotificationsSection() {
                   <For each={LEADS}>{(l) => <option value={l.mins}>{l.label}</option>}</For>
                 </select>
               </div>
+
+              <h3 class="settings-subtitle">On your phone</h3>
+              {row(
+                "ntfyEnabled",
+                "alerts-ntfy",
+                "ntfy",
+                "Every alert also goes to an ntfy topic. Install the ntfy app and subscribe to a topic name only you know: anyone with the name can read it.",
+              )}
+              <Show when={s().ntfyEnabled}>
+                {field("ntfyTopic", "alerts-ntfy-topic", "Topic", "1-64 letters, digits, - or _.", false, "my-tokai-alerts")}
+                {field("ntfyServer", "alerts-ntfy-server", "Server", "ntfy.sh, or your own server (https).", false, "https://ntfy.sh")}
+                {field("ntfyToken", "alerts-ntfy-token", "Access token", "Only for a protected topic. Optional.", true)}
+                {testRow("ntfy", "ntfy")}
+              </Show>
+              {row(
+                "telegramEnabled",
+                "alerts-telegram",
+                "Telegram",
+                "Every alert also goes to a Telegram chat through your own bot. Create one with @BotFather and send it a message first.",
+              )}
+              <Show when={s().telegramEnabled}>
+                {field("telegramBotToken", "alerts-telegram-token", "Bot token", "From @BotFather. Saved only on this computer.", true)}
+                {field("telegramChatId", "alerts-telegram-chat", "Chat id", "Your numeric chat id, such as 123456789.", false, "123456789")}
+                {testRow("telegram", "Telegram")}
+              </Show>
             </div>
 
             <div class="setting setting--divided">

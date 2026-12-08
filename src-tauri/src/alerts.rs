@@ -46,6 +46,16 @@ pub struct AlertSettings {
     /// A limit reset is about to expire unused.
     pub expiry_reminder: bool,
     pub expiry_lead_mins: u32,
+    /// Also send every alert to an ntfy topic (`crate::push`).
+    pub ntfy_enabled: bool,
+    pub ntfy_server: String,
+    pub ntfy_topic: String,
+    /// Access token for a protected topic or a self-hosted server. Optional.
+    pub ntfy_token: String,
+    /// Also send every alert to a Telegram chat through the user's own bot.
+    pub telegram_enabled: bool,
+    pub telegram_bot_token: String,
+    pub telegram_chat_id: String,
 }
 
 impl Default for AlertSettings {
@@ -58,6 +68,13 @@ impl Default for AlertSettings {
             new_banked_reset: true,
             expiry_reminder: true,
             expiry_lead_mins: 24 * 60,
+            ntfy_enabled: false,
+            ntfy_server: "https://ntfy.sh".into(),
+            ntfy_topic: String::new(),
+            ntfy_token: String::new(),
+            telegram_enabled: false,
+            telegram_bot_token: String::new(),
+            telegram_chat_id: String::new(),
         }
     }
 }
@@ -67,6 +84,18 @@ impl AlertSettings {
     pub fn sanitized(mut self) -> Self {
         self.threshold_percent = self.threshold_percent.clamp(1, 99);
         self.expiry_lead_mins = self.expiry_lead_mins.clamp(1, 30 * 24 * 60);
+        for text in [
+            &mut self.ntfy_server,
+            &mut self.ntfy_topic,
+            &mut self.ntfy_token,
+            &mut self.telegram_bot_token,
+            &mut self.telegram_chat_id,
+        ] {
+            *text = text.trim().to_string();
+        }
+        if self.ntfy_server.is_empty() {
+            self.ntfy_server = "https://ntfy.sh".into();
+        }
         self
     }
 }
@@ -286,8 +315,38 @@ pub fn load_settings() -> AlertSettings {
 
 pub fn save_settings(settings: AlertSettings) -> Result<AlertSettings, String> {
     let settings = settings.sanitized();
-    write_json(settings_path(), &settings)?;
+    let path = settings_path().ok_or("no folder for Tokai's files")?;
+    write_private(&path, &settings)?;
     Ok(settings)
+}
+
+/// Writes through a temporary file in the same folder, then renames it. On
+/// Unix the file is mode 0600 from the start: it can hold a bot token.
+fn write_private<T: Serialize>(path: &std::path::Path, value: &T) -> Result<(), String> {
+    use std::io::Write;
+    let dir = path.parent().ok_or("no folder for Tokai's files")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        // An older file keeps its mode through the rename target; set it again.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn notify(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
@@ -315,7 +374,8 @@ pub fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
         .unwrap_or(0);
     let mut state: AlertState = read_json(state_path());
     let seed = !SEEDED.load(Ordering::SeqCst);
-    let alerts = evaluate(&mut state, snapshot, &load_settings(), now, seed);
+    let settings = load_settings();
+    let alerts = evaluate(&mut state, snapshot, &settings, now, seed);
     // A launch with every tool failing seeds nothing; wait for one that reads.
     if snapshot
         .providers
@@ -327,11 +387,12 @@ pub fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
     if let Err(err) = write_json(state_path(), &state) {
         eprintln!("[tokai] alert state not saved: {err}");
     }
-    for alert in alerts {
+    for alert in &alerts {
         if let Err(err) = notify(app, &alert.title, &alert.body) {
             eprintln!("[tokai] notification failed: {err}");
         }
     }
+    crate::push::send(&settings, alerts);
 }
 
 #[cfg(test)]
@@ -624,5 +685,44 @@ mod tests {
         }
         .sanitized();
         assert_eq!((s.threshold_percent, s.expiry_lead_mins), (99, 1));
+    }
+
+    #[test]
+    fn settings_are_written_private_and_old_files_still_load() {
+        let dir = std::env::temp_dir().join(format!("tokai-alerts-{}", std::process::id()));
+        let path = dir.join("alerts.json");
+        let secret = AlertSettings {
+            // Made up, and built at run time: no token-shaped literal in the source.
+            telegram_bot_token: format!("{}:{}", 123_456_789, "x".repeat(35)),
+            ..AlertSettings::default()
+        };
+        // A world-readable file from before is tightened too.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "{}").unwrap();
+        write_private(&path, &secret).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let back: AlertSettings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(back, secret);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // A file written before the phone channels existed keeps working.
+        let old: AlertSettings = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert!(old.enabled && !old.ntfy_enabled && !old.telegram_enabled);
+        assert_eq!(old.ntfy_server, "https://ntfy.sh");
+        // Pasted values lose stray spaces; an empty server falls back to ntfy.sh.
+        let s = AlertSettings {
+            ntfy_server: " ".into(),
+            telegram_chat_id: " -1001234567 ".into(),
+            ..AlertSettings::default()
+        }
+        .sanitized();
+        assert_eq!(
+            (s.ntfy_server.as_str(), s.telegram_chat_id.as_str()),
+            ("https://ntfy.sh", "-1001234567")
+        );
     }
 }

@@ -124,6 +124,8 @@ Without a tray (plain GNOME), clicking away minimizes the panel to the dock and 
 
 Off until you turn them on in **Settings → Notifications**. Then your desktop's own notifications tell you when a limit passes a level you choose (80% by default) or reaches 100%, when a busy window resets, and when a limit reset becomes available or is about to expire. Each alert fires once per window, even across restarts.
 
+To get the same alerts on your phone, switch on **ntfy** (a topic in the free ntfy app, or your own server) or **Telegram** (your own bot from @BotFather) under *On your phone*. A send that fails is tried again on the next refreshes, three times in all. The settings file that holds the bot token is readable only by you (mode 0600).
+
 <p align="center">
   <img src="docs/screenshots/settings.png" alt="Settings: notifications, each alert with its own switch" width="560">
 </p>
@@ -150,7 +152,7 @@ Tokai is built to be safe to leave running:
 
 - **Read-only.** It reads the sign-in each tool already saved and never refreshes, rewrites or deletes it, so it can never sign a tool out.
 - **Local.** Token history is read from files on your computer. Nothing is uploaded, and there is no Tokai server, account or analytics.
-- **Only the tools' own services.** The only network requests go to each tool's own usage service, the same one the tool uses to show you its limits.
+- **Only the tools' own services.** The only network requests go to each tool's own usage service, the same one the tool uses to show you its limits. If you switch on ntfy or Telegram, alert texts also go to the server you chose.
 - **Its own files** are settings, the last figures and a history index, in Tokai's cache and config folders. Deleting them is safe; Tokai rebuilds them.
 
 Where each sign-in and log is read on Linux, macOS and Windows: [docs/platforms.md](docs/platforms.md).
