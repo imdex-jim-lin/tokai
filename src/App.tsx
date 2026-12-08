@@ -12,6 +12,7 @@ import {
 import type { AppView, UsageSnapshot } from "./lib/types";
 import { listen } from "@tauri-apps/api/event";
 import { trayStatus } from "./lib/trayStatus";
+import { expirePending, keepLastFigures } from "./lib/usageRows";
 import {
   checkingSnapshot,
   emptySnapshot,
@@ -77,26 +78,36 @@ export default function App() {
   const [refreshMs, setRefreshMs] = createSignal(readRefreshInterval());
   let refreshInFlight = false;
   let refreshCancelled = false;
+  /** Counts refreshes, so a late reply never overwrites a newer one. */
+  let generation = 0;
+
+  function commit(next: UsageSnapshot) {
+    // A provider whose read failed keeps its last figures, marked as failed.
+    const merged = keepLastFigures(snapshot(), next);
+    setSnapshot(merged);
+    haveLiveSnapshot = true;
+    setSavedAt(null);
+    setRefreshFailed(false);
+    saveSnapshot(merged);
+  }
 
   async function refreshSnapshot() {
     if (refreshInFlight) return;
     refreshInFlight = true;
+    const gen = ++generation;
     setRefreshing(true);
     try {
-      const next = await getUsageSnapshot();
-      if (!refreshCancelled) {
-        setSnapshot(next);
-        haveLiveSnapshot = true;
-        setSavedAt(null);
-        setRefreshFailed(false);
-        saveSnapshot(next);
-      }
+      const next = await getUsageSnapshot((late) => {
+        if (gen === generation && !refreshInFlight && !refreshCancelled) commit(late);
+      });
+      if (!refreshCancelled) commit(next);
     } catch (err) {
       console.error("[tokai] usage refresh failed", err);
       // Keep the last real snapshot (this launch's or a saved one); only
-      // replace the loading state.
+      // replace the loading state. Tools that already answered stay.
       if (!refreshCancelled && !haveLiveSnapshot) {
         if (savedAt() !== null) setRefreshFailed(true);
+        else if (snapshot().providers.length) setSnapshot(expirePending(snapshot(), `No answer in time. ${String(err)}`));
         else setSnapshot(emptySnapshot(`Could not load usage. ${String(err)}`));
       }
     } finally {
@@ -113,7 +124,8 @@ export default function App() {
     refreshCancelled = false;
     // Tool by tool, only while a first launch is still filling in.
     const stopPartials = onUsagePartial((partial) => {
-      if (firstRun && !haveLiveSnapshot && !refreshCancelled) setSnapshot(partial);
+      // Only while a refresh waits: a partial after the deadline would bring back "Checking…".
+      if (firstRun && !haveLiveSnapshot && refreshInFlight && !refreshCancelled) setSnapshot(partial);
     });
     void refreshSnapshot();
     onCleanup(() => {

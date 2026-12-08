@@ -3,8 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import type { UsageSnapshot } from "./types";
 import { mockUsage } from "../mocks/usage";
 
-/** Longest a refresh may take before it is treated as failed. */
-const SNAPSHOT_TIMEOUT_MS = 30_000;
+/**
+ * Longest a refresh may take before it is treated as failed. Above the slowest
+ * native bound (Antigravity's 45 s run), so a slow tool still answers in time.
+ */
+const SNAPSHOT_TIMEOUT_MS = 60_000;
 
 /** True when running in a plain browser (vite preview), where mock data is expected. */
 export const isBrowserPreview = !isTauri();
@@ -13,21 +16,23 @@ export const isBrowserPreview = !isTauri();
  * Live snapshot from Rust providers. Mock data is only for the browser preview:
  * inside the app a failure rejects, so fake numbers never pose as real usage.
  */
-export async function getUsageSnapshot(): Promise<UsageSnapshot> {
+export async function getUsageSnapshot(onLate?: (snapshot: UsageSnapshot) => void): Promise<UsageSnapshot> {
   if (isBrowserPreview) {
     const { scenario } = await import("../mocks/scenarios");
     const snapshot = scenario(new URLSearchParams(window.location.search).get("mock")) ?? mockUsage;
     return previewFirstRun ? previewArrivals(snapshot) : snapshot;
   }
   let timer = 0;
+  const call = invoke<UsageSnapshot>("get_usage_snapshot");
   const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(
-      () => reject(new Error("usage refresh timed out")),
-      SNAPSHOT_TIMEOUT_MS,
-    );
+    timer = window.setTimeout(() => {
+      // The native read keeps going: a reply after the deadline still counts.
+      if (onLate) call.then(onLate, () => {});
+      reject(new Error("usage refresh timed out"));
+    }, SNAPSHOT_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([invoke<UsageSnapshot>("get_usage_snapshot"), timeout]);
+    return await Promise.race([call, timeout]);
   } finally {
     window.clearTimeout(timer);
   }
