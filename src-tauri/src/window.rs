@@ -224,6 +224,17 @@ fn show_route(analytics: bool, height_px: u32, scale: f64) -> ShowRoute {
     }
 }
 
+/// Height for `enter_panel_mode`: keep a panel-ish fitted size (same band as
+/// KeepPanel); otherwise the 640 default. Width gate matches
+/// `bottom_right_target`'s panel-width slack (+120).
+fn panel_mode_height(logical_w: f64, logical_h: f64) -> f64 {
+    if logical_w <= PANEL_WIDTH + 120.0 && (300.0..=1000.0).contains(&logical_h) {
+        logical_h
+    } else {
+        PANEL_HEIGHT
+    }
+}
+
 pub(crate) fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
@@ -319,8 +330,22 @@ pub(crate) fn enter_panel_mode(app: &AppHandle) -> tauri::Result<()> {
 
     ANALYTICS.store(false, Ordering::SeqCst);
     window.set_resizable(false)?;
-    // Default height; frontend fitPanelHeight tightens to content afterward.
-    window.set_size(LogicalSize::new(PANEL_WIDTH, PANEL_HEIGHT))?;
+    // Default when leaving Analytics / non-panel size; keep a panel-ish fitted
+    // height so content fit is not yanked back to 640 (same idea as KeepPanel).
+    // Frontend fitPanelHeight still tightens when the default was used.
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
+    let (logical_w, logical_h) = window
+        .outer_size()
+        .map(|s| (f64::from(s.width) / scale, f64::from(s.height) / scale))
+        .unwrap_or((PANEL_WIDTH, PANEL_HEIGHT));
+    let height = panel_mode_height(logical_w, logical_h);
+    // fit_panel_height pins a GTK minimum; drop it so shrinks apply.
+    #[cfg(target_os = "linux")]
+    if let Ok(gtk_window) = window.gtk_window() {
+        use gtk::prelude::WidgetExt;
+        gtk_window.set_size_request(-1, -1);
+    }
+    window.set_size(LogicalSize::new(PANEL_WIDTH, height))?;
     apply_pin_top(&window);
     let _ = position_bottom_right(&window);
     Ok(())
@@ -496,6 +521,7 @@ pub(crate) fn enter_analytics_mode(app: &AppHandle) -> tauri::Result<()> {
 /// One-pixel rows (and a middle block) covering a rounded rectangle, for an X11
 /// window shape. Corners are stepped per row, which at a 20px radius reads as a
 /// clean curve.
+#[cfg(any(test, target_os = "linux"))]
 fn rounded_rect_rows(x: i32, y: i32, w: i32, h: i32, r: i32) -> Vec<(i32, i32, i32, i32)> {
     if w <= 0 || h <= 0 {
         return Vec::new();
@@ -597,7 +623,8 @@ pub(crate) fn set_window_opacity(app: &AppHandle, opacity: f64) -> tauri::Result
 #[cfg(test)]
 mod tests {
     use super::{
-        bottom_right_target, focus_action, rounded_rect_rows, show_route, FocusAction, ShowRoute,
+        bottom_right_target, focus_action, panel_mode_height, rounded_rect_rows, show_route,
+        FocusAction, ShowRoute, PANEL_HEIGHT,
     };
 
     #[test]
@@ -661,6 +688,22 @@ mod tests {
         assert_eq!(show_route(false, 1800, 2.0), ShowRoute::KeepPanel);
         assert_eq!(show_route(false, 640, 1.0), ShowRoute::KeepPanel);
         assert_eq!(show_route(false, 0, 1.0), ShowRoute::ResetPanel);
+    }
+
+    #[test]
+    fn panel_mode_keeps_a_fitted_height_and_defaults_otherwise() {
+        // Leaving Analytics (wide): default until the frontend fits.
+        assert_eq!(panel_mode_height(1120.0, 760.0), PANEL_HEIGHT);
+        // Fit already applied: keep content height (Back to panel race).
+        assert_eq!(panel_mode_height(384.0, 387.0), 387.0);
+        // Logical sizes (scale already divided out) still keep / reset.
+        assert_eq!(panel_mode_height(384.0, 900.0), 900.0);
+        assert_eq!(panel_mode_height(504.0, 500.0), 500.0); // PANEL_WIDTH + 120
+        assert_eq!(panel_mode_height(505.0, 500.0), PANEL_HEIGHT);
+        // Outside the KeepPanel band: default.
+        assert_eq!(panel_mode_height(384.0, 0.0), PANEL_HEIGHT);
+        assert_eq!(panel_mode_height(384.0, 299.0), PANEL_HEIGHT);
+        assert_eq!(panel_mode_height(384.0, 1001.0), PANEL_HEIGHT);
     }
 
     #[test]
