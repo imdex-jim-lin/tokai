@@ -47,8 +47,11 @@ export function weeklyOf(provider: ProviderUsage): Weekly | null {
     weekly.find((l) => /^weekly/i.test(l.label)) ??
     (monthlyPlan
       ? undefined
-      : weekly.reduce<UsageLimit | undefined>((top, l) => (!top || l.usedPercent > top.usedPercent ? l : top), undefined));
-  if (!limit || !limit.resetsAt || !limit.windowSecs) return null;
+      : weekly.reduce<UsageLimit | undefined>(
+          (top, l) => (!top || l.usedPercent > top.usedPercent ? l : top),
+          undefined,
+        ));
+  if (!limit?.resetsAt || !limit.windowSecs) return null;
   return {
     source: provider.source,
     name: provider.name,
@@ -128,7 +131,13 @@ export type Projection = {
   basis: "measured" | "average";
 };
 
-function finish(used: number, ratePct: number, now: number, end: number, basis: Projection["basis"]): Projection | null {
+function finish(
+  used: number,
+  ratePct: number,
+  now: number,
+  end: number,
+  basis: Projection["basis"],
+): Projection | null {
   if (used >= 100 || ratePct <= 0 || now >= end) return null;
   const hoursToEmpty = (100 - used) / ratePct;
   const runsOutAt = now + hoursToEmpty * HOUR;

@@ -21,7 +21,7 @@ use crate::providers::{
 };
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CodexWindow {
+pub(super) struct CodexWindow {
     pub used_percent: f64,
     pub window_secs: Option<i64>,
     /// Unix seconds.
@@ -29,14 +29,14 @@ pub struct CodexWindow {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct CodexCredits {
+pub(super) struct CodexCredits {
     pub has_credits: bool,
     pub unlimited: bool,
     pub balance: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct CodexUsage {
+pub(super) struct CodexUsage {
     pub plan_type: Option<String>,
     pub primary: Option<CodexWindow>,
     pub secondary: Option<CodexWindow>,
@@ -55,7 +55,7 @@ pub struct CodexUsage {
 }
 
 /// Live `wham/usage` body.
-pub fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
+pub(super) fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
     let rate = body.get("rate_limit");
     let window = |key: &str| {
         rate.and_then(|r| r.get(key))
@@ -121,7 +121,7 @@ pub fn usage_from_live(body: &Value, now: i64) -> CodexUsage {
 /// available credits. None when the list disagrees with `expected` (it may be
 /// stale against a reset spent or granted since).
 #[cfg(test)]
-pub fn soonest_reset_expiry(list: &Value, expected: u32) -> Option<i64> {
+pub(super) fn soonest_reset_expiry(list: &Value, expected: u32) -> Option<i64> {
     reset_grants(list, expected)?
         .iter()
         .map(|g| g.expires_at)
@@ -130,7 +130,7 @@ pub fn soonest_reset_expiry(list: &Value, expected: u32) -> Option<i64> {
 
 /// The available reset credits in the `wham/rate-limit-reset-credits` list,
 /// each with its expiry. None when the list disagrees with `expected`.
-pub fn reset_grants(list: &Value, expected: u32) -> Option<Vec<ResetGrant>> {
+pub(super) fn reset_grants(list: &Value, expected: u32) -> Option<Vec<ResetGrant>> {
     let count = list.get("available_count").and_then(number)? as u32;
     if count != expected {
         return None;
@@ -166,7 +166,7 @@ pub fn reset_grants(list: &Value, expected: u32) -> Option<Vec<ResetGrant>> {
 }
 
 /// `payload.rate_limits` from a Codex session log line.
-pub fn usage_from_session(rate_limits: &Value) -> CodexUsage {
+pub(super) fn usage_from_session(rate_limits: &Value) -> CodexUsage {
     CodexUsage {
         plan_type: str_at(rate_limits, "plan_type"),
         primary: rate_limits.get("primary").and_then(session_window),
@@ -236,7 +236,7 @@ fn credits_of(c: &Value) -> Option<CodexCredits> {
 
 /// Drop windows whose reset already passed. A snapshot cannot say how much of
 /// the new window is used, so it shows nothing rather than last period's figure.
-pub fn drop_expired(usage: &mut CodexUsage, now: i64) -> usize {
+pub(super) fn drop_expired(usage: &mut CodexUsage, now: i64) -> usize {
     let expired = |w: &CodexWindow| w.resets_at.is_some_and(|at| at <= now);
     let mut dropped = 0;
     for slot in [
@@ -254,13 +254,13 @@ pub fn drop_expired(usage: &mut CodexUsage, now: i64) -> usize {
     dropped + (before - usage.additional.len())
 }
 
-pub struct CodexIdentity {
+pub(super) struct CodexIdentity {
     pub account_type: String,
     pub option: Option<String>,
 }
 
 /// ChatGPT plan type -> account type, then the option inside it.
-pub fn resolve_identity(plan_type: Option<&str>) -> CodexIdentity {
+pub(super) fn resolve_identity(plan_type: Option<&str>) -> CodexIdentity {
     let plan = plan_type.unwrap_or("").trim().to_ascii_lowercase();
     let (account_type, option) = match plan.as_str() {
         "free" => ("Personal", Some("Free")),
@@ -293,7 +293,7 @@ pub fn resolve_identity(plan_type: Option<&str>) -> CodexIdentity {
     }
 }
 
-pub struct CodexContext<'a> {
+pub(super) struct CodexContext<'a> {
     /// Plan type from the sign-in token, used when the usage payload omits it.
     pub plan_hint: Option<&'a str>,
     /// An OpenAI API key sits beside the ChatGPT sign-in.
@@ -303,13 +303,9 @@ pub struct CodexContext<'a> {
     pub updated_at: Option<String>,
 }
 
-pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderBundle {
-    let identity = resolve_identity(usage.plan_type.as_deref().or(ctx.plan_hint));
-    let plan = identity
-        .option
-        .clone()
-        .unwrap_or_else(|| identity.account_type.clone());
-
+/// The plan windows, code review, credit limit and per-model windows, with the
+/// labels of the plan windows (the ones that can block the user).
+fn codex_limits(usage: &CodexUsage) -> (Vec<UsageLimit>, Vec<String>) {
     let mut limits = Vec::new();
     let mut plan_labels = Vec::new();
     for (fallback, window) in [
@@ -348,20 +344,12 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
         };
         limits.push(limit_row(label, w));
     }
+    (limits, plan_labels)
+}
 
-    let hero_label = limits
-        .iter()
-        .filter(|l| plan_labels.contains(&l.label))
-        .fold(None::<&UsageLimit>, |best, l| match best {
-            // Ties keep the shorter window, which resets first.
-            Some(best) if best.used_percent >= l.used_percent => Some(best),
-            _ => Some(l),
-        })
-        .or_else(|| limits.first())
-        .map(|l| l.label.clone());
-
-    let mut info = Vec::new();
-    let credits = usage.credits.as_ref().and_then(|c| {
+/// The credit balance, when there is one to show.
+fn credits_label(usage: &CodexUsage) -> Option<String> {
+    usage.credits.as_ref().and_then(|c| {
         if c.unlimited {
             Some("Unlimited".to_string())
         } else if c.has_credits {
@@ -377,12 +365,16 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
         } else {
             None
         }
-    });
+    })
+}
 
-    if let Some(balance) = &credits {
+/// Uncapped values: the credit balance and banked limit resets.
+fn codex_info(usage: &CodexUsage, credits: Option<&str>) -> Vec<InfoRow> {
+    let mut info = Vec::new();
+    if let Some(balance) = credits {
         info.push(InfoRow {
             label: "Credits".into(),
-            detail: balance.clone(),
+            detail: balance.into(),
         });
     }
     if let Some(count) = usage.resets_available.filter(|n| *n > 0) {
@@ -394,6 +386,31 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
             },
         });
     }
+    info
+}
+
+pub(super) fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderBundle {
+    let identity = resolve_identity(usage.plan_type.as_deref().or(ctx.plan_hint));
+    let plan = identity
+        .option
+        .clone()
+        .unwrap_or_else(|| identity.account_type.clone());
+
+    let (limits, plan_labels) = codex_limits(usage);
+
+    let hero_label = limits
+        .iter()
+        .filter(|l| plan_labels.contains(&l.label))
+        .fold(None::<&UsageLimit>, |best, l| match best {
+            // Ties keep the shorter window, which resets first.
+            Some(best) if best.used_percent >= l.used_percent => Some(best),
+            _ => Some(l),
+        })
+        .or_else(|| limits.first())
+        .map(|l| l.label.clone());
+
+    let credits = credits_label(usage);
+    let info = codex_info(usage, credits.as_deref());
 
     let seat = match &identity.option {
         Some(option) => format!("{} {option}", identity.account_type),
@@ -466,7 +483,7 @@ pub fn bundle_from_codex(usage: &CodexUsage, ctx: CodexContext<'_>) -> ProviderB
 }
 
 /// Codex signed in with an OpenAI API key only: no ChatGPT plan windows.
-pub fn api_only_bundle() -> ProviderBundle {
+pub(super) fn api_only_bundle() -> ProviderBundle {
     let note =
         "Codex uses an OpenAI API key. Plan limits do not apply; API spend is billed separately.";
     let mut bundle = bundle_from_codex(

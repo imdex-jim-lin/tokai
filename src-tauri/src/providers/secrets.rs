@@ -8,7 +8,7 @@
 /// The secret stored under `service` / `account`: Ok(None) when there is no
 /// such entry, Err when the store refused or could not be reached (a denied
 /// Keychain prompt, a locked keyring): the tool is set up, the read failed.
-pub fn read(service: &str, account: &str) -> Result<Option<String>, String> {
+pub(super) fn read(service: &str, account: &str) -> Result<Option<String>, String> {
     let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
     outcome(entry.get_password()).inspect_err(|err| {
         eprintln!("[tokai] keyring read {service:?}: {err}");

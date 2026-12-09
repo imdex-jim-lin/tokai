@@ -60,10 +60,7 @@ editJson("src-tauri/tauri.conf.json", (conf) => {
 const cargoPath = "src-tauri/Cargo.toml";
 const cargo = readFileSync(cargoPath, "utf8");
 // Only the [package] version: the first `version =` line before any other table.
-const updated = cargo.replace(
-  /(\[package\][^[]*?\nversion\s*=\s*)"[^"]*"/,
-  `$1"${version}"`,
-);
+const updated = cargo.replace(/(\[package\][^[]*?\nversion\s*=\s*)"[^"]*"/, `$1"${version}"`);
 if (updated === cargo && !cargo.includes(`version = "${version}"`)) {
   console.error(`Could not find the [package] version in ${cargoPath}.`);
   process.exit(1);

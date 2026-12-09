@@ -18,14 +18,30 @@ const claude: ProviderUsage = {
   status: "connected",
   fetchedAt: now,
   limits: [
-    { label: "Current Session", usedPercent: 42, resetsIn: "2h 10m", resetsAt: now + 2 * HOUR + 600, windowSecs: 5 * HOUR },
-    { label: "Weekly · all models", usedPercent: 74, resetsIn: "3d 4h", resetsAt: now + 3 * DAY + 4 * HOUR, windowSecs: 7 * DAY },
-    { label: "Fable weekly", usedPercent: 38, resetsIn: "3d 4h", resetsAt: now + 3 * DAY + 4 * HOUR, windowSecs: 7 * DAY },
+    {
+      label: "Current Session",
+      usedPercent: 42,
+      resetsIn: "2h 10m",
+      resetsAt: now + 2 * HOUR + 600,
+      windowSecs: 5 * HOUR,
+    },
+    {
+      label: "Weekly · all models",
+      usedPercent: 74,
+      resetsIn: "3d 4h",
+      resetsAt: now + 3 * DAY + 4 * HOUR,
+      windowSecs: 7 * DAY,
+    },
+    {
+      label: "Fable weekly",
+      usedPercent: 38,
+      resetsIn: "3d 4h",
+      resetsAt: now + 3 * DAY + 4 * HOUR,
+      windowSecs: 7 * DAY,
+    },
   ],
   info: [{ label: "Limit resets", detail: "1 · expires in 24d 6h" }],
-  resets: [
-    { title: "One full limit reset", grantedAt: now - 6 * DAY, expiresAt: now + 24 * DAY + 6 * HOUR, count: 1 },
-  ],
+  resets: [{ title: "One full limit reset", grantedAt: now - 6 * DAY, expiresAt: now + 24 * DAY + 6 * HOUR, count: 1 }],
 };
 
 const codex: ProviderUsage = {
@@ -40,7 +56,13 @@ const codex: ProviderUsage = {
   fetchedAt: now,
   heroLabel: "Weekly limit",
   limits: [
-    { label: "5-hour limit", usedPercent: 23, resetsIn: "3h 12m", resetsAt: now + 3 * HOUR + 720, windowSecs: 5 * HOUR },
+    {
+      label: "5-hour limit",
+      usedPercent: 23,
+      resetsIn: "3h 12m",
+      resetsAt: now + 3 * HOUR + 720,
+      windowSecs: 5 * HOUR,
+    },
     { label: "Weekly limit", usedPercent: 47, resetsIn: "4d 1h", resetsAt: now + 4 * DAY + HOUR, windowSecs: 7 * DAY },
   ],
   info: [{ label: "Limit resets", detail: "2 · expires in 9d 3h" }],
@@ -64,8 +86,21 @@ const cursor: ProviderUsage = {
   limits: [
     { label: "Cursor models", usedPercent: 34, resetsIn: "18d 2h", resetsAt: now + 18 * DAY, windowSecs: 30 * DAY },
     { label: "Other models", usedPercent: 58, resetsIn: "18d 2h", resetsAt: now + 18 * DAY, windowSecs: 30 * DAY },
-    { label: "On-demand", usedPercent: 25, resetsIn: "18d 2h", detail: "$12.40 / $50.00", resetsAt: now + 18 * DAY, windowSecs: 30 * DAY },
-    { label: "Grok Bot weekly", usedPercent: 12, resetsIn: "2d 9h", resetsAt: now + 2 * DAY + 9 * HOUR, windowSecs: 7 * DAY },
+    {
+      label: "On-demand",
+      usedPercent: 25,
+      resetsIn: "18d 2h",
+      detail: "$12.40 / $50.00",
+      resetsAt: now + 18 * DAY,
+      windowSecs: 30 * DAY,
+    },
+    {
+      label: "Grok Bot weekly",
+      usedPercent: 12,
+      resetsIn: "2d 9h",
+      resetsAt: now + 2 * DAY + 9 * HOUR,
+      windowSecs: 7 * DAY,
+    },
   ],
 };
 
@@ -81,9 +116,27 @@ const opencode: ProviderUsage = {
   fetchedAt: now,
   heroLabel: "Monthly limit",
   limits: [
-    { label: "5-hour limit", usedPercent: 12, resetsIn: "3h 40m", resetsAt: now + 3 * HOUR + 2400, windowSecs: 5 * HOUR },
-    { label: "Weekly limit", usedPercent: 31, resetsIn: "5d 20h", resetsAt: now + 5 * DAY + 20 * HOUR, windowSecs: 7 * DAY },
-    { label: "Monthly limit", usedPercent: 64, resetsIn: "25d 1h", resetsAt: now + 25 * DAY + HOUR, windowSecs: 30 * DAY },
+    {
+      label: "5-hour limit",
+      usedPercent: 12,
+      resetsIn: "3h 40m",
+      resetsAt: now + 3 * HOUR + 2400,
+      windowSecs: 5 * HOUR,
+    },
+    {
+      label: "Weekly limit",
+      usedPercent: 31,
+      resetsIn: "5d 20h",
+      resetsAt: now + 5 * DAY + 20 * HOUR,
+      windowSecs: 7 * DAY,
+    },
+    {
+      label: "Monthly limit",
+      usedPercent: 64,
+      resetsIn: "25d 1h",
+      resetsAt: now + 25 * DAY + HOUR,
+      windowSecs: 30 * DAY,
+    },
   ],
 };
 
@@ -99,7 +152,13 @@ const agy: ProviderUsage = {
   fetchedAt: now,
   heroLabel: "Gemini weekly",
   limits: [
-    { label: "Gemini weekly", usedPercent: 36, resetsIn: "4d 19h", resetsAt: now + 4 * DAY + 19 * HOUR, windowSecs: 7 * DAY },
+    {
+      label: "Gemini weekly",
+      usedPercent: 36,
+      resetsIn: "4d 19h",
+      resetsAt: now + 4 * DAY + 19 * HOUR,
+      windowSecs: 7 * DAY,
+    },
     { label: "Claude and GPT weekly", usedPercent: 0, resetsIn: "n/a", windowSecs: 7 * DAY },
   ],
 };

@@ -11,17 +11,27 @@
     "tauri": "tauri",
     "tauri:dev": "GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 npm run tauri -- dev",
     "toggle": "scripts/tokai-toggle.sh",
-    "check:burn": "node src/lib/burn.check.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.node.json",
+    "lint": "biome check .",
+    "check:burn": "tsx src/lib/burn.check.ts",
+    "check:unit": "node --import tsx --test src/lib/*.check.ts scripts/*.test.mjs",
+    "check:dead-code": "knip",
+    "check:dup": "jscpd",
+    "check:arch": "node scripts/check-arch.mjs",
+    "check": "npm run typecheck && npm run lint && npm run check:dead-code && npm run check:dup && npm run check:arch && npm run check:unit && npm run build",
     "version:set": "node scripts/set-version.mjs"
   },
   "license": "MIT",
   "dependencies": {
     "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-global-shortcut": "^2.4.1",
     "solid-js": "^1.9.3"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@tauri-apps/cli": "^2",
+    "jscpd": "^5.4.3",
+    "knip": "^6.53.0",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
     "vite-plugin-solid": "^2.11.12"

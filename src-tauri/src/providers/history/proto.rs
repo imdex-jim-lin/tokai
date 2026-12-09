@@ -1,12 +1,12 @@
 //! Protobuf wire format, untyped: field number to raw values. Enough to read
 //! agy's conversation rows without its schema. Fixed-width fields are skipped.
 
-pub enum Value<'a> {
+pub(super) enum Value<'a> {
     Varint(u64),
     Bytes(&'a [u8]),
 }
 
-pub struct Message<'a>(Vec<(u64, Value<'a>)>);
+pub(super) struct Message<'a>(Vec<(u64, Value<'a>)>);
 
 fn varint(buf: &[u8], at: &mut usize) -> Option<u64> {
     let mut value = 0u64;
@@ -25,7 +25,7 @@ fn varint(buf: &[u8], at: &mut usize) -> Option<u64> {
 
 impl<'a> Message<'a> {
     /// A truncated or odd message keeps the fields read before the break.
-    pub fn parse(buf: &'a [u8]) -> Self {
+    pub(super) fn parse(buf: &'a [u8]) -> Self {
         let mut fields = Vec::new();
         let mut at = 0;
         while at < buf.len() {
@@ -64,32 +64,32 @@ impl<'a> Message<'a> {
         self.0.iter().find(|(f, _)| *f == field).map(|(_, v)| v)
     }
 
-    pub fn int(&self, field: u64) -> u64 {
+    pub(super) fn int(&self, field: u64) -> u64 {
         match self.first(field) {
             Some(Value::Varint(v)) => *v,
             _ => 0,
         }
     }
 
-    pub fn bytes(&self, field: u64) -> Option<&'a [u8]> {
+    pub(super) fn bytes(&self, field: u64) -> Option<&'a [u8]> {
         match self.first(field) {
             Some(Value::Bytes(b)) => Some(b),
             _ => None,
         }
     }
 
-    pub fn sub(&self, field: u64) -> Option<Message<'a>> {
+    pub(super) fn sub(&self, field: u64) -> Option<Message<'a>> {
         self.bytes(field).map(Message::parse)
     }
 
-    pub fn text(&self, field: u64) -> String {
+    pub(super) fn text(&self, field: u64) -> String {
         self.bytes(field)
             .map(|b| String::from_utf8_lossy(b).into_owned())
             .unwrap_or_default()
     }
 
     /// A repeated varint field, packed or not.
-    pub fn repeated(&self, field: u64) -> Vec<u64> {
+    pub(super) fn repeated(&self, field: u64) -> Vec<u64> {
         let mut out = Vec::new();
         for (f, value) in &self.0 {
             if *f != field {

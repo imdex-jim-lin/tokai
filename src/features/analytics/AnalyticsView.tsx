@@ -1,28 +1,22 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import SettingsPane from "../settings/SettingsPane";
-import SourcesPane from "./SourcesPane";
-import LiveView from "./LiveView";
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { ChartIcon, ModelMark, RefreshIcon } from "../../components/icons";
-import { dragFromBar } from "../../lib/windowMode";
-import { usageTone } from "../../lib/usageTone";
 import { projectLimit, runOutText } from "../../lib/burn";
-import { staleLabel } from "../../lib/usageRows";
 import {
-  SOURCE_ORDER,
   ageText,
   byModel,
+  type Column,
   cachedHistory,
   columns,
   compact,
   getUsageHistory,
   inRange,
+  type ModelRow,
   modelName,
+  type RangeKey,
+  SOURCE_ORDER,
   sourceNotes,
   sum,
   weekGrid,
-  type Column,
-  type ModelRow,
-  type RangeKey,
 } from "../../lib/history";
 import type { Appearance } from "../../lib/theme";
 import type {
@@ -36,6 +30,12 @@ import type {
   UsageLimit,
   UsageSnapshot,
 } from "../../lib/types";
+import { staleLabel } from "../../lib/usageRows";
+import { usageTone } from "../../lib/usageTone";
+import { dragFromBar } from "../../lib/windowMode";
+import SettingsPane from "../settings/SettingsPane";
+import LiveView from "./LiveView";
+import SourcesPane from "./SourcesPane";
 
 type ProviderSource = Exclude<SourceId, "all">;
 
@@ -80,9 +80,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
   // Browser preview only: `?section=models` or `?section=limits` opens that view.
   const previewSection = new URLSearchParams(window.location.search).get("section");
   const [section, setSection] = createSignal<AnalyticsSection>(
-    previewSection === "live" || previewSection === "models" || previewSection === "limits"
-      ? previewSection
-      : "usage",
+    previewSection === "live" || previewSection === "models" || previewSection === "limits" ? previewSection : "usage",
   );
   const [range, setRange] = createSignal<RangeKey>("7d");
   // Open on the last read (this session's or a saved one) while a fresh read runs.
@@ -134,15 +132,10 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
     })).filter((part) => part.tokens > 0),
   );
   const providers = createMemo(() =>
-    props.snapshot.providers.filter(
-      (p) => (source() === "all" || p.source === source()) && p.status !== "not_set_up",
-    ),
+    props.snapshot.providers.filter((p) => (source() === "all" || p.source === source()) && p.status !== "not_set_up"),
   );
-  const shownSources = createMemo(() =>
-    SOURCE_ORDER.filter((s) => source() === "all" || s === source()),
-  );
-  const rangeText = () =>
-    range() === "today" ? "today" : range() === "7d" ? "last 7 days" : "last 30 days";
+  const shownSources = createMemo(() => SOURCE_ORDER.filter((s) => source() === "all" || s === source()));
+  const rangeText = () => (range() === "today" ? "today" : range() === "7d" ? "last 7 days" : "last 30 days");
 
   return (
     <div class="analytics">
@@ -277,8 +270,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                   fallback={
                     <>
                       <span class="analytics__spinner" aria-hidden="true" />
-                      Loading analytics. The first read scans every recent session once and can take a
-                      minute.
+                      Loading analytics. The first read scans every recent session once and can take a minute.
                     </>
                   }
                 >
@@ -319,9 +311,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                 <div class="analytics__body">
                   <div class="stack">
                     <section class="card">
-                      <h2 class="card__title">
-                        {range() === "today" ? "Tokens by hour" : "Tokens by day"}
-                      </h2>
+                      <h2 class="card__title">{range() === "today" ? "Tokens by hour" : "Tokens by day"}</h2>
                       <ColumnChart cols={cols()} sources={shownSources()} />
                     </section>
                     <Show when={source() === "all" && shares().length > 1}>
@@ -351,12 +341,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
             </Show>
 
             <Show when={section() === "live"}>
-              <LiveView
-                providers={providers()}
-                buckets={history()?.buckets ?? []}
-                now={now()}
-                source={source()}
-              />
+              <LiveView providers={providers()} buckets={history()?.buckets ?? []} now={now()} source={source()} />
             </Show>
 
             <Show when={section() === "models"}>
@@ -389,8 +374,8 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
                 Confidence: {props.snapshot.confidence}
               </span>
               <span>
-                Limits: live from each provider. Tokens: Claude Code transcripts, Codex session logs, Cursor
-                usage events, OpenCode and Antigravity conversation databases.
+                Limits: live from each provider. Tokens: Claude Code transcripts, Codex session logs, Cursor usage
+                events, OpenCode and Antigravity conversation databases.
               </span>
             </footer>
           </Show>
@@ -489,10 +474,7 @@ function ColumnChart(props: { cols: Column[]; sources: ProviderSource[] }) {
                       <For each={props.sources}>
                         {(s) => (
                           <Show when={col.bySource[s] > 0}>
-                            <span
-                              class={`col-chart__seg series-${s}`}
-                              style={{ "flex-grow": col.bySource[s] }}
-                            />
+                            <span class={`col-chart__seg series-${s}`} style={{ "flex-grow": col.bySource[s] }} />
                           </Show>
                         )}
                       </For>
@@ -586,8 +568,7 @@ function Heatmap(props: { grid: number[][] }) {
                 <span class="heat__day">{WEEKDAYS[d()]}</span>
                 <For each={row}>
                   {(value, h) => {
-                    const text = () =>
-                      `${WEEKDAYS[d()]} ${String(h()).padStart(2, "0")}:00 · ${compact(value)} tokens`;
+                    const text = () => `${WEEKDAYS[d()]} ${String(h()).padStart(2, "0")}:00 · ${compact(value)} tokens`;
                     return (
                       <span
                         class={`heat__cell heat-${level(value)}`}
@@ -713,9 +694,7 @@ function LimitsList(props: { providers: ProviderUsage[]; buckets?: HourBucket[] 
               <Show when={provider.plan && provider.plan !== "Unavailable"}>
                 <span class="limits__plan">{provider.plan}</span>
               </Show>
-              <Show when={staleLabel(provider.fetchedAt)}>
-                {(label) => <span class="usage-stale">{label()}</span>}
-              </Show>
+              <Show when={staleLabel(provider.fetchedAt)}>{(label) => <span class="usage-stale">{label()}</span>}</Show>
             </div>
             <Show when={provider.status === "error" || (!provider.limits.length && !(provider.info ?? []).length)}>
               <p class="limits__note">{provider.note}</p>
@@ -732,7 +711,9 @@ function LimitsList(props: { providers: ProviderUsage[]; buckets?: HourBucket[] 
               )}
             </For>
             <For each={provider.resets ?? []}>{(grant) => <ResetMeter grant={grant} />}</For>
-            <For each={(provider.info ?? []).filter((row) => !(provider.resets?.length && row.label === "Limit resets"))}>
+            <For
+              each={(provider.info ?? []).filter((row) => !(provider.resets?.length && row.label === "Limit resets"))}
+            >
               {(row) => (
                 <div class="limits__value">
                   <span>{row.label}</span>
@@ -787,9 +768,7 @@ function LimitMeter(props: { limit: UsageLimit; runOut: string | null }) {
           )}
         </Show>
       </div>
-      <Show when={p()?.ahead && props.runOut}>
-        {(text) => <div class="limit__runout">{text()}</div>}
-      </Show>
+      <Show when={p()?.ahead && props.runOut}>{(text) => <div class="limit__runout">{text()}</div>}</Show>
     </div>
   );
 }
@@ -811,11 +790,12 @@ function ResetMeter(props: { grant: ResetGrant }) {
         <span class="limit__pct">expires in {until(props.grant.expiresAt)}</span>
       </div>
       <Show when={spent() !== null}>
-        <span class="meter" role="img" aria-label={`${props.grant.title}, ${Math.round(spent()! * 100)}% of its time gone`}>
-          <span
-            class="meter__fill"
-            style={{ width: `${spent()! * 100}%`, background: usageTone(spent()! * 100) }}
-          />
+        <span
+          class="meter"
+          role="img"
+          aria-label={`${props.grant.title}, ${Math.round(spent()! * 100)}% of its time gone`}
+        >
+          <span class="meter__fill" style={{ width: `${spent()! * 100}%`, background: usageTone(spent()! * 100) }} />
         </span>
       </Show>
       <div class="limit__meta">

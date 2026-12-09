@@ -1,0 +1,22 @@
+{
+  "lines": {
+    "src/components/QuickPanel.tsx": 725,
+    "src/features/analytics/AnalyticsView.tsx": 806,
+    "src/features/analytics/LiveView.tsx": 460,
+    "src/styles/analytics.css": 1288,
+    "src/styles/panel.css": 1115,
+    "src-tauri/src/alerts.rs": 774,
+    "src-tauri/src/providers/claude/map.rs": 498,
+    "src-tauri/src/providers/claude/oauth.rs": 568,
+    "src-tauri/src/providers/codex/map.rs": 577,
+    "src-tauri/src/providers/codex/mod.rs": 459,
+    "src-tauri/src/providers/cursor/map.rs": 698,
+    "src-tauri/src/providers/history/sessions.rs": 533,
+    "src-tauri/src/providers/mod.rs": 540,
+    "src-tauri/src/window.rs": 599
+  },
+  "hex": {
+    "src/styles/analytics.css": 15,
+    "src/styles/panel.css": 25
+  }
+}

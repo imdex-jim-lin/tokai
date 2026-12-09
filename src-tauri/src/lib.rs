@@ -30,22 +30,97 @@ fn linux_display_defaults() {
     }
 }
 
+/// The Ctrl+Shift+U chord that toggles the panel.
+fn toggle_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyU)
+}
+
+/// A second launch hands its arguments to the running instance.
+fn on_second_launch(app: &tauri::AppHandle, argv: &[String]) {
+    let wants_toggle = argv.iter().any(|a| a == "--toggle" || a == "toggle");
+    if argv.iter().any(|a| a == tray::HIDDEN_ARG) {
+        // A login start while Tokai already runs: nothing to show.
+    } else if wants_toggle {
+        let _ = window::toggle_panel(app);
+    } else {
+        let _ = window::show_panel(app);
+    }
+}
+
+/// On GNOME Wayland, X11 global-hotkey grabs only work while the XWayland
+/// window is focused. After hide/minimize, Ctrl+Shift+U never arrives.
+/// Prefer a GNOME custom shortcut -> scripts/tokai-toggle.sh instead.
+fn register_toggle_shortcut(app: &tauri::App) {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var_os("XDG_SESSION_TYPE").is_some_and(|v| v == "wayland");
+    if wayland {
+        eprintln!(
+            "[tokai] Wayland session: skipping in-app Ctrl+Shift+U grab (unreliable after hide)"
+        );
+        eprintln!("[tokai] use GNOME custom shortcut bound to scripts/tokai-toggle.sh");
+    } else if let Err(err) = app.global_shortcut().register(toggle_shortcut()) {
+        eprintln!("[tokai] global shortcut Ctrl+Shift+U failed: {err}");
+        eprintln!("[tokai] bind a desktop shortcut to: scripts/tokai-toggle.sh");
+    }
+}
+
+/// Initial bottom-right placement after the first configure/map.
+/// Only for compact panel sizes; never re-snap once the user can drag.
+fn watch_main_window(app: &tauri::App) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let window_for_event = window.clone();
+    let app_for_focus = app.handle().clone();
+    let placed = std::sync::atomic::AtomicBool::new(false);
+    window.on_window_event(move |event| {
+        use tauri::WindowEvent;
+        match event {
+            WindowEvent::Focused(focused) => {
+                window::on_focus_changed(&app_for_focus, *focused);
+            }
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+                if !placed.load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                // Skip Analytics so Open Analytics can stay centered.
+                if window::in_analytics() {
+                    return;
+                }
+                if window::position_bottom_right(&window_for_event).is_ok() {
+                    placed.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    tray::setup(app.handle())?;
+    register_toggle_shortcut(app);
+
+    // Show on startup, except a login start with a tray to wait in.
+    // Without a tray, always show: there would be no way to open it.
+    let login_start = std::env::args().any(|a| a == tray::HIDDEN_ARG);
+    if login_start && tray::tray_mode() {
+        window::start_in_tray(app.handle());
+    } else {
+        let _ = window::show_panel(app.handle());
+    }
+
+    watch_main_window(app);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "linux")]
     linux_display_defaults();
 
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         // Must be first so a second launch can hand off before other setup runs.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let wants_toggle = argv.iter().any(|a| a == "--toggle" || a == "toggle");
-            if argv.iter().any(|a| a == tray::HIDDEN_ARG) {
-                // A login start while Tokai already runs: nothing to show.
-            } else if wants_toggle {
-                let _ = window::toggle_panel(app);
-            } else {
-                let _ = window::show_panel(app);
-            }
+            on_second_launch(app, &argv);
         }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -55,9 +130,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    let target =
-                        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyU);
-                    if shortcut == &target && event.state == ShortcutState::Pressed {
+                    if shortcut == &toggle_shortcut() && event.state == ShortcutState::Pressed {
                         let _ = window::toggle_panel(app);
                     }
                 })
@@ -86,75 +159,10 @@ pub fn run() {
             commands::send_test_notification,
             commands::send_test_push
         ])
-        .setup(|app| {
-            tray::setup(app.handle())?;
-
-            // On GNOME Wayland, X11 global-hotkey grabs only work while the XWayland
-            // window is focused. After hide/minimize, Ctrl+Shift+U never arrives.
-            // Prefer a GNOME custom shortcut -> scripts/tokai-toggle.sh instead.
-            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-                || std::env::var_os("XDG_SESSION_TYPE").is_some_and(|v| v == "wayland");
-            if wayland {
-                eprintln!(
-                    "[tokai] Wayland session: skipping in-app Ctrl+Shift+U grab (unreliable after hide)"
-                );
-                eprintln!(
-                    "[tokai] use GNOME custom shortcut bound to scripts/tokai-toggle.sh"
-                );
-            } else {
-                let shortcut =
-                    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyU);
-                if let Err(err) = app.global_shortcut().register(shortcut) {
-                    eprintln!("[tokai] global shortcut Ctrl+Shift+U failed: {err}");
-                    eprintln!(
-                        "[tokai] bind a desktop shortcut to: scripts/tokai-toggle.sh"
-                    );
-                }
-            }
-
-            // Show on startup, except a login start with a tray to wait in.
-            // Without a tray, always show: there would be no way to open it.
-            let login_start = std::env::args().any(|a| a == tray::HIDDEN_ARG);
-            if login_start && tray::tray_mode() {
-                window::start_in_tray(app.handle());
-            } else {
-                let _ = window::show_panel(app.handle());
-            }
-
-            // Initial bottom-right placement after the first configure/map.
-            // Only for compact panel sizes; never re-snap once the user can drag.
-            if let Some(window) = app.get_webview_window("main") {
-                let window_for_event = window.clone();
-                let app_for_focus = app.handle().clone();
-                let placed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let placed_flag = placed.clone();
-                window.on_window_event(move |event| {
-                    use tauri::WindowEvent;
-                    match event {
-                        WindowEvent::Focused(false) => {
-                            window::on_focus_changed(&app_for_focus, false);
-                        }
-                        WindowEvent::Focused(true) => {
-                            window::on_focus_changed(&app_for_focus, true);
-                        }
-                        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
-                            if !placed_flag.load(std::sync::atomic::Ordering::SeqCst) =>
-                        {
-                            // Skip Analytics so Open Analytics can stay centered.
-                            if window::in_analytics() {
-                                return;
-                            }
-                            if window::position_bottom_right(&window_for_event).is_ok() {
-                                placed_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                            }
-                        }
-                        _ => {}
-                    }
-                });
-            }
-
-            Ok(())
-        })
-        .run(tauri::generate_context!())
-        .expect("error while running tokai");
+        .setup(setup)
+        .run(tauri::generate_context!());
+    if let Err(err) = result {
+        eprintln!("[tokai] error while running tokai: {err}");
+        std::process::exit(1);
+    }
 }

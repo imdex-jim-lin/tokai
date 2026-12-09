@@ -63,3 +63,28 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Guardrails (PRD-001). Warnings become errors in CI's Linux `cargo clippy -- -D warnings`;
+# macOS and Windows report them without failing until those targets are audited.
+[lints.rust]
+dead_code = "warn"
+unused_imports = "warn"
+unused_variables = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+too_many_arguments = "warn"
+struct_excessive_bools = "warn"
+fn_params_excessive_bools = "warn"
+large_enum_variant = "warn"
+type_complexity = "warn"
+redundant_clone = "warn"
+needless_pass_by_value = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

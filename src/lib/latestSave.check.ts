@@ -20,7 +20,11 @@ const assert = (ok: unknown, msg: string) => void (ok || failures.push(msg));
         resolve(v);
       };
     });
-  const edit = latestSave(save, (v) => shown.push(v), () => {});
+  const edit = latestSave(
+    save,
+    (v) => shown.push(v),
+    () => {},
+  );
   const a = edit("A", "0");
   const b = edit("AB", "A");
   const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -41,7 +45,11 @@ const assert = (ok: unknown, msg: string) => void (ok || failures.push(msg));
   let calls = 0;
   const save = (v: string) => (++calls === 2 ? Promise.reject(new Error("EACCES")) : Promise.resolve(v));
   let error = "";
-  const edit = latestSave(save, (v) => shown.push(v), (e) => (error = String(e)));
+  const edit = latestSave(
+    save,
+    (v) => shown.push(v),
+    (e) => (error = String(e)),
+  );
   await edit("A", "0");
   await edit("AB", "A");
   assert(shown[shown.length - 1] === "A" && error.includes("EACCES"), `failed save shows ${shown[shown.length - 1]}`);

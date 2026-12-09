@@ -26,7 +26,7 @@ const STRIPE_URL: &str = "https://cursor.com/api/auth/stripe";
 const USAGE_SUMMARY_URL: &str = "https://cursor.com/api/usage-summary";
 const EXPIRED: &str = "Cursor's sign-in has expired. Open Cursor once to refresh it.";
 
-pub fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
+pub(super) fn collect_cursor() -> Result<ProviderBundle, ProviderError> {
     let auth = read_auth()?;
     let membership = auth.membership.unwrap_or_default();
     let access = auth.access_token.ok_or_else(|| {

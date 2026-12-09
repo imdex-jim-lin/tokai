@@ -33,7 +33,7 @@ const EXPIRED: &str = "Claude Code's sign-in has expired. Open Claude Code once 
 const USER_AGENT: &str = "claude-code/2.1.337";
 
 #[derive(Debug, Default)]
-pub struct ClaudeOauthProvider;
+pub(crate) struct ClaudeOauthProvider;
 
 impl UsageProvider for ClaudeOauthProvider {
     fn collect(&self) -> Result<ProviderBundle, ProviderError> {
@@ -72,7 +72,7 @@ impl UsageProvider for ClaudeOauthProvider {
             format!("Claude usage via OAuth, last read {} ago", ago(age_secs))
         };
         let mut bundle = bundle_from_windows(
-            usage.into_windows(),
+            &usage.into_windows(),
             &subscription,
             rate_tier.as_deref(),
             &load_account_signals(),

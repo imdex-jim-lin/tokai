@@ -50,7 +50,7 @@ struct Cache {
     write: Option<f64>,
 }
 
-pub fn read(since: i64, _now: i64) -> SourceRead {
+pub(super) fn read(since: i64, _now: i64) -> SourceRead {
     let path = match crate::providers::opencode::db_path() {
         Ok(path) if path.is_file() => path,
         _ => return SourceRead::not_set_up("opencode", "No OpenCode history on this machine."),

@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn format_resets_in(iso: &str) -> String {
+pub(super) fn format_resets_in(iso: &str) -> String {
     let Some(target) = parse_iso_to_unix(iso) else {
         return iso.to_string();
     };
@@ -10,11 +10,11 @@ pub fn format_resets_in(iso: &str) -> String {
 }
 
 /// `target_ms` is a unix timestamp in milliseconds, the shape Cursor's billing cycle uses.
-pub fn format_resets_in_unix_ms(target_ms: i64) -> String {
+pub(super) fn format_resets_in_unix_ms(target_ms: i64) -> String {
     format_resets_in_unix(target_ms / 1000)
 }
 
-pub fn format_resets_in_unix(target_secs: i64) -> String {
+pub(super) fn format_resets_in_unix(target_secs: i64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -35,7 +35,7 @@ pub fn format_resets_in_unix(target_secs: i64) -> String {
     }
 }
 
-pub fn parse_iso_to_unix(iso: &str) -> Option<i64> {
+pub(super) fn parse_iso_to_unix(iso: &str) -> Option<i64> {
     let trimmed = iso.trim().trim_end_matches('Z');
     let (date, rest) = trimmed.split_once('T')?;
     let mut date_parts = date.split('-');
@@ -79,14 +79,14 @@ pub fn parse_iso_to_unix(iso: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3_600 + minute * 60 + second - offset_secs)
 }
 
-pub fn now_unix_ms() -> u64 {
+pub(super) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
-pub fn format_system_now() -> String {
+pub(super) fn format_system_now() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| format!("{}Z", d.as_secs()))

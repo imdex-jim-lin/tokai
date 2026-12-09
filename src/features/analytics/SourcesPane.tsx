@@ -1,9 +1,9 @@
-import { For, Show, createSignal } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import InfoTip from "../../components/InfoTip";
 import { ModelMark } from "../../components/icons";
 import { SOURCE_ORDER } from "../../lib/history";
-import { sourceStatus } from "../../lib/usageRows";
 import type { ProviderUsage, SourceId, UsageHistory, UsageSnapshot } from "../../lib/types";
+import { sourceStatus } from "../../lib/usageRows";
 
 type ProviderSource = Exclude<SourceId, "all">;
 type Os = "mac" | "windows" | "linux";
@@ -94,26 +94,14 @@ const CONNECT_STEPS: Record<ProviderSource, string[]> = {
     "Run claude in a terminal and sign in (/login).",
     "Tokai picks it up on the next refresh.",
   ],
-  codex: [
-    "Install Codex.",
-    "Run codex login and sign in with ChatGPT.",
-    "Tokai picks it up on the next refresh.",
-  ],
-  cursor: [
-    "Install Cursor.",
-    "Open Cursor and sign in to your account.",
-    "Tokai picks it up on the next refresh.",
-  ],
+  codex: ["Install Codex.", "Run codex login and sign in with ChatGPT.", "Tokai picks it up on the next refresh."],
+  cursor: ["Install Cursor.", "Open Cursor and sign in to your account.", "Tokai picks it up on the next refresh."],
   opencode: [
     "Install OpenCode.",
     "Run opencode auth login and choose OpenCode Go.",
     "Tokai picks it up on the next refresh.",
   ],
-  agy: [
-    "Install Antigravity (agy).",
-    "Run agy and sign in with Google.",
-    "Tokai picks it up on the next refresh.",
-  ],
+  agy: ["Install Antigravity (agy).", "Run agy and sign in with Google.", "Tokai picks it up on the next refresh."],
 };
 
 const TIPS = {
@@ -181,8 +169,8 @@ export default function SourcesPane(props: {
         <div>
           <h1 class="analytics__title">Sources</h1>
           <p class="analytics__subtitle">
-            Tokai connects on its own. It reads the sign-in each tool already saved on this computer and asks
-            that tool's usage service. There is nothing to click: sign in to a tool and it shows up here.
+            Tokai connects on its own. It reads the sign-in each tool already saved on this computer and asks that
+            tool's usage service. There is nothing to click: sign in to a tool and it shows up here.
           </p>
         </div>
         <button class="analytics__back" type="button" disabled={checking()} onClick={() => void checkAgain()}>

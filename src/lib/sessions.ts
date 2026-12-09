@@ -18,10 +18,7 @@ export async function getActiveSessions(): Promise<ActiveSession[]> {
     timer = window.setTimeout(() => reject(new Error("session read timed out")), TIMEOUT_MS);
   });
   try {
-    const read = await Promise.race([
-      invoke<{ sessions: ActiveSession[] }>("get_active_sessions"),
-      timeout,
-    ]);
+    const read = await Promise.race([invoke<{ sessions: ActiveSession[] }>("get_active_sessions"), timeout]);
     return read.sessions;
   } finally {
     window.clearTimeout(timer);

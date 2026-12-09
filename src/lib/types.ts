@@ -198,4 +198,3 @@ export type ThemeTokens = {
 export type AppView = "panel" | "analytics";
 export type AnalyticsTab = "analytics" | "sources" | "settings";
 export type AnalyticsSection = "usage" | "live" | "models" | "limits";
-export type RangeId = "today" | "7d" | "30d";

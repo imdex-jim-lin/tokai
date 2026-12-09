@@ -28,7 +28,7 @@ struct Cached {
 
 static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 
-pub fn read(since: i64, now: i64) -> SourceRead {
+pub(super) fn read(since: i64, now: i64) -> SourceRead {
     let now_ms = now_unix_ms();
     if let Ok(guard) = CACHE.lock() {
         if let Some(c) = guard.as_ref() {

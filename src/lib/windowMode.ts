@@ -9,11 +9,6 @@ async function call(cmd: string, args?: Record<string, unknown>): Promise<void> 
   }
 }
 
-/** Compact panel: size + bottom-right of primary monitor + show. */
-export async function showPanel(): Promise<void> {
-  await call("show_panel");
-}
-
 /** Compact panel geometry only (caller may already be visible). */
 export async function enterPanelMode(): Promise<void> {
   await call("enter_panel_mode");
@@ -42,10 +37,6 @@ export async function getTrayMode(): Promise<boolean> {
 /** The tray tooltip and its warning dot. */
 export async function setTrayStatus(tooltip: string, warn: boolean): Promise<void> {
   await call("set_tray_status", { tooltip, warn });
-}
-
-export async function hideMainWindow(): Promise<void> {
-  await call("hide_panel");
 }
 
 /** Grow/shrink the panel window to match content, then re-snap bottom-right. */

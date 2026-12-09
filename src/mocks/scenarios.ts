@@ -55,12 +55,7 @@ const notSetUp = {
     "not_set_up",
     "Install OpenCode, then run opencode auth login and choose OpenCode Go.",
   ),
-  agy: stub(
-    "agy",
-    "Antigravity",
-    "not_set_up",
-    "Install Antigravity (agy), then run agy and sign in with Google.",
-  ),
+  agy: stub("agy", "Antigravity", "not_set_up", "Install Antigravity (agy), then run agy and sign in with Google."),
 };
 
 function withProviders(providers: ProviderUsage[]): UsageSnapshot {

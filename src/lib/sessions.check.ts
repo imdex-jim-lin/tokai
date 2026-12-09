@@ -2,7 +2,7 @@
  * Self-check for the Active agents list. Run: `node src/lib/sessions.check.ts`
  * (Node 22.18+ strips the types).
  */
-import { TOOL_NAMES, burnShares, sessionsFor } from "./sessions.ts";
+import { burnShares, sessionsFor, TOOL_NAMES } from "./sessions.ts";
 import type { ActiveSession } from "./types.ts";
 
 const failures: string[] = [];

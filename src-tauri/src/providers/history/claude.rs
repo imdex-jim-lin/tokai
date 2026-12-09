@@ -90,7 +90,7 @@ fn roots_from(
         .collect()
 }
 
-pub fn read(since: i64, _now: i64) -> SourceRead {
+pub(super) fn read(since: i64, _now: i64) -> SourceRead {
     let roots = roots();
     if roots.is_empty() {
         return SourceRead::not_set_up("claude", "No Claude Code transcripts on this machine.");

@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { UsageSnapshot } from "./types";
 import { mockUsage } from "../mocks/usage";
+import type { UsageSnapshot } from "./types";
 import { isSnapshot } from "./usageRows";
 
 /**
@@ -105,14 +105,16 @@ export function onUsagePartial(handler: PartialHandler): () => void {
 }
 
 /** Browser preview only: `?firstRun` replays a first launch, tool by tool. */
-const previewFirstRun =
-  isBrowserPreview && new URLSearchParams(window.location.search).has("firstRun");
+const previewFirstRun = isBrowserPreview && new URLSearchParams(window.location.search).has("firstRun");
 export const isPreviewFirstRun = previewFirstRun;
 
 async function previewArrivals(full: UsageSnapshot): Promise<UsageSnapshot> {
   const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
   const arrived: string[] = [];
-  for (const [source, ms] of [["claude", 1100], ["codex", 700]] as const) {
+  for (const [source, ms] of [
+    ["claude", 1100],
+    ["codex", 700],
+  ] as const) {
     await wait(ms);
     arrived.push(source);
     const partial: UsageSnapshot = {
@@ -120,7 +122,7 @@ async function previewArrivals(full: UsageSnapshot): Promise<UsageSnapshot> {
       providers: full.providers.filter((p) => arrived.includes(p.source)),
       pending: ALL_SOURCES.filter((s) => !arrived.includes(s)),
     };
-    previewHandlers.forEach((handler) => handler(partial));
+    for (const handler of previewHandlers) handler(partial);
   }
   await wait(800);
   return full;

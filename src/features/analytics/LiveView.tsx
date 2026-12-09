@@ -1,9 +1,9 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { ModelMark } from "../../components/icons";
-import { burnNow, projectWeekly, spanText, weeklyCurve, weeklyOf, type Weekly } from "../../lib/burn";
+import { burnNow, projectWeekly, spanText, type Weekly, weeklyCurve, weeklyOf } from "../../lib/burn";
 import { compact, modelName } from "../../lib/history";
-import { TOOL_NAMES, burnShares, getActiveSessions, idleText, sessionsFor } from "../../lib/sessions";
-import { sessionFlags, type SessionFlag } from "../../lib/sessionFlags";
+import { type SessionFlag, sessionFlags } from "../../lib/sessionFlags";
+import { burnShares, getActiveSessions, idleText, sessionsFor, TOOL_NAMES } from "../../lib/sessions";
 import type { ActiveSession, HourBucket, ProviderUsage, SourceId } from "../../lib/types";
 import "../../styles/live.css";
 
@@ -34,9 +34,7 @@ type LiveViewProps = {
 
 /** Burn-rate gauge, weekly quota chart and active agents: the live picture of the plan. */
 export default function LiveView(props: LiveViewProps) {
-  const weeklies = createMemo(() =>
-    props.providers.map((p) => weeklyOf(p)).filter((w): w is Weekly => w !== null),
-  );
+  const weeklies = createMemo(() => props.providers.map((p) => weeklyOf(p)).filter((w): w is Weekly => w !== null));
   const nowSecs = () => props.now / 1000;
   return (
     <div class="live">
@@ -73,9 +71,7 @@ function arc(from: number, to: number, r = G.r): string {
 
 function BurnGauge(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: number }) {
   const [picked, setPicked] = createSignal<string | null>(null);
-  const weekly = createMemo(
-    () => props.weeklies.find((w) => w.source === picked()) ?? props.weeklies[0] ?? null,
-  );
+  const weekly = createMemo(() => props.weeklies.find((w) => w.source === picked()) ?? props.weeklies[0] ?? null);
   const burn = createMemo(() => {
     const w = weekly();
     return w ? burnNow(props.buckets, w, props.now) : null;
@@ -111,10 +107,7 @@ function BurnGauge(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: numb
           </select>
         </Show>
       </div>
-      <Show
-        when={weekly()}
-        fallback={<p class="chart-empty">No weekly limit to measure against.</p>}
-      >
+      <Show when={weekly()} fallback={<p class="chart-empty">No weekly limit to measure against.</p>}>
         {(w) => (
           <Show
             when={burn()}
@@ -171,13 +164,12 @@ function BurnGauge(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: numb
                 </div>
                 <Show when={b().multiple !== null}>
                   <div class="gauge__pill" style={{ color: tone() }}>
-                    {b().multiple! >= 10 ? Math.round(b().multiple!) : b().multiple!.toFixed(1)}× the
-                    sustainable pace
+                    {b().multiple! >= 10 ? Math.round(b().multiple!) : b().multiple!.toFixed(1)}× the sustainable pace
                   </div>
                 </Show>
                 <p class="gauge__foot">
-                  Ideal pace to the weekly reset {when(w().end)} ({spanText(b().hoursLeft * HOUR)} left).
-                  Scaled from {w().limit.usedPercent}% used and the tokens measured this week.
+                  Ideal pace to the weekly reset {when(w().end)} ({spanText(b().hoursLeft * HOUR)} left). Scaled from{" "}
+                  {w().limit.usedPercent}% used and the tokens measured this week.
                 </p>
               </div>
             )}
@@ -217,8 +209,7 @@ function WeeklyQuota(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: nu
     from: Math.min(...props.weeklies.map((w) => w.start)),
     to: Math.max(...props.weeklies.map((w) => w.end)),
   }));
-  const x = (t: number) =>
-    C.l + ((t - span().from) / (span().to - span().from)) * (C.w - C.l - C.r);
+  const x = (t: number) => C.l + ((t - span().from) / (span().to - span().from)) * (C.w - C.l - C.r);
   const y = (pct: number) => C.t + (1 - Math.min(100, Math.max(0, pct)) / 100) * (C.h - C.t - C.b);
   const days = createMemo(() => {
     const out: number[] = [];
@@ -237,9 +228,7 @@ function WeeklyQuota(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: nu
       <div class="live__head">
         <div>
           <h2 class="card__title">Weekly quota</h2>
-          <p class="live__sub">
-            Each provider's weekly limit on one calendar and one 0–100% scale · estimated
-          </p>
+          <p class="live__sub">Each provider's weekly limit on one calendar and one 0–100% scale · estimated</p>
         </div>
       </div>
       <Show when={props.weeklies.length} fallback={<p class="chart-empty">No weekly limits to draw.</p>}>
@@ -284,9 +273,7 @@ function WeeklyQuota(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: nu
                     ])}
                   />
                   <Show when={line.curve}>
-                    {(curve) => (
-                      <path class="quota__curve" d={path(curve().map((p) => [p.t, p.pct]))} />
-                    )}
+                    {(curve) => <path class="quota__curve" d={path(curve().map((p) => [p.t, p.pct]))} />}
                   </Show>
                   <Show when={line.endAt}>
                     {(end) => (
@@ -320,9 +307,7 @@ function WeeklyQuota(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: nu
               <li>
                 <span class="quota__swatch" style={{ background: seriesColor(line.weekly.source) }} />
                 <strong>{line.weekly.name}</strong> {line.weekly.limit.usedPercent}% ·{" "}
-                {line.runsOutAt
-                  ? `runs out ${when(line.runsOutAt)}`
-                  : `resets ${when(line.weekly.end)}`}
+                {line.runsOutAt ? `runs out ${when(line.runsOutAt)}` : `resets ${when(line.weekly.end)}`}
                 <Show when={!line.curve}>
                   <span class="quota__note"> · no measured tokens this week</span>
                 </Show>
@@ -387,8 +372,7 @@ function ActiveAgents(props: { source: SourceId; now: number }) {
         <div>
           <h2 class="card__title">Active agents</h2>
           <p class="live__sub">
-            Sessions with activity in the last 30 minutes · burn share is each one's part of the last
-            hour's tokens
+            Sessions with activity in the last 30 minutes · burn share is each one's part of the last hour's tokens
           </p>
         </div>
       </div>

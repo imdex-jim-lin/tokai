@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags};
 
-pub fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
+pub(crate) fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
     let wal = std::fs::metadata(format!("{}-wal", path.display())).map_or(0, |m| m.len());
     let db = if wal == 0 {
         Connection::open_with_flags(

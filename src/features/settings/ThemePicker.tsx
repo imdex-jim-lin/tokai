@@ -12,6 +12,7 @@ export default function ThemePicker(props: ThemePickerProps) {
     <div class="theme-gallery" role="radiogroup" aria-label="Theme">
       <For each={themes}>
         {(theme) => (
+          // biome-ignore lint/a11y/useSemanticElements: a button with role="radio" keeps the tile preview markup; aria-checked carries the state
           <button
             type="button"
             role="radio"

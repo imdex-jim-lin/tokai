@@ -17,7 +17,7 @@ use crate::providers::{
 };
 
 #[derive(Debug, Clone, Default)]
-pub struct UsageWindows {
+pub(super) struct UsageWindows {
     pub five_hour: Option<Window>,
     pub seven_day: Option<Window>,
     pub seven_day_opus: Option<Window>,
@@ -28,13 +28,13 @@ pub struct UsageWindows {
 }
 
 #[derive(Debug, Clone)]
-pub struct Window {
+pub(super) struct Window {
     pub utilization: Option<f64>,
     pub resets_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
-pub struct ExtraCredits {
+pub(super) struct ExtraCredits {
     /// None when the payload omits it (older caches). Treated as enabled.
     pub is_enabled: Option<bool>,
     /// The user switched credits off in settings.
@@ -51,7 +51,7 @@ pub struct ExtraCredits {
 }
 
 #[derive(Debug, Clone)]
-pub struct LimitRow {
+pub(super) struct LimitRow {
     pub kind: Option<String>,
     pub percent: Option<u32>,
     pub percent_precise: Option<f64>,
@@ -65,33 +65,23 @@ struct Bucket {
     resets_at: Option<String>,
 }
 
-pub fn bundle_from_windows(
-    windows: UsageWindows,
+pub(super) fn bundle_from_windows(
+    windows: &UsageWindows,
     subscription: &str,
     rate_tier: Option<&str>,
     signals: &AccountSignals,
     note: &str,
     updated_at: Option<String>,
 ) -> ProviderBundle {
-    let scoped = map_limits_array(&windows.limits);
     let identity = resolve_account(subscription, rate_tier, signals);
-    let no_session = identity.no_session_plan
-        && !windows.limits.is_empty()
-        && !windows
-            .limits
-            .iter()
-            .any(|limit| limit.kind.as_deref() == Some("session"));
-
-    let session_bucket = if no_session {
-        None
-    } else {
-        pick_bucket(scoped.session.as_ref(), windows.five_hour.as_ref())
-    };
-    let weekly_bucket = pick_bucket(scoped.weekly.as_ref(), windows.seven_day.as_ref());
-    let opus_bucket = pick_bucket(scoped.opus.as_ref(), windows.seven_day_opus.as_ref());
-    let sonnet_bucket = pick_bucket(scoped.sonnet.as_ref(), windows.seven_day_sonnet.as_ref());
-    let fable_bucket = scoped.fable.clone();
-    let design_bucket = pick_bucket(None, windows.seven_day_omelette.as_ref());
+    let Buckets {
+        session: session_bucket,
+        weekly: weekly_bucket,
+        opus: opus_bucket,
+        sonnet: sonnet_bucket,
+        fable: fable_bucket,
+        design: design_bucket,
+    } = pick_buckets(windows, identity.no_session_plan);
 
     let session = session_bucket
         .as_ref()
@@ -101,7 +91,6 @@ pub fn bundle_from_windows(
     let weekly_reset = weekly_bucket.as_ref().and_then(|b| b.resets_at.as_deref());
 
     let has_session = session.is_some();
-    let tier = identity.tier.clone();
     let plan_label = identity.plan_label.clone();
 
     let extra = map_extra(windows.extra.as_ref());
@@ -109,7 +98,6 @@ pub fn bundle_from_windows(
         (extra.percent, extra.detail.clone(), extra.percent.is_some());
     // Enterprise is billed by what it spends, so its extra usage is the bill itself.
     let enterprise = matches!(identity.mode, crate::providers::AccountMode::Enterprise);
-    let spend_label = if enterprise { "Spend" } else { "Extra Credits" };
     // A wallet that is switched off or already spent cannot carry the user past
     // a plan limit, even though its meter still shows.
     let credits_usable = credits_offered
@@ -119,23 +107,11 @@ pub fn bundle_from_windows(
         && extra_pct.is_some_and(|pct| pct < 100);
 
     let plan_mode = resolve_plan_mode(session, weekly, credits_usable);
-    let mut plan_mode_note = match plan_mode {
-        PlanMode::OnCredits => {
-            let when = weekly_reset
-                .map(format_resets_in)
-                .unwrap_or_else(|| "the weekly reset".into());
-            format!("Limit hit. Using usage credits until week resets ({when}).")
-        }
-        PlanMode::LimitHit if credits_offered => {
-            "Plan limit reached and Extra Credits are off or used up.".into()
-        }
-        PlanMode::LimitHit => "Plan limit reached.".into(),
-        PlanMode::OnPlan => format!("{plan_label} plan"),
-        PlanMode::Unknown => "No usage windows yet.".into(),
+    let plan_mode_note = if plan_label == "Free" && session.is_none() && weekly.is_none() {
+        "Usage page is empty on Free. Limits show up on the next reply.".into()
+    } else {
+        plan_mode_note(&plan_mode, &plan_label, weekly_reset, credits_offered)
     };
-    if plan_label == "Free" && session.is_none() && weekly.is_none() {
-        plan_mode_note = "Usage page is empty on Free. Limits show up on the next reply.".into();
-    }
     let has_api = identity
         .pockets
         .iter()
@@ -147,122 +123,48 @@ pub fn bundle_from_windows(
     } else {
         weekly_reset.or(session_reset)
     };
-    let resets_in = primary_reset
-        .map(format_resets_in)
-        .unwrap_or_else(|| "unknown".into());
     let reset_detail = primary_reset
         .map(|s| s.to_string())
         .unwrap_or_else(|| "No reset timestamp from usage API".into());
 
-    let mut limits = Vec::new();
-    if let Some(p) = session {
-        limits.push(UsageLimit {
-            label: "Current Session".into(),
-            used_percent: p,
-            resets_in: session_reset
-                .map(format_resets_in)
-                .unwrap_or_else(|| "unknown".into()),
-            detail: None,
-            resets_at: session_reset.and_then(parse_iso_to_unix),
-            window_secs: Some(SESSION_SECS),
-        });
-    }
-    if let Some(p) = weekly {
-        limits.push(UsageLimit {
-            label: "Weekly · all models".into(),
-            used_percent: p,
-            resets_in: weekly_reset
-                .map(format_resets_in)
-                .unwrap_or_else(|| "unknown".into()),
-            detail: None,
-            resets_at: weekly_reset.and_then(parse_iso_to_unix),
-            window_secs: Some(WEEK_SECS),
-        });
-    }
-    for (name, bucket) in [
+    let named = [
         ("Fable", &fable_bucket),
         ("Opus", &opus_bucket),
         ("Sonnet", &sonnet_bucket),
         ("Design", &design_bucket),
-    ] {
-        if let Some(b) = bucket {
-            limits.push(UsageLimit {
-                label: format!("{name} weekly"),
-                used_percent: normalize_pct(b.utilization),
-                resets_in: reset_label(b.resets_at.as_deref()),
-                detail: None,
-                resets_at: b.resets_at.as_deref().and_then(parse_iso_to_unix),
-                window_secs: Some(WEEK_SECS),
-            });
-        }
-    }
-    if let Some(p) = extra_pct {
-        limits.push(UsageLimit {
-            label: spend_label.into(),
-            used_percent: p.min(100),
-            resets_in: "monthly".into(),
-            detail: extra_detail.clone(),
-            resets_at: None,
-            window_secs: None,
-        });
-    }
-
-    let mut info = Vec::new();
-    if let Some(spent) = &extra.uncapped_spent {
-        info.push(InfoRow {
-            label: if enterprise {
-                "Spend".into()
-            } else {
-                "Extra usage spent".into()
-            },
-            detail: format!("{spent} this month"),
-        });
-    }
+    ];
+    let mut limits: Vec<UsageLimit> = session_bucket
+        .iter()
+        .map(|b| bucket_limit("Current Session".into(), b, SESSION_SECS))
+        .chain(
+            weekly_bucket
+                .iter()
+                .map(|b| bucket_limit("Weekly · all models".into(), b, WEEK_SECS)),
+        )
+        .chain(named.iter().filter_map(|(name, bucket)| {
+            bucket
+                .as_ref()
+                .map(|b| bucket_limit(format!("{name} weekly"), b, WEEK_SECS))
+        }))
+        .collect();
+    limits.extend(extra_limit(&extra, enterprise));
+    let info = extra_info(&extra, enterprise);
 
     let mut models = Vec::new();
-    push_model(
-        &mut models,
-        "Fable",
-        fable_bucket.as_ref().map(|b| normalize_pct(b.utilization)),
-    );
-    push_model(
-        &mut models,
-        "Opus",
-        opus_bucket.as_ref().map(|b| normalize_pct(b.utilization)),
-    );
-    push_model(
-        &mut models,
-        "Sonnet",
-        sonnet_bucket.as_ref().map(|b| normalize_pct(b.utilization)),
-    );
-    push_model(
-        &mut models,
-        "Design",
-        design_bucket.as_ref().map(|b| normalize_pct(b.utilization)),
-    );
+    for (name, bucket) in named {
+        push_model(
+            &mut models,
+            name,
+            bucket.as_ref().map(|b| normalize_pct(b.utilization)),
+        );
+    }
 
     ProviderBundle {
-        provider: ProviderUsage {
-            id: "claude-code".into(),
-            name: "Claude Code".into(),
-            symbol: "*".into(),
-            plan: plan_label.clone(),
-            account_type: String::new(),
-            has_api: false,
-            source: "claude".into(),
-            limits,
-            note: String::new(),
-            hero_label: None,
-            info,
-            fetched_at: None,
-            status: crate::providers::ProviderStatus::Connected,
-            confidence: Confidence::High,
-            resets: Vec::new(),
-        },
+        provider: claude_provider(plan_label.clone(), limits, info),
         models,
         account: AccountInfo {
             mode: identity.mode,
-            tier,
+            tier: identity.tier,
             plan_label,
             plan_mode,
             plan_mode_note,
@@ -277,11 +179,124 @@ pub fn bundle_from_windows(
         extra_detail,
         api_used_percent: None,
         api_detail,
-        resets_in: Some(resets_in),
+        resets_in: Some(reset_label(primary_reset)),
         reset_detail: Some(reset_detail),
         confidence: Confidence::High,
         note: note.into(),
         updated_at,
+    }
+}
+
+struct Buckets {
+    session: Option<Bucket>,
+    weekly: Option<Bucket>,
+    opus: Option<Bucket>,
+    sonnet: Option<Bucket>,
+    fable: Option<Bucket>,
+    design: Option<Bucket>,
+}
+
+/// One bucket per window: the scoped `limits` array wins over the legacy fields.
+fn pick_buckets(windows: &UsageWindows, no_session_plan: bool) -> Buckets {
+    let scoped = map_limits_array(&windows.limits);
+    let no_session = no_session_plan
+        && !windows.limits.is_empty()
+        && !windows
+            .limits
+            .iter()
+            .any(|limit| limit.kind.as_deref() == Some("session"));
+    Buckets {
+        session: if no_session {
+            None
+        } else {
+            pick_bucket(scoped.session.as_ref(), windows.five_hour.as_ref())
+        },
+        weekly: pick_bucket(scoped.weekly.as_ref(), windows.seven_day.as_ref()),
+        opus: pick_bucket(scoped.opus.as_ref(), windows.seven_day_opus.as_ref()),
+        sonnet: pick_bucket(scoped.sonnet.as_ref(), windows.seven_day_sonnet.as_ref()),
+        fable: scoped.fable,
+        design: pick_bucket(None, windows.seven_day_omelette.as_ref()),
+    }
+}
+
+/// The Claude Code row in the quick panel.
+fn claude_provider(plan: String, limits: Vec<UsageLimit>, info: Vec<InfoRow>) -> ProviderUsage {
+    ProviderUsage {
+        id: "claude-code".into(),
+        name: "Claude Code".into(),
+        symbol: "*".into(),
+        plan,
+        account_type: String::new(),
+        has_api: false,
+        source: "claude".into(),
+        limits,
+        note: String::new(),
+        hero_label: None,
+        info,
+        fetched_at: None,
+        status: crate::providers::ProviderStatus::Connected,
+        confidence: Confidence::High,
+        resets: Vec::new(),
+    }
+}
+
+/// The Extra Credits meter (Spend on Enterprise), when the plan offers one.
+fn extra_limit(extra: &ExtraView, enterprise: bool) -> Option<UsageLimit> {
+    extra.percent.map(|p| UsageLimit {
+        label: if enterprise { "Spend" } else { "Extra Credits" }.into(),
+        used_percent: p.min(100),
+        resets_in: "monthly".into(),
+        detail: extra.detail.clone(),
+        resets_at: None,
+        window_secs: None,
+    })
+}
+
+/// Uncapped extra spend is a value, not a bar.
+fn extra_info(extra: &ExtraView, enterprise: bool) -> Vec<InfoRow> {
+    let Some(spent) = &extra.uncapped_spent else {
+        return Vec::new();
+    };
+    vec![InfoRow {
+        label: if enterprise {
+            "Spend".into()
+        } else {
+            "Extra usage spent".into()
+        },
+        detail: format!("{spent} this month"),
+    }]
+}
+
+fn plan_mode_note(
+    plan_mode: &PlanMode,
+    plan_label: &str,
+    weekly_reset: Option<&str>,
+    credits_offered: bool,
+) -> String {
+    match plan_mode {
+        PlanMode::OnCredits => {
+            let when = weekly_reset
+                .map(format_resets_in)
+                .unwrap_or_else(|| "the weekly reset".into());
+            format!("Limit hit. Using usage credits until week resets ({when}).")
+        }
+        PlanMode::LimitHit if credits_offered => {
+            "Plan limit reached and Extra Credits are off or used up.".into()
+        }
+        PlanMode::LimitHit => "Plan limit reached.".into(),
+        PlanMode::OnPlan => format!("{plan_label} plan"),
+        PlanMode::Unknown => "No usage windows yet.".into(),
+    }
+}
+
+fn bucket_limit(label: String, bucket: &Bucket, window_secs: i64) -> UsageLimit {
+    UsageLimit {
+        label,
+        used_percent: normalize_pct(bucket.utilization),
+        resets_in: reset_label(bucket.resets_at.as_deref()),
+        detail: None,
+        resets_at: bucket.resets_at.as_deref().and_then(parse_iso_to_unix),
+        window_secs: Some(window_secs),
     }
 }
 
@@ -293,9 +308,9 @@ fn reset_label(resets_at: Option<&str>) -> String {
 
 /// Claude Code signed in with a Console API key only. No plan windows exist;
 /// the API row is the whole picture.
-pub fn api_only_bundle(note: &str) -> ProviderBundle {
+pub(super) fn api_only_bundle(note: &str) -> ProviderBundle {
     let mut bundle = bundle_from_windows(
-        UsageWindows::default(),
+        &UsageWindows::default(),
         "",
         None,
         &AccountSignals {
@@ -545,7 +560,7 @@ mod tests {
     #[test]
     fn prefers_limits_array_and_maps_fable_and_cents() {
         let bundle = bundle_from_windows(
-            sample_ultra_on_credits(),
+            &sample_ultra_on_credits(),
             "max",
             Some("default_claude_max_20x"),
             &AccountSignals {
@@ -624,7 +639,7 @@ mod tests {
             ],
         };
         let bundle = bundle_from_windows(
-            windows,
+            &windows,
             "max",
             Some("default_claude_max_5x"),
             &AccountSignals::default(),
@@ -663,7 +678,7 @@ mod tests {
     }
 
     fn snapshot_of(bundle: ProviderBundle) -> crate::providers::UsageSnapshot {
-        crate::providers::merge_bundles(vec![bundle], vec![], Confidence::High, None)
+        crate::providers::merge_bundles(vec![bundle], &[], Confidence::High, None)
     }
 
     const LATER: &str = "2099-01-01T00:00:00Z";
@@ -678,7 +693,7 @@ mod tests {
             ..Default::default()
         };
         let bundle = bundle_from_windows(
-            windows,
+            &windows,
             "pro",
             Some("default_claude_ai"),
             &AccountSignals::default(),
@@ -704,7 +719,7 @@ mod tests {
             ..Default::default()
         };
         let bundle = bundle_from_windows(
-            windows,
+            &windows,
             "max",
             Some("default_claude_max_5x"),
             &AccountSignals::default(),
@@ -741,7 +756,7 @@ mod tests {
                 ..Default::default()
             };
             let bundle = bundle_from_windows(
-                windows,
+                &windows,
                 "max",
                 Some("default_claude_max_20x"),
                 &AccountSignals::default(),
@@ -757,7 +772,7 @@ mod tests {
     #[test]
     fn ultra_on_credits_puts_extra_credits_on_the_ring() {
         let snap = snapshot_of(bundle_from_windows(
-            sample_ultra_on_credits(),
+            &sample_ultra_on_credits(),
             "max",
             Some("default_claude_max_20x"),
             &AccountSignals::default(),
@@ -779,7 +794,7 @@ mod tests {
             ..Default::default()
         };
         let snap = snapshot_of(bundle_from_windows(
-            windows,
+            &windows,
             "max",
             Some("default_claude_max_20x"),
             &AccountSignals::default(),
@@ -798,7 +813,7 @@ mod tests {
             ..Default::default()
         };
         let bundle =
-            bundle_from_windows(windows, "pro", None, &AccountSignals::default(), "t", None);
+            bundle_from_windows(&windows, "pro", None, &AccountSignals::default(), "t", None);
         assert_eq!(bundle.weekly_resets_in.as_deref(), Some("unknown"));
         let snap = snapshot_of(bundle);
         assert_eq!(snap.kpis.weekly_used_percent, 64);
@@ -808,7 +823,7 @@ mod tests {
     #[test]
     fn free_with_an_empty_usage_page_explains_itself() {
         let bundle = bundle_from_windows(
-            UsageWindows::default(),
+            &UsageWindows::default(),
             "",
             Some("default_claude_ai"),
             &AccountSignals::default(),
@@ -831,7 +846,7 @@ mod tests {
             ..Default::default()
         };
         let bundle = bundle_from_windows(
-            windows,
+            &windows,
             "team",
             Some("default_claude_max_20x"),
             &AccountSignals {

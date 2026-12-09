@@ -22,18 +22,6 @@ export function PinIcon() {
   );
 }
 
-/** Shift key affordance (up arrow) for the shortcut badge. */
-export function ShiftArrowIcon() {
-  return (
-    <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path
-        d="M6 2.2 9.4 6H7.6v3.8H4.4V6H2.6L6 2.2Z"
-        fill="currentColor"
-      />
-    </svg>
-  );
-}
-
 export function CloseIcon() {
   return (
     <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -46,12 +34,7 @@ export function CloseIcon() {
 export function RefreshIcon() {
   return (
     <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M13.2 8a5.2 5.2 0 1 1-1.45-3.55"
-        stroke="currentColor"
-        stroke-width="1.55"
-        stroke-linecap="round"
-      />
+      <path d="M13.2 8a5.2 5.2 0 1 1-1.45-3.55" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" />
       <path
         d="M13.35 3.4v3.1h-3.1"
         stroke="currentColor"

@@ -18,7 +18,7 @@ use crate::providers::timefmt::{format_system_now, parse_iso_to_unix};
 use crate::providers::{ProviderBundle, ProviderError, UsageProvider};
 
 #[derive(Debug, Default)]
-pub struct ClaudeLocalProvider;
+pub(crate) struct ClaudeLocalProvider;
 
 impl UsageProvider for ClaudeLocalProvider {
     fn collect(&self) -> Result<ProviderBundle, ProviderError> {
@@ -71,7 +71,7 @@ fn bundle_from_json(raw: &str) -> Result<ProviderBundle, ProviderError> {
             .is_none_or(|ms| now_unix_secs() - (ms / 1000) as i64 > STALE_AFTER_SECS);
 
     let mut bundle = bundle_from_windows(
-        windows,
+        &windows,
         subscription,
         rate_tier,
         &load_account_signals(),

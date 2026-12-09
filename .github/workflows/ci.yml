@@ -38,6 +38,34 @@ jobs:
       - name: Scan the git history
         run: ./gitleaks git --redact --no-banner --verbose --config .gitleaks.toml --gitleaks-ignore-path .gitleaksignore .
 
+  # Code-quality gates (PRD-001). No WebKitGTK needed: nothing here compiles the app.
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # The lowest supported Node, so the checks prove it.
+          node-version: 20
+          cache: npm
+
+      - name: Frontend install
+        run: npm ci
+
+      # Typecheck, Biome, Knip, jscpd, architecture guard, unit checks, build.
+      - name: npm run check
+        run: npm run check
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+
+      - name: Unused Rust crates
+        working-directory: src-tauri
+        run: cargo machete
+
   check:
     name: ${{ matrix.os }}
     strategy:

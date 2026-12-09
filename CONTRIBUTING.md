@@ -20,11 +20,13 @@ npm run dev           # the UI alone at http://localhost:5199, with sample data
 ## Before a pull request
 
 ```bash
-npx tsc --noEmit -p .
+npm run check   # typecheck, Biome, Knip, jscpd, architecture guard, unit checks, build
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-CI runs the same checks on Linux, macOS and Windows.
+`npm run lint -- --write` applies Biome's formatting and safe fixes. A file over its size cap must be split, not raised: `scripts/size-ratchet.json` only shrinks (`npm run check:arch -- --update` lowers an entry after a file gets smaller). Every Rust `#[allow]` needs `reason = "..."` and every `biome-ignore` a reason after `:`.
+
+CI runs the Rust checks on Linux, macOS and Windows, and `npm run check` plus `cargo machete` in the `quality` job.
 
 ## Ground rules
 
