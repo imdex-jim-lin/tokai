@@ -12,7 +12,7 @@
     "src-tauri/src/providers/cursor/map.rs": 698,
     "src-tauri/src/providers/history/sessions.rs": 422,
     "src-tauri/src/providers/mod.rs": 454,
-    "src-tauri/src/window.rs": 596
+    "src-tauri/src/window.rs": 504
   },
   "hex": {
     "src/styles/analytics.css": 15,

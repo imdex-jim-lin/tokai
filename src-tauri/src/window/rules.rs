@@ -1,0 +1,264 @@
+//! Pure window decisions: where the panel goes, what size it keeps, what a
+//! focus change does and the X11 shape rows. No window handles, so all of it
+//! is unit tested here.
+
+use super::{MARGIN_LOGICAL, PANEL_HEIGHT, PANEL_WIDTH};
+
+/// Bottom-right corner position on a monitor, in its pixels. The window size is
+/// in the pixels of the monitor it is on now (`win_scale`), which can differ.
+/// None for first-map garbage sizes, so the panel does not flash mid-screen.
+pub(super) fn bottom_right_target(
+    origin: (i32, i32),
+    screen: (u32, u32),
+    scale: f64,
+    win: (u32, u32),
+    win_scale: f64,
+) -> Option<(i32, i32)> {
+    if win.0 == 0 || win.1 == 0 {
+        return None;
+    }
+    // The size it will have on the target monitor.
+    let to_target = |px: u32| (f64::from(px) / win_scale.max(0.1) * scale).round() as u32;
+    let win = (to_target(win.0), to_target(win.1));
+    // Height is content-driven, so only guard width + a coarse min height.
+    let expected_w = (PANEL_WIDTH * scale).round() as u32;
+    if win.0 > expected_w + 120 || win.1 < 200 {
+        return None;
+    }
+    let margin = (MARGIN_LOGICAL * scale).round() as i32;
+    let x = origin.0 + screen.0 as i32 - win.0 as i32 - margin;
+    let y = origin.1 + screen.1 as i32 - win.1 as i32 - margin;
+    Some((x.max(origin.0), y.max(origin.1)))
+}
+
+/// What `show_panel` restores.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ShowRoute {
+    /// Analytics was hidden by the tray or shortcut: bring it back as it was.
+    Analytics,
+    /// The panel at its fitted height.
+    KeepPanel,
+    /// The panel at its default size.
+    ResetPanel,
+}
+
+pub(super) fn show_route(analytics: bool, height_px: u32, scale: f64) -> ShowRoute {
+    let logical_h = f64::from(height_px) / scale.max(0.1);
+    if analytics {
+        ShowRoute::Analytics
+    } else if (300.0..=1000.0).contains(&logical_h) {
+        ShowRoute::KeepPanel
+    } else {
+        ShowRoute::ResetPanel
+    }
+}
+
+/// Height for `enter_panel_mode`: the panel's last fitted height, or the 640
+/// default before the first fit (`fit_panel_height` clamps to 380..=900).
+pub(super) fn panel_mode_height(last_fit: f64) -> f64 {
+    if (380.0..=900.0).contains(&last_fit) {
+        last_fit
+    } else {
+        PANEL_HEIGHT
+    }
+}
+
+/// What a focus change should do to the quick panel.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FocusAction {
+    Nothing,
+    /// Focused again after a hide, by a route other than `show_panel` (the dock,
+    /// Alt+Tab, a click): the panel is visible, so it is no longer dismissed.
+    Restored,
+    /// Focus left an unpinned panel: fold it away.
+    Hide,
+    /// Focus left during the show grace period (map/show flickers focus).
+    GraceIgnored,
+}
+
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "a pure truth table over five independent window flags"
+)]
+pub(super) fn focus_action(
+    focused: bool,
+    pinned: bool,
+    dismissed: bool,
+    in_grace: bool,
+    analytics: bool,
+) -> FocusAction {
+    if focused {
+        return if dismissed {
+            FocusAction::Restored
+        } else {
+            FocusAction::Nothing
+        };
+    }
+    // Auto-hide is a quick-panel behavior; the Analytics window stays.
+    if pinned || dismissed || analytics {
+        return FocusAction::Nothing;
+    }
+    if in_grace {
+        return FocusAction::GraceIgnored;
+    }
+    FocusAction::Hide
+}
+
+/// One-pixel rows (and a middle block) covering a rounded rectangle, for an X11
+/// window shape. Corners are stepped per row, which at a 20px radius reads as a
+/// clean curve.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn rounded_rect_rows(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    r: i32,
+) -> Vec<(i32, i32, i32, i32)> {
+    if w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let r = r.clamp(0, w.min(h) / 2);
+    let mut rows = Vec::with_capacity(2 * r as usize + 1);
+    for dy in 0..r {
+        let fy = f64::from(r) - f64::from(dy) - 0.5;
+        let inset = (f64::from(r) - (f64::from(r * r) - fy * fy).max(0.0).sqrt()).round() as i32;
+        rows.push((x + inset, y + dy, w - 2 * inset, 1));
+        rows.push((x + inset, y + h - 1 - dy, w - 2 * inset, 1));
+    }
+    if h > 2 * r {
+        rows.push((x, y + r, w, h - 2 * r));
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        bottom_right_target, focus_action, panel_mode_height, rounded_rect_rows, show_route,
+        FocusAction, ShowRoute, PANEL_HEIGHT,
+    };
+
+    #[test]
+    fn rounded_rect_covers_the_middle_and_narrows_at_the_corners() {
+        let rows = rounded_rect_rows(4, 4, 376, 700, 20);
+        // Middle block spans the full width between the corner rows.
+        assert!(rows.contains(&(4, 24, 376, 660)));
+        // The first row is inset the most, the last corner row hardly at all.
+        let top = rows.iter().find(|r| r.1 == 4).unwrap();
+        let near_middle = rows.iter().find(|r| r.1 == 23).unwrap();
+        assert!(top.0 > near_middle.0 && top.2 < near_middle.2);
+        // Top and bottom corners mirror each other.
+        let bottom = rows.iter().find(|r| r.1 == 4 + 700 - 1).unwrap();
+        assert_eq!((top.0, top.2), (bottom.0, bottom.2));
+        // Every pixel row of the rectangle is covered exactly once.
+        let covered: i32 = rows.iter().map(|r| r.3).sum();
+        assert_eq!(covered, 700);
+    }
+
+    #[test]
+    fn rounded_rect_handles_tiny_and_empty_sizes() {
+        assert!(rounded_rect_rows(0, 0, 0, 10, 20).is_empty());
+        let rows = rounded_rect_rows(0, 0, 10, 10, 20); // radius clamps to 5
+        assert_eq!(rows.iter().map(|r| r.3).sum::<i32>(), 10);
+    }
+
+    #[test]
+    fn bottom_right_uses_the_target_monitor_scale() {
+        // Same scale: 384x640 panel on a 1920x1080 monitor.
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (384, 640), 1.0),
+            Some((1520, 424))
+        );
+        // The panel sits on a 2x monitor (768x1280 px) and goes back to the 1x primary.
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (768, 1280), 2.0),
+            Some((1520, 424))
+        );
+        // The reverse: on a 1x monitor (384x640 px), placed on a 2x primary.
+        assert_eq!(
+            bottom_right_target((0, 0), (3840, 2160), 2.0, (384, 640), 1.0),
+            Some((3840 - 768 - 32, 2160 - 1280 - 32))
+        );
+        // Analytics-sized or unmapped frames are skipped.
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (1120, 760), 1.0),
+            None
+        );
+        assert_eq!(
+            bottom_right_target((0, 0), (1920, 1080), 1.0, (0, 0), 1.0),
+            None
+        );
+    }
+
+    #[test]
+    fn show_restores_the_window_mode_that_was_hidden() {
+        // Analytics hidden by the tray or shortcut comes back as Analytics.
+        assert_eq!(show_route(true, 760, 1.0), ShowRoute::Analytics);
+        assert_eq!(show_route(true, 1520, 2.0), ShowRoute::Analytics);
+        // A fitted 900 px panel at 200% keeps its height.
+        assert_eq!(show_route(false, 1800, 2.0), ShowRoute::KeepPanel);
+        assert_eq!(show_route(false, 640, 1.0), ShowRoute::KeepPanel);
+        assert_eq!(show_route(false, 0, 1.0), ShowRoute::ResetPanel);
+    }
+
+    #[test]
+    fn panel_mode_keeps_the_last_fit_and_defaults_before_one() {
+        // No fit yet (bits 0): the default; the panel's fit tightens it after.
+        assert_eq!(panel_mode_height(0.0), PANEL_HEIGHT);
+        // A fit already applied, even if GTK still reports the Analytics size.
+        assert_eq!(panel_mode_height(387.0), 387.0);
+        assert_eq!(panel_mode_height(766.0), 766.0);
+        assert_eq!(panel_mode_height(380.0), 380.0);
+        assert_eq!(panel_mode_height(900.0), 900.0);
+        // Outside fit_panel_height's clamp: never a fitted value, so default.
+        assert_eq!(panel_mode_height(379.0), PANEL_HEIGHT);
+        assert_eq!(panel_mode_height(901.0), PANEL_HEIGHT);
+        assert_eq!(panel_mode_height(f64::NAN), PANEL_HEIGHT);
+    }
+
+    #[test]
+    fn unpinned_panel_hides_when_focus_leaves() {
+        assert_eq!(
+            focus_action(false, false, false, false, false),
+            FocusAction::Hide
+        );
+    }
+
+    #[test]
+    fn pinned_panel_and_analytics_stay() {
+        assert_eq!(
+            focus_action(false, true, false, false, false),
+            FocusAction::Nothing
+        );
+        assert_eq!(
+            focus_action(false, false, false, false, true),
+            FocusAction::Nothing
+        );
+    }
+
+    #[test]
+    fn show_grace_ignores_focus_flicker() {
+        assert_eq!(
+            focus_action(false, false, false, true, false),
+            FocusAction::GraceIgnored
+        );
+    }
+
+    /// Hide, restore from the dock, pin, unpin, switch apps: it must hide again.
+    #[test]
+    fn panel_restored_from_dock_auto_hides_again() {
+        let mut dismissed = true; // auto-hidden earlier
+        if focus_action(true, false, dismissed, false, false) == FocusAction::Restored {
+            dismissed = false;
+        }
+        assert!(
+            !dismissed,
+            "focus after a restore clears the dismissed flag"
+        );
+        assert_eq!(
+            focus_action(false, false, dismissed, false, false),
+            FocusAction::Hide
+        );
+    }
+}
