@@ -5,19 +5,18 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-
+pub(super) use super::claude_line::parse;
+use super::claude_line::{reply_of, ClaudeLine, Reply};
 use super::leaks::{ClaudeScan, Leaks};
 use super::sessions::project_name;
 use super::stats::FileStats;
 use super::tail::has;
 use super::{
-    add_to, load_index, read_new_lines, recent_jsonl, save_index, FileCursor, SourceRead, Tokens,
-    Totals,
+    add_to, load_index, read_new_lines, recent_jsonl, save_index, FileCursor, SourceRead, Totals,
 };
-use crate::providers::timefmt::parse_iso_to_unix;
+use serde::{Deserialize, Serialize};
 
 const INDEX: &str = "history-claude";
 /// 3: file cursors carry session stats, so every transcript is read again once.
@@ -30,29 +29,6 @@ struct Index {
     /// Reply key hash -> hour it was counted in, so it is counted once.
     seen: HashMap<u64, i64>,
     totals: Totals,
-}
-
-#[derive(Deserialize)]
-struct Line {
-    timestamp: Option<String>,
-    #[serde(rename = "requestId")]
-    request_id: Option<String>,
-    message: Option<Message>,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    id: Option<String>,
-    model: Option<String>,
-    usage: Option<Usage>,
-}
-
-#[derive(Deserialize)]
-struct Usage {
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-    cache_read_input_tokens: Option<u64>,
-    cache_creation_input_tokens: Option<u64>,
 }
 
 /// Where Claude Code keeps transcripts: `CLAUDE_CONFIG_DIR`, `~/.claude`, and
@@ -106,48 +82,25 @@ pub(super) fn read(since: i64, _now: i64) -> SourceRead {
 
     let files: Vec<PathBuf> = roots.iter().flat_map(|r| recent_jsonl(r, since)).collect();
     let mut failed = 0;
-    for (n, path) in files.iter().enumerate() {
-        let key = path.to_string_lossy().to_string();
-        let mut cursor = index.files.remove(&key).unwrap_or_default();
-        let seen = &mut index.seen;
-        let mut scan = ClaudeScan::default();
-        let mut stats = std::mem::take(&mut cursor.stats);
-        let needles: [&[u8]; 2] = [b"\"usage\"", b"\"type\":\"user\""];
-        let result = read_new_lines(path, &mut cursor, &needles, |raw| {
-            scan.line(raw);
-            if stats.project.is_empty() && has(raw, b"\"cwd\"") {
-                stats.project = project_of(raw);
-            }
-            if !has(raw, b"\"usage\"") {
-                return;
-            }
-            if let Some((hash, at, model, tokens)) = parse(raw, since) {
-                if let Some(hash) = hash {
-                    if seen.contains_key(&hash) {
-                        return;
-                    }
-                    seen.insert(hash, at);
-                }
-                add_to(&mut totals, "claude", &model, at, &tokens);
-                let context = tokens.input + tokens.cache_read + tokens.cache_write;
-                stats.turn(at, &tokens, context);
-            }
-        });
-        // A rewritten file starts over: its old stats went with the old cursor.
-        if cursor.offset > 0 {
-            stats.add_leaks(scan.leaks, Leaks::default());
-            stats.forget_before(since);
-            cursor.stats = stats;
+    // Files are read on worker threads a chunk at a time, then counted in file
+    // order, so a reply copied into several files still counts in the first.
+    for chunk in files.chunks(CHUNK) {
+        let jobs: Vec<(PathBuf, FileCursor)> = chunk
+            .iter()
+            .map(|path| {
+                let key = path.to_string_lossy().to_string();
+                (path.clone(), index.files.remove(&key).unwrap_or_default())
+            })
+            .collect();
+        for read in read_parallel(jobs, since) {
+            failed += usize::from(read.failed);
+            let key = read.path.to_string_lossy().to_string();
+            let cursor = count_file(read, &mut index.seen, &mut totals, since);
+            index.files.insert(key, cursor);
         }
-        if result.is_err() {
-            failed += 1;
-        }
-        index.files.insert(key, cursor);
         // A first scan can take a while; keep progress if Tokai quits midway.
-        if n % 100 == 99 {
-            index.totals = Totals::from_map(totals.clone(), since);
-            save_index(INDEX, &index);
-        }
+        index.totals = Totals::from_map(totals.clone(), since);
+        save_index(INDEX, &index);
     }
 
     // Forget files and replies that have aged out of the window.
@@ -183,53 +136,130 @@ pub(super) fn read(since: i64, _now: i64) -> SourceRead {
     }
 }
 
-/// The project folder a user line's `cwd` names.
-fn project_of(raw: &[u8]) -> String {
-    #[derive(Deserialize)]
-    struct Cwd {
-        cwd: Option<String>,
-    }
-    let cwd = serde_json::from_slice::<Cwd>(raw).ok().and_then(|l| l.cwd);
-    project_name(cwd.as_deref())
+/// Files read in parallel per chunk; progress is saved after each chunk.
+const CHUNK: usize = 64;
+
+/// What one transcript's appended lines hold, read on a worker thread.
+struct FileRead {
+    path: PathBuf,
+    cursor: FileCursor,
+    /// Replies in file order, not yet deduplicated.
+    replies: Vec<Reply>,
+    leaks: Leaks,
+    project: Option<String>,
+    failed: bool,
 }
 
-/// (dedup hash, unix seconds, model, tokens) for one assistant reply.
-pub(super) fn parse(raw: &[u8], since: i64) -> Option<(Option<u64>, i64, String, Tokens)> {
-    let line: Line = serde_json::from_slice(raw).ok()?;
-    let message = line.message?;
-    let usage = message.usage?;
-    let model = message
-        .model
-        .filter(|m| !m.is_empty() && m != "<synthetic>")?;
-    let at = parse_iso_to_unix(line.timestamp.as_deref()?)?;
-    if at < since {
-        return None;
+/// Read every job on up to 8 threads; the reads come back in job order.
+fn read_parallel(jobs: Vec<(PathBuf, FileCursor)>, since: i64) -> Vec<FileRead> {
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 8)
+        .min(jobs.len());
+    let queue = Mutex::new(jobs.into_iter().enumerate().rev().collect::<Vec<_>>());
+    let next = || queue.lock().ok().and_then(|mut q| q.pop());
+    let mut reads: Vec<(usize, FileRead)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    while let Some((n, (path, cursor))) = next() {
+                        done.push((n, read_file(path, cursor, since)));
+                    }
+                    done
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .flatten()
+            .collect()
+    });
+    reads.sort_by_key(|(n, _)| *n);
+    reads.into_iter().map(|(_, read)| read).collect()
+}
+
+/// Parse a transcript's appended lines once each: replies, project and leak counts.
+fn read_file(path: PathBuf, mut cursor: FileCursor, since: i64) -> FileRead {
+    // A file that shrank was rewritten: its stats go with the old cursor.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() < cursor.offset) {
+        cursor = FileCursor::default();
     }
-    let hash = match (&message.id, &line.request_id) {
-        (None, None) => None,
-        (id, req) => {
-            let digest = Sha256::digest(format!(
-                "{}|{}",
-                id.as_deref().unwrap_or(""),
-                req.as_deref().unwrap_or("")
-            ));
-            Some(u64::from_le_bytes(digest[..8].try_into().ok()?))
+    let mut scan = ClaudeScan::default();
+    let mut replies = Vec::new();
+    let mut project = None;
+    let mut need_project = cursor.stats.project.is_empty();
+    let needles: [&[u8]; 2] = [b"\"usage\"", b"\"type\":\"user\""];
+    let result = read_new_lines(&path, &mut cursor, &needles, |raw| {
+        let leak = ClaudeScan::wants(raw);
+        let usage = has(raw, b"\"usage\"");
+        let cwd = need_project && has(raw, b"\"cwd\"");
+        if !(leak || usage || cwd) {
+            return;
         }
-    };
-    let tokens = Tokens {
-        input: usage.input_tokens.unwrap_or(0),
-        output: usage.output_tokens.unwrap_or(0),
-        cache_read: usage.cache_read_input_tokens.unwrap_or(0),
-        cache_write: usage.cache_creation_input_tokens.unwrap_or(0),
-        requests: 1,
-        cents: 0.0,
-    };
-    Some((hash, at, model, tokens))
+        let Ok(line) = serde_json::from_slice::<ClaudeLine>(raw) else {
+            // An odd line the typed read rejects: still count its tokens the old way.
+            replies.extend(usage.then(|| parse(raw, since)).flatten());
+            return;
+        };
+        if leak {
+            scan.parsed(&line);
+        }
+        if cwd {
+            let name = project_name(line.cwd.as_deref());
+            need_project = name.is_empty();
+            project = (!name.is_empty()).then_some(name);
+        }
+        if usage {
+            replies.extend(reply_of(&line, since));
+        }
+    });
+    FileRead {
+        path,
+        cursor,
+        replies,
+        leaks: scan.leaks,
+        project,
+        failed: result.is_err(),
+    }
+}
+
+/// Count a file's replies once each and fold them into its session stats.
+fn count_file(
+    read: FileRead,
+    seen: &mut HashMap<u64, i64>,
+    totals: &mut HashMap<(i64, String), super::HourBucket>,
+    since: i64,
+) -> FileCursor {
+    let mut cursor = read.cursor;
+    let mut stats = std::mem::take(&mut cursor.stats);
+    if let Some(project) = read.project {
+        stats.project = project;
+    }
+    for (hash, at, model, tokens) in read.replies {
+        if let Some(hash) = hash {
+            if seen.contains_key(&hash) {
+                continue;
+            }
+            seen.insert(hash, at);
+        }
+        add_to(totals, "claude", &model, at, &tokens);
+        let context = tokens.input + tokens.cache_read + tokens.cache_write;
+        stats.turn(at, &tokens, context);
+    }
+    if cursor.offset > 0 {
+        stats.add_leaks(read.leaks, Leaks::default());
+        stats.forget_before(since);
+        cursor.stats = stats;
+    }
+    cursor
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::timefmt::parse_iso_to_unix;
 
     #[test]
     fn each_transcript_folder_is_read_once_and_xdg_is_found_everywhere() {
@@ -255,6 +285,62 @@ mod tests {
         assert!(
             mac.contains(&xdg.join("projects")),
             "~/.config/claude missed: {mac:?}"
+        );
+    }
+
+    #[test]
+    fn parallel_reads_count_a_copied_reply_once_in_file_order() {
+        let dir = std::env::temp_dir().join(format!("tokai-claude-par-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let reply = |id: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-07T17:00:00Z","requestId":"r-{id}","message":{{"id":"{id}","model":"claude-opus-5-5","usage":{{"input_tokens":10,"output_tokens":1}},"content":[{{"type":"tool_use","id":"t-{id}","name":"Read","input":{{}}}}]}}}}"#
+            )
+        };
+        // A resumed session copies the first file's reply; an odd line still counts its tokens.
+        let first = format!("{{\"type\":\"user\",\"cwd\":\"/work/tokai\",\"message\":{{\"content\":\"go\"}}}}\n{}\n", reply("a"));
+        let odd = r#"{"type":"assistant","timestamp":"2026-12-07T17:05:00Z","message":{"id":"c","model":"claude-opus-5-5","usage":{"input_tokens":5},"content":[{"type":"tool_use","input":"not an object"}]}}"#;
+        let second = format!("{}\n{}\n{odd}\n", reply("a"), reply("b"));
+        let files: Vec<PathBuf> = [first, second]
+            .iter()
+            .enumerate()
+            .map(|(n, body)| {
+                let path = dir.join(format!("{n}.jsonl"));
+                std::fs::write(&path, body).unwrap();
+                path
+            })
+            .collect();
+        let since = parse_iso_to_unix("2026-12-01T00:00:00Z").unwrap();
+        let jobs = files
+            .iter()
+            .map(|p| (p.clone(), FileCursor::default()))
+            .collect();
+        let (mut seen, mut totals) = (HashMap::new(), HashMap::new());
+        let cursors: Vec<FileCursor> = read_parallel(jobs, since)
+            .into_iter()
+            .map(|read| count_file(read, &mut seen, &mut totals, since))
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let input: u64 = totals.values().map(|b| b.input).sum();
+        assert_eq!(
+            input,
+            10 + 10 + 5,
+            "reply a counted once, b and the odd line once each"
+        );
+        assert_eq!(cursors[0].stats.project, "tokai");
+        assert_eq!(
+            (cursors[0].stats.leaks.turns, cursors[0].stats.leaks.prompts),
+            (1, 1)
+        );
+        assert_eq!(
+            cursors[1].stats.leaks.turns, 2,
+            "the copy of a is not the second file's turn"
+        );
+        assert_eq!(
+            cursors[1].stats.leaks.reads, 2,
+            "each file counts its own tool calls"
         );
     }
 
