@@ -17,6 +17,9 @@ Tokai does not sign in to anything itself. It reads the sign-in each tool alread
 | Cursor token history | usage events from cursor.com (signed-in session) | same | same |
 | OpenCode token history | `~/.local/share/opencode/opencode.db` (SQLite, read-only) | same | `%USERPROFILE%\.local\share\opencode\opencode.db` |
 | Antigravity token history | `~/.gemini/antigravity-cli/conversations/*.db` (SQLite, read-only) | same | `%USERPROFILE%\.gemini\antigravity-cli\conversations` |
+| Claude Code settings (Checkup reads, Auto Fix writes) | `~/.claude/settings.json` (else `~/.config/claude/settings.json`, or `CLAUDE_CONFIG_DIR`) | same | `%USERPROFILE%\.claude\settings.json` |
+| Claude Code memory indexes (Checkup) | `~/.claude/projects/*/memory/MEMORY.md` | same | `%USERPROFILE%\.claude\projects\*\memory\MEMORY.md` |
+| Codex settings (Checkup reads, Auto Fix writes) | `~/.codex/config.toml` | same | `%USERPROFILE%\.codex\config.toml` |
 | Tokai's own cache | `~/.cache/tokai` | `~/Library/Caches/tokai` | `%LOCALAPPDATA%\tokai` |
 
 `CODEX_HOME` overrides the Codex folder on every OS. `OPENCODE_DATA_DIR` overrides OpenCode's data folder (else `XDG_DATA_HOME/opencode`), and `AGY_HOME` overrides `~/.gemini/antigravity-cli`.
@@ -29,6 +32,7 @@ Tokai does not sign in to anything itself. It reads the sign-in each tool alread
 ## Rules
 
 - **Read-only.** Tokai never refreshes, rewrites, or deletes another tool's credentials, so it can never sign that tool out. When a token has expired, Tokai shows the last figures with their age ("as of 3h ago") and asks you to open the tool once.
+- **Settings change only on a click.** Checkup reads Claude Code's `settings.json` and Codex's `config.toml`. Auto Fix is the only code that writes them, and only after you press **Back up and apply**: each file is first copied beside itself as `<file>.tokai-backup` (`.1`, `.2`, … when that name is taken). Sign-in files are never touched.
 - **No extra installs.** Cursor's, OpenCode's and Antigravity's databases are read with the SQLite built into Tokai; no `sqlite3` command is needed. A database with nothing waiting in its write-ahead log opens `immutable`, so Tokai creates no `-wal` or `-shm` file in the other tool's folder.
 - **Cursor's encrypted sign-in (Windows).** Newer Cursor builds store the token encrypted (`cursor-safe-storage:v1:…` in `state.vscdb`). Tokai decrypts it in memory with the key in `%APPDATA%\Cursor\Local State`, which Windows unprotects only for the signed-in user (DPAPI). Nothing is written back. On Linux and macOS an encrypted Cursor sign-in is not read yet; Tokai says so instead of reporting an expired sign-in.
 - **Antigravity limits** need the `agy` command: Tokai runs `agy -p /usage` (45 s limit, at most once every 5 minutes). Without agy installed the tab shows its setup step; history still reads from the conversation files.

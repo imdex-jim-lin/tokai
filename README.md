@@ -18,6 +18,7 @@
 <p align="center">
   <a href="https://rsaz.github.io/tokai/"><strong>Download</strong></a> ·
   <a href="#install">Install from a terminal</a> ·
+  <a href="https://rsaz.github.io/tokai/docs/">Guide</a> ·
   <a href="#for-contributors">Contribute</a> ·
   <a href="https://github.com/sponsors/rsaz">Sponsor ♥</a>
 </p>
@@ -40,7 +41,8 @@ Coding tools sell you a plan with limits: a 5-hour session, a weekly cap, per-mo
 
 - **See every limit at a glance:** how much is used, when it resets, and whether you are ahead of an even pace.
 - **Know where your tokens go:** tokens by day, model and tool, read from each tool's own records.
-- **Watch the burn live:** your rate against the sustainable pace, a projection of when you run out, and which sessions are using it.
+- **Watch the burn live:** your rate against the sustainable pace, a projection of when you run out, and which sessions and subagents are using it.
+- **Find what wastes tokens:** Checkup compares your Claude Code and Codex settings with sensible targets, ranks the habits that cost the most over 30 days, and can fix the settings for you, after a backup.
 - **Nothing to set up:** Tokai finds the tools you have signed in and shows only those.
 - **Private by design:** read-only, local, nothing uploaded. See [Privacy](#privacy).
 
@@ -72,6 +74,8 @@ The install scripts live in [`site/`](site/). Read them before you pipe them to 
 
 ## Features
 
+The **[guide](https://rsaz.github.io/tokai/docs/)** explains every screen, every number and how Tokai gets it. This is the short version.
+
 ### The panel
 
 A compact panel at the corner of your screen with one card per tool: every limit on one line (bar, percent, reset time), the plan you are on, banked limit resets and when they expire.
@@ -92,7 +96,7 @@ Open Analytics from the panel for the bigger picture, for today, 7 or 30 days, p
 <table>
   <tr>
     <td width="50%"><strong>Usage</strong>: tokens by day or hour, share by tool, top models, when you work, and your live limits.</td>
-    <td width="50%"><strong>Live</strong>: burn rate against the sustainable pace, a weekly quota chart with a run-out projection, and the sessions active in the last 30 minutes, flagged when their context is over target (Claude 400k, Codex 300k, OpenCode 128k, Antigravity 256k) or they run 12 hours or more. Each session lists its subagents and their models, and a chart shows the most sessions you ran at once each day.</td>
+    <td width="50%"><strong>Live</strong>: burn rate against the sustainable pace, a weekly quota chart with a run-out projection, and the sessions active in the last 30 minutes. Sessions are flagged when their context is over target (Claude 400k, Codex 300k, OpenCode 128k, Antigravity 256k), they run 12 hours or more, they read 100+ files and logs themselves, get 50+ wakeups, or run 200+ turns per prompt; click a flag to copy a fix prompt. Each session lists its subagents and their models, you can rename it, and a chart shows the most sessions you ran at once each day.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/analytics.png" alt="Analytics, Usage view"></td>
@@ -109,6 +113,18 @@ Open Analytics from the panel for the bigger picture, for today, 7 or 30 days, p
 </table>
 
 Estimates are labelled as estimates. Limits come straight from each provider; token counts are measured from the tools' own records.
+
+### Checkup
+
+**Analytics → Checkup** compares your Claude Code `settings.json` and Codex `config.toml` with targets that keep token use down: compact before the context gets huge (Claude 400k, Codex 300k), at most 3 concurrent subagents nested at most 1 deep, a pinned worker model, low or medium worker reasoning, at most 4 parallel tool calls, and every `MEMORY.md` within the 200 lines Claude Code loads. Each setting that misses has **Copy fix prompt**, a prompt you paste into an agent.
+
+Below the settings, **Active sessions** lists the warnings on sessions running now, and **Leaks in the last 30 days** ranks four habits across your past sessions by their share of tokens: compacting late, the session reading files and logs itself, wakeups, and loops that run without a budget.
+
+**Auto Fix** lists every repair that would change a file, all ticked. Untick what you want to keep, then **Back up and apply**: each file is copied to `<file>.tokai-backup` first, an existing lower limit or a pinned model stays, JSON keeps its key order and TOML its comments. Nothing is written until you click.
+
+<p align="center">
+  <img src="docs/screenshots/checkup.png" alt="Checkup: each Claude Code and Codex setting against its target, active-session warnings and the 30-day leak ranking" width="560">
+</p>
 
 ### Tray and menu bar
 
@@ -132,7 +148,13 @@ To get the same alerts on your phone, switch on **ntfy** (a topic in the free nt
 
 ### Ask Tokai from an agent (MCP)
 
-`tokai --mcp` serves one read-only [MCP](https://modelcontextprotocol.io) tool, `banked_resets`: the limit resets your Claude Code and Codex sign-ins still hold, and when each one expires. Add it to Claude Code with `claude mcp add tokai -- tokai --mcp` (use the full path to the app if `tokai` is not on your PATH). It never redeems a reset.
+`tokai --mcp` serves one read-only [MCP](https://modelcontextprotocol.io) tool, `banked_resets`: the limit resets your Claude Code and Codex sign-ins still hold, and when each one expires. Your agent starts it as a hidden helper; no window opens and no port is opened. It never redeems a reset.
+
+```bash
+claude mcp add --scope user tokai -- tokai --mcp
+```
+
+For Codex, add `[mcp_servers.tokai]` with `command = "tokai"` and `args = ["--mcp"]` to `~/.codex/config.toml`. Use the full path to the app if `tokai` is not on your PATH; the [guide](https://rsaz.github.io/tokai/docs/#mcp) lists it for each system.
 
 ### Looks
 
@@ -154,7 +176,8 @@ Sign in to a tool and it appears on the next refresh. **Analytics → Sources** 
 
 Tokai is built to be safe to leave running:
 
-- **Read-only.** It reads the sign-in each tool already saved and never refreshes, rewrites or deletes it, so it can never sign a tool out.
+- **Read-only sign-ins.** It reads the sign-in each tool already saved and never refreshes, rewrites or deletes it, so it can never sign a tool out.
+- **Changes settings only when you ask.** Auto Fix is the one feature that writes another tool's file: Claude Code's `settings.json` and Codex's `config.toml`, only after you click **Back up and apply**, and only after copying each file to `<file>.tokai-backup`.
 - **Local.** Token history is read from files on your computer. Nothing is uploaded, and there is no Tokai server, account or analytics.
 - **Only the tools' own services.** The only network requests go to each tool's own usage service, the same one the tool uses to show you its limits. Two exceptions are opt-in. With the *Reset announced* or *Announced reset soon* alerts on, Tokai reads the public feed at [agentresets.com](https://agentresets.com/api/v1/resets.json) every 5 minutes; that request carries no sign-in and nothing about you. If you switch on ntfy or Telegram, alert texts also go to the server you chose.
 - **Its own files** are settings, the last figures and a history index, in Tokai's cache and config folders. Deleting them is safe; Tokai rebuilds them.
@@ -165,6 +188,8 @@ Where each sign-in and log is read on Linux, macOS and Windows: [docs/platforms.
 
 - **macOS asks to use a Keychain item** on the first read of Claude Code's sign-in. Choose **Always Allow**.
 - **A tool does not show up.** Open it once and sign in, then press **Refresh**, or check **Analytics → Sources** for the exact step.
+- **Analytics is slow the first time.** Tokai reads the last 30 days of transcripts once (a few seconds for gigabytes of logs), then only what was added since.
+- **Undo an Auto Fix.** Copy the `.tokai-backup` file back over the original.
 - **No tray icon on GNOME.** Install or enable the AppIndicator extension; Tokai switches to the tray without a restart.
 - **A keyboard shortcut** (`Ctrl+Shift+U`) toggles the panel where the desktop allows app shortcuts. On GNOME Wayland, add a custom shortcut in Settings that runs `tokai --toggle`.
 - **Start at login** is in the tray menu.
@@ -210,15 +235,17 @@ On Linux the app runs through XWayland by default (`GDK_BACKEND=x11,wayland`, un
 | `src-tauri/src/providers/` | One adapter per tool (limits), `history/` (token history, active sessions), `snapshot.rs` (the data the UI receives) |
 | `src-tauri/src/window.rs`, `tray.rs` | Panel placement, show and hide, pin, tray mode |
 | `src-tauri/src/alerts.rs` | Notification decisions (pure, tested) and sending |
-| `src/components/`, `src/features/` | The panel, Analytics, Sources and Settings (SolidJS) |
+| `src-tauri/src/checkup/` | Checkup judgements and Auto Fix repairs (the only code that writes another tool's file) |
+| `src-tauri/src/mcp.rs` | `tokai --mcp`: the read-only MCP server |
+| `src/components/`, `src/features/` | The panel, Analytics, Checkup, Sources and Settings (SolidJS) |
 | `src/mocks/` | Sample data for the browser preview |
-| `site/` | The download page and install scripts (GitHub Pages) |
+| `site/` | The download page, the guide (`site/docs/`) and install scripts (GitHub Pages) |
 
 ## Preview with sample data
 
 `npm run dev`, then open `http://localhost:5199`. The preview renders the whole UI with sample data, never real accounts. Query options:
 
-- `?view=analytics`, with `&section=live|models|limits` or `&tab=sources|settings`
+- `?view=analytics`, with `&section=live|models|limits` or `&tab=checkup|sources|settings`
 - `?mock=core|codex|error|none` for other setups (`core` is Claude Code, Codex and Cursor)
 - `?firstRun` replays a first launch, tool by tool
 
@@ -230,7 +257,7 @@ cargo test                       # offline: never touches your accounts
 TOKAI_LIVE_TESTS=1 cargo test    # also reads this machine's sign-ins and calls the providers
 ```
 
-Plus `npx tsc --noEmit -p .` and `npm run check:burn` for the frontend. CI runs formatting, `clippy -D warnings` and the tests on Linux, macOS and Windows.
+Plus `npm run check` for everything else: typecheck, Biome, Knip (dead code), jscpd (copy-paste), the architecture guard, the frontend unit checks and the build. CI runs it in its `quality` job, and formatting, `clippy -D warnings` and the tests on Linux, macOS and Windows.
 
 **Never paste real output into an issue, a pull request or a test fixture:** live runs and logs can contain account names, plan details, session titles and file paths. Use the sample data, or redact.
 
@@ -247,6 +274,7 @@ The [Release workflow](.github/workflows/release.yml) writes the version into `p
 
 ## Docs
 
+- [The guide](https://rsaz.github.io/tokai/docs/) (source in [`site/docs/`](site/docs/)): how to use every screen and how Tokai works
 - [docs/claude-accounts.md](docs/claude-accounts.md): Claude account types, plans, Extra Credits and API
 - [docs/codex-accounts.md](docs/codex-accounts.md): Codex plans, windows, credits and limit resets
 - [docs/platforms.md](docs/platforms.md): where every sign-in and log is read, per OS

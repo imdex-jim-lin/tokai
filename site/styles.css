@@ -308,6 +308,11 @@
   margin: var(--space-2xs) 0 0;
   color: var(--color-ink-2);
 }
+.points dd code {
+  font-family: var(--font-outlier);
+  font-size: 0.9em;
+  color: var(--color-ink);
+}
 
 /* ---------- Contribute ---------- */
 
