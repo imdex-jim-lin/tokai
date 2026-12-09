@@ -1,6 +1,7 @@
 mod alerts;
 mod checkup;
 mod commands;
+mod mcp;
 mod providers;
 mod push;
 mod tray;
@@ -115,6 +116,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `tokai --mcp`: serve the MCP tool on stdio instead of opening the panel.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        return mcp::serve();
+    }
     #[cfg(target_os = "linux")]
     linux_display_defaults();
 

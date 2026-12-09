@@ -1164,6 +1164,7 @@ mod tests {
             hour_tokens,
             context_tokens: 0,
             leaks: Default::default(),
+            agents: Default::default(),
         }
     }
 

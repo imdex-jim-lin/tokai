@@ -121,6 +121,19 @@ pub(crate) fn collect_usage_snapshot_with(on_partial: impl Fn(&UsageSnapshot)) -
     )
 }
 
+/// Only the tools in `sources`; the rest count as not set up. For `tokai --mcp`.
+pub(crate) fn collect_sources(sources: &[&str]) -> UsageSnapshot {
+    let skip: fn() -> Collected = || Err(ProviderError::Missing(String::new()));
+    let collects = PROVIDERS.map(|d| {
+        if sources.contains(&d.source) {
+            d.collect
+        } else {
+            skip
+        }
+    });
+    collect_all(collects, COLLECT_DEADLINE, |_| {})
+}
+
 /// The panel waits 60 s for a refresh; collection stops waiting before that.
 const COLLECT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(50);
 
@@ -281,21 +294,6 @@ fn unavailable_bundle(id: &str, name: &str, symbol: &str, err: &ProviderError) -
         confidence: Confidence::Unavailable,
         note: reason,
         updated_at: None,
-    }
-}
-
-fn worse_confidence(a: Confidence, b: Confidence) -> Confidence {
-    use Confidence::*;
-    let rank = |c: &Confidence| match c {
-        High => 0,
-        Medium => 1,
-        Low => 2,
-        Unavailable => 3,
-    };
-    if rank(&b) > rank(&a) {
-        b
-    } else {
-        a
     }
 }
 
