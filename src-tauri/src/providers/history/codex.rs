@@ -49,12 +49,36 @@ pub(super) struct FileState {
     pub(super) last: Option<Running>,
 }
 
+fn codex_home() -> Option<PathBuf> {
+    match std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => Some(crate::providers::paths::home().ok()?.join(".codex")),
+    }
+}
+
 pub(super) fn sessions_dir() -> Option<PathBuf> {
-    let home = match std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => crate::providers::paths::home().ok()?.join(".codex"),
-    };
-    Some(home.join("sessions")).filter(|dir| dir.is_dir())
+    Some(codex_home()?.join("sessions")).filter(|dir| dir.is_dir())
+}
+
+/// The name Codex gave a thread (or the user set), from `session_index.jsonl`.
+/// The file is append-only, so the last line for `id` wins; only its last MB is read.
+pub(super) fn thread_name(id: &str) -> Option<String> {
+    let path = codex_home()?.join("session_index.jsonl");
+    let (tail, start) = super::tail::read_tail(&path, 1 << 20).ok()?;
+    thread_name_in(&tail, start > 0, id)
+}
+
+fn thread_name_in(tail: &[u8], skip_first: bool, id: &str) -> Option<String> {
+    let needle = format!("\"{id}\"");
+    super::tail::lines(tail, skip_first)
+        .rev()
+        .filter(|raw| super::tail::has(raw, needle.as_bytes()))
+        .filter_map(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .filter(|line| line.get("id").and_then(Value::as_str) == Some(id))
+        .find_map(|line| {
+            let name = line.get("thread_name")?.as_str()?.trim();
+            (!name.is_empty()).then(|| super::sessions::short_title(name))
+        })
 }
 
 pub(super) fn read(since: i64, _now: i64) -> SourceRead {
@@ -257,5 +281,21 @@ mod tests {
             (second.input, second.cache_read, second.output),
             (100, 400, 30)
         );
+    }
+
+    #[test]
+    fn the_last_thread_name_for_the_id_wins() {
+        let index = concat!(
+            "{\"id\":\"a\",\"thread_name\":\"Old\"}\n",
+            "{\"id\":\"b\",\"thread_name\":\"Other\"}\n",
+            "{\"id\":\"a\",\"thread_name\":\"Fix login\"}\n",
+            "{\"id\":\"c\",\"thread_name\":\" \"}\n",
+        );
+        assert_eq!(
+            thread_name_in(index.as_bytes(), false, "a").as_deref(),
+            Some("Fix login")
+        );
+        assert_eq!(thread_name_in(index.as_bytes(), false, "c"), None);
+        assert_eq!(thread_name_in(index.as_bytes(), false, "zz"), None);
     }
 }

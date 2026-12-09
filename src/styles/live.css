@@ -332,9 +332,46 @@
   padding: 1px 6px;
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--tokai-warn) 45%, transparent);
+  background: transparent;
   color: var(--tokai-warn);
+  font: inherit;
   font-weight: 600;
-  cursor: help;
+  cursor: copy;
+}
+
+.agents__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agents__rename {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--tokai-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.agents__rename:focus-visible,
+.agents__row:hover .agents__rename {
+  opacity: 1;
+}
+
+.agents__name-input {
+  min-width: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--tokai-border);
+  border-radius: 6px;
+  background: var(--tokai-surface);
+  color: var(--tokai-fg);
+  font: inherit;
+  font-weight: 600;
 }
 
 .agents .num--warn {

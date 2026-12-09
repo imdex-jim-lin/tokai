@@ -20,9 +20,15 @@ export const CONTEXT_TARGET: Partial<Record<ActiveSession["source"], number>> = 
 
 /** A session older than this is carrying many unrelated tasks. */
 export const LONG_LIVED_HOURS = 12;
+/** File and log reads the session ran itself instead of sending to a cheap reader. */
+export const CALLER_READS = 100;
+/** Teammate, task and cross-session messages: each one is a full-context turn. */
+export const WAKEUPS = 50;
+/** Turns per human prompt that mark an autonomous loop with no stop condition. */
+export const TURNS_PER_PROMPT = 200;
 
 export type SessionFlag = {
-  kind: "context" | "long-lived";
+  kind: "context" | "long-lived" | "reads" | "wakeups" | "loop";
   /** Short chip text. */
   label: string;
   /** Why it costs tokens and what to do, for the tooltip. */
@@ -46,6 +52,27 @@ export function sessionFlags(s: ActiveSession, nowSecs: number): SessionFlag[] {
       kind: "long-lived",
       label: "Long-lived",
       hint: `Running for ${Math.round(hours)}h, over ${LONG_LIVED_HOURS}h. Start one fresh session per task.`,
+    });
+  }
+  if (s.reads >= CALLER_READS) {
+    flags.push({
+      kind: "reads",
+      label: "Caller reads",
+      hint: `${s.reads} file and log reads in the session itself. Send multi-range reads and log parsing to a cheap read-only subagent.`,
+    });
+  }
+  if (s.wakeups >= WAKEUPS) {
+    flags.push({
+      kind: "wakeups",
+      label: "Wakeups",
+      hint: `${s.wakeups} teammate, task or cross-session messages, each a full-context turn. Ask for one report at the end.`,
+    });
+  }
+  if (s.turns / Math.max(s.prompts, 1) >= TURNS_PER_PROMPT) {
+    flags.push({
+      kind: "loop",
+      label: "Loop",
+      hint: `${s.turns} turns for ${s.prompts} human prompts. Give the loop a stop condition and a turn or time budget.`,
     });
   }
   return flags;

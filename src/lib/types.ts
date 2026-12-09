@@ -61,6 +61,11 @@ export type ActiveSession = {
   hourTokens: number;
   /** Input and cache tokens of the last turn: how full the context is. */
   contextTokens: number;
+  /** Leak counts over the recent part of the transcript (OpenCode and Antigravity report 0). */
+  reads: number;
+  wakeups: number;
+  turns: number;
+  prompts: number;
 };
 
 export type HistorySource = {
@@ -196,5 +201,33 @@ export type ThemeTokens = {
 };
 
 export type AppView = "panel" | "analytics";
-export type AnalyticsTab = "analytics" | "sources" | "settings";
+export type AnalyticsTab = "analytics" | "checkup" | "sources" | "settings";
 export type AnalyticsSection = "usage" | "live" | "models" | "limits";
+
+/** One setting judged against its target (Rust `checkup::Check`). */
+export type ConfigCheck = {
+  id: string;
+  tool: "claude" | "codex";
+  name: string;
+  value: string;
+  target: string;
+  ok: boolean;
+  /** What was found and where, and what to set. */
+  detail: string;
+  /** The Auto Fix repair that sets it, if any. */
+  repair: string | null;
+};
+
+/** A repair Auto Fix can apply now. */
+export type ConfigRepair = { id: string; tool: "claude" | "codex"; label: string; detail: string };
+
+export type Checkup = {
+  checks: ConfigCheck[];
+  /** Repairs that would change a file now. */
+  repairs: ConfigRepair[];
+  /** A settings file that could not be read. */
+  errors: string[];
+};
+
+/** What Auto Fix wrote. */
+export type RepairResult = { backups: string[]; updated: string[] };

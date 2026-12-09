@@ -1,0 +1,217 @@
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { ModelMark } from "../../components/icons";
+import { createCopy, sessionFixPrompt } from "../../lib/fixPrompts";
+import { compact, modelName } from "../../lib/history";
+import { type SessionFlag, sessionFlags } from "../../lib/sessionFlags";
+import { displayTitle, loadNames, rename, sessionKey, storeNames } from "../../lib/sessionNames";
+import { burnShares, getActiveSessions, idleText, sessionsFor, TOOL_NAMES } from "../../lib/sessions";
+import type { ActiveSession, SourceId } from "../../lib/types";
+
+const SESSIONS_REFRESH_MS = 30_000;
+
+/** A source's line and swatch color. New sources set `--series-<id>` beside the others. */
+const seriesColor = (source: string) => `var(--series-${source}, var(--tokai-accent))`;
+
+/**
+ * Sessions with activity in the last half hour. A flag chip copies a fix
+ * prompt; Rename keeps a local name that wins over the tool's own.
+ */
+export default function ActiveAgents(props: { source: SourceId; now: number }) {
+  const [read, setSessions] = createSignal<ActiveSession[] | null>(null);
+  const sessions = () => {
+    const all = read();
+    return all && sessionsFor(all, props.source);
+  };
+  const [error, setError] = createSignal<string | null>(null);
+  let loading = false;
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    try {
+      setSessions(await getActiveSessions());
+      setError(null);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), SESSIONS_REFRESH_MS);
+    onCleanup(() => window.clearInterval(timer));
+  });
+
+  const shares = createMemo(() => burnShares(sessions() ?? []));
+  const flags = (s: ActiveSession) => sessionFlags(s, props.now / 1000);
+  const has = (s: ActiveSession, kind: SessionFlag["kind"]) => flags(s).some((f) => f.kind === kind);
+  const sourceName = (source: ActiveSession["source"]) => TOOL_NAMES[source] ?? source;
+
+  const [names, setNames] = createSignal(loadNames());
+  const [editing, setEditing] = createSignal<string | null>(null);
+  const { copied, copy } = createCopy();
+  const title = (s: ActiveSession) => displayTitle(s, names());
+  function saveName(s: ActiveSession, name: string) {
+    const next = rename(names(), sessionKey(s), name);
+    setNames(next);
+    storeNames(next);
+    setEditing(null);
+  }
+
+  return (
+    <>
+      <div class="live__head">
+        <div>
+          <h2 class="card__title">Active agents</h2>
+          <p class="live__sub">
+            Sessions with activity in the last 30 minutes · burn share is each one's part of the last hour's tokens
+          </p>
+        </div>
+      </div>
+      <Show when={error()}>
+        <p class="limits__note">Could not read sessions. {error()}</p>
+      </Show>
+      <Show
+        when={sessions()?.length}
+        fallback={
+          <p class="chart-empty">{sessions() ? "No session active in the last 30 minutes." : "Reading sessions…"}</p>
+        }
+      >
+        <div class="agents" role="table" aria-label="Active agents">
+          <div class="agents__row agents__row--head" role="row">
+            <span role="columnheader">Session</span>
+            <span role="columnheader">Model</span>
+            <span role="columnheader">Burn share</span>
+            <span class="num" role="columnheader">
+              Context
+            </span>
+            <span class="num" role="columnheader">
+              Age
+            </span>
+            <span class="num" role="columnheader">
+              Idle
+            </span>
+          </div>
+          <For each={sessions()}>
+            {(s, i) => (
+              <div class="agents__row" role="row">
+                <span class="agents__session" role="cell">
+                  <SessionName
+                    title={title(s)}
+                    editing={editing() === sessionKey(s)}
+                    onEdit={() => setEditing(sessionKey(s))}
+                    onSave={(name) => saveName(s, name)}
+                    onCancel={() => setEditing(null)}
+                  />
+                  <span class="agents__sub">
+                    <span class="agents__badge">
+                      <ModelMark source={s.source} />
+                      {sourceName(s.source)}
+                    </span>
+                    <For each={flags(s)}>
+                      {(f) => (
+                        <button
+                          class="agents__flag"
+                          type="button"
+                          title={`${f.hint} Click to copy a fix prompt.`}
+                          onClick={() => void copy(`${sessionKey(s)}:${f.kind}`, sessionFixPrompt(s, f, title(s)))}
+                        >
+                          {copied(`${sessionKey(s)}:${f.kind}`) ? "Copied" : f.label}
+                        </button>
+                      )}
+                    </For>
+                    <Show when={s.project}>
+                      <span>{s.project}</span>
+                    </Show>
+                  </span>
+                </span>
+                <span class="agents__model" role="cell" title={s.model}>
+                  {s.model ? modelName(s.model) : "–"}
+                </span>
+                <span class="agents__share" role="cell">
+                  <span class="agents__share-pct">{Math.round(shares()[i()] * 100)}%</span>
+                  <span class="meter meter--share">
+                    <span
+                      class="meter__fill"
+                      style={{ width: `${shares()[i()] * 100}%`, background: seriesColor(s.source) }}
+                    />
+                  </span>
+                </span>
+                <span
+                  class="num"
+                  classList={{ "num--warn": has(s, "context") }}
+                  role="cell"
+                  title="Input and cache tokens of the last turn"
+                >
+                  {compact(s.contextTokens)}
+                </span>
+                <span class="num" classList={{ "num--warn": has(s, "long-lived") }} role="cell">
+                  {idleText(props.now / 1000 - s.startedAt)}
+                </span>
+                <span class="num" role="cell">
+                  {idleText(props.now / 1000 - s.lastAt)}
+                </span>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+    </>
+  );
+}
+
+/** The session's name, or a field to rename it (Enter saves, Escape cancels, empty restores the tool's name). */
+function SessionName(props: {
+  title: string;
+  editing: boolean;
+  onEdit: () => void;
+  onSave: (name: string) => void;
+  onCancel: () => void;
+}) {
+  // Escape unmounts the field, and a browser may still send it a blur: that must not save.
+  let done = false;
+  const finish = (save: boolean, value: string) => {
+    if (done) return;
+    done = true;
+    if (save) props.onSave(value);
+    else props.onCancel();
+  };
+  return (
+    <Show
+      when={props.editing}
+      fallback={
+        <span class="agents__name">
+          <span class="agents__title" title={props.title}>
+            {props.title}
+          </span>
+          <button
+            class="agents__rename"
+            type="button"
+            title="Rename this session in Tokai"
+            aria-label={`Rename ${props.title}`}
+            onClick={() => props.onEdit()}
+          >
+            Rename
+          </button>
+        </span>
+      }
+    >
+      <input
+        class="agents__name-input"
+        value={props.title}
+        aria-label="Session name (empty restores the tool's name)"
+        ref={(el) => {
+          done = false;
+          queueMicrotask(() => el.select());
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") finish(true, e.currentTarget.value);
+          if (e.key === "Escape") finish(false, "");
+        }}
+        onBlur={(e) => finish(true, e.currentTarget.value)}
+      />
+    </Show>
+  );
+}

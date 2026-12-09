@@ -1163,6 +1163,7 @@ mod tests {
             last_at: NOW,
             hour_tokens,
             context_tokens: 0,
+            leaks: Default::default(),
         }
     }
 

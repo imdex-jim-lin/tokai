@@ -173,6 +173,7 @@ fn active_in(
             last_at,
             hour_tokens,
             context_tokens,
+            leaks: Default::default(),
         });
     }
     sessions.sort_by_key(|s| std::cmp::Reverse(s.last_at));

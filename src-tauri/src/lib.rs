@@ -1,4 +1,5 @@
 mod alerts;
+mod checkup;
 mod commands;
 mod providers;
 mod push;
@@ -153,6 +154,8 @@ pub fn run() {
             commands::get_usage_snapshot,
             commands::get_usage_history,
             commands::get_active_sessions,
+            commands::get_checkup,
+            commands::apply_repairs,
             commands::set_window_opacity,
             commands::get_alert_settings,
             commands::set_alert_settings,

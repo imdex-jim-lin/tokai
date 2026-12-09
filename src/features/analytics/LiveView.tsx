@@ -1,14 +1,11 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { ModelMark } from "../../components/icons";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { burnNow, projectWeekly, spanText, type Weekly, weeklyCurve, weeklyOf } from "../../lib/burn";
-import { compact, modelName } from "../../lib/history";
-import { type SessionFlag, sessionFlags } from "../../lib/sessionFlags";
-import { burnShares, getActiveSessions, idleText, sessionsFor, TOOL_NAMES } from "../../lib/sessions";
-import type { ActiveSession, HourBucket, ProviderUsage, SourceId } from "../../lib/types";
+import { compact } from "../../lib/history";
+import type { HourBucket, ProviderUsage, SourceId } from "../../lib/types";
+import ActiveAgents from "./ActiveAgents";
 import "../../styles/live.css";
 
 const HOUR = 3600;
-const SESSIONS_REFRESH_MS = 30_000;
 
 /** "Sun 11:54" in the user's locale, 24-hour clock. */
 function when(unixSecs: number): string {
@@ -326,134 +323,6 @@ function WeeklyQuota(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: nu
             <i class="quota__key quota__key--projection" /> projection at the last 24 h
           </span>
         </p>
-      </Show>
-    </>
-  );
-}
-
-// --- Active agents --------------------------------------------------------
-
-function ActiveAgents(props: { source: SourceId; now: number }) {
-  const [read, setSessions] = createSignal<ActiveSession[] | null>(null);
-  const sessions = () => {
-    const all = read();
-    return all && sessionsFor(all, props.source);
-  };
-  const [error, setError] = createSignal<string | null>(null);
-  let loading = false;
-
-  async function load() {
-    if (loading) return;
-    loading = true;
-    try {
-      setSessions(await getActiveSessions());
-      setError(null);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      loading = false;
-    }
-  }
-
-  onMount(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), SESSIONS_REFRESH_MS);
-    onCleanup(() => window.clearInterval(timer));
-  });
-
-  const shares = createMemo(() => burnShares(sessions() ?? []));
-  const flags = (s: ActiveSession) => sessionFlags(s, props.now / 1000);
-  const has = (s: ActiveSession, kind: SessionFlag["kind"]) => flags(s).some((f) => f.kind === kind);
-  const sourceName = (source: ActiveSession["source"]) => TOOL_NAMES[source] ?? source;
-
-  return (
-    <>
-      <div class="live__head">
-        <div>
-          <h2 class="card__title">Active agents</h2>
-          <p class="live__sub">
-            Sessions with activity in the last 30 minutes · burn share is each one's part of the last hour's tokens
-          </p>
-        </div>
-      </div>
-      <Show when={error()}>
-        <p class="limits__note">Could not read sessions. {error()}</p>
-      </Show>
-      <Show
-        when={sessions()?.length}
-        fallback={
-          <p class="chart-empty">{sessions() ? "No session active in the last 30 minutes." : "Reading sessions…"}</p>
-        }
-      >
-        <div class="agents" role="table" aria-label="Active agents">
-          <div class="agents__row agents__row--head" role="row">
-            <span role="columnheader">Session</span>
-            <span role="columnheader">Model</span>
-            <span role="columnheader">Burn share</span>
-            <span class="num" role="columnheader">
-              Context
-            </span>
-            <span class="num" role="columnheader">
-              Age
-            </span>
-            <span class="num" role="columnheader">
-              Idle
-            </span>
-          </div>
-          <For each={sessions()}>
-            {(s, i) => (
-              <div class="agents__row" role="row">
-                <span class="agents__session" role="cell">
-                  <span class="agents__title" title={s.title}>
-                    {s.title}
-                  </span>
-                  <span class="agents__sub">
-                    <span class="agents__badge">
-                      <ModelMark source={s.source} />
-                      {sourceName(s.source)}
-                    </span>
-                    <For each={flags(s)}>
-                      {(f) => (
-                        <span class="agents__flag" title={f.hint}>
-                          {f.label}
-                        </span>
-                      )}
-                    </For>
-                    <Show when={s.project}>
-                      <span>{s.project}</span>
-                    </Show>
-                  </span>
-                </span>
-                <span class="agents__model" role="cell" title={s.model}>
-                  {s.model ? modelName(s.model) : "–"}
-                </span>
-                <span class="agents__share" role="cell">
-                  <span class="agents__share-pct">{Math.round(shares()[i()] * 100)}%</span>
-                  <span class="meter meter--share">
-                    <span
-                      class="meter__fill"
-                      style={{ width: `${shares()[i()] * 100}%`, background: seriesColor(s.source) }}
-                    />
-                  </span>
-                </span>
-                <span
-                  class="num"
-                  classList={{ "num--warn": has(s, "context") }}
-                  role="cell"
-                  title="Input and cache tokens of the last turn"
-                >
-                  {compact(s.contextTokens)}
-                </span>
-                <span class="num" classList={{ "num--warn": has(s, "long-lived") }} role="cell">
-                  {idleText(props.now / 1000 - s.startedAt)}
-                </span>
-                <span class="num" role="cell">
-                  {idleText(props.now / 1000 - s.lastAt)}
-                </span>
-              </div>
-            )}
-          </For>
-        </div>
       </Show>
     </>
   );

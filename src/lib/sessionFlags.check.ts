@@ -20,6 +20,10 @@ const session = (over: Partial<ActiveSession>): ActiveSession => ({
   lastAt: now,
   hourTokens: 1000,
   contextTokens: 100_000,
+  reads: 0,
+  wakeups: 0,
+  turns: 10,
+  prompts: 1,
   ...over,
 });
 const kinds = (s: ActiveSession) =>
@@ -54,5 +58,15 @@ check(
   sessionFlags(session({ startedAt: now - 16 * 3600 + 30 }), now)[0].hint.includes("16h"),
   "age rounds like the Age column",
 );
+
+// Leaks: Token Furnace's thresholds, each at its exact edge.
+check(kinds(session({ reads: 99 })) === "", "99 caller reads is fine");
+check(kinds(session({ reads: 100 })) === "reads", "100 caller reads is flagged");
+check(kinds(session({ wakeups: 49 })) === "", "49 wakeups is fine");
+check(kinds(session({ wakeups: 50 })) === "wakeups", "50 wakeups is flagged");
+check(kinds(session({ turns: 399, prompts: 2 })) === "", "199.5 turns per prompt is fine");
+check(kinds(session({ turns: 400, prompts: 2 })) === "loop", "200 turns per prompt is a loop");
+check(kinds(session({ turns: 200, prompts: 0 })) === "loop", "no human prompt counts as one");
+check(kinds(session({ turns: 0, prompts: 0 })) === "", "a database source with no counts is never flagged");
 
 console.log("session flag checks passed");
