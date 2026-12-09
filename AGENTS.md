@@ -27,7 +27,8 @@ src-tauri/src/providers/
   meter.rs             # shared bundle for plans that report only percent meters
   reset_feed.rs        # public agentresets.com feed (no sign-in), read only while its opt-in alerts are on
   history/             # measured token history for Analytics (get_usage_history)
-    claude.rs          #   Claude Code transcripts, deduped by message id + request id
+    claude.rs          #   Claude Code transcripts, deduped by message id + request id; files read on up to 8 threads, counted in file order
+    claude_line.rs     #   one typed parse per transcript line (tokens, project, leak counts); tool inputs other than a shell command are skipped, never built
     codex.rs           #   Codex session logs, deltas of running totals
     cursor.rs          #   Cursor dashboard usage events
     sessions.rs        #   get_active_sessions: one row per source in SOURCES; Claude/Codex bounded head/tail reads of recent transcripts, OpenCode/agy read-only SQLite queries limited to the last 30 minutes (their readers sit in opencode.rs and agy.rs)
