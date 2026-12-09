@@ -283,7 +283,7 @@
               <table>
                 <thead><tr><th>Tool</th><th>Check</th><th>Setting</th><th>Target</th></tr></thead>
                 <tbody>
-                  <tr><td>Claude Code</td><td>Auto-compact window</td><td><code>autoCompactWindow</code> (or <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code>)</td><td>400k</td></tr>
+                  <tr><td>Claude Code</td><td>Auto-compact window</td><td><code>autoCompactWindow</code> (or <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code>)</td><td>at most 400k</td></tr>
                   <tr><td>Claude Code</td><td>Concurrent subagents</td><td><code>CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS</code></td><td>at most 3</td></tr>
                   <tr><td>Claude Code</td><td>Subagent nesting depth</td><td><code>CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH</code></td><td>at most 1</td></tr>
                   <tr><td>Claude Code</td><td>Parallel tool calls</td><td><code>CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY</code></td><td>at most 4</td></tr>
@@ -292,7 +292,7 @@
                   <tr><td>Codex</td><td>Concurrent subagents</td><td><code>agents.max_concurrent_threads_per_session</code></td><td>at most 3</td></tr>
                   <tr><td>Codex</td><td>Agent nesting depth</td><td><code>agents.max_depth</code></td><td>at most 1</td></tr>
                   <tr><td>Codex</td><td>Worker reasoning</td><td><code>agents.default_subagent_reasoning_effort</code></td><td>low or medium</td></tr>
-                  <tr><td>Codex</td><td>Auto-compact limit</td><td><code>model_auto_compact_token_limit</code></td><td>300k</td></tr>
+                  <tr><td>Codex</td><td>Auto-compact limit</td><td><code>model_auto_compact_token_limit</code></td><td>at most 300k</td></tr>
                 </tbody>
               </table>
             </div>
@@ -301,7 +301,9 @@
               <li><strong>Subagent caps</strong> stop one prompt from fanning out into many parallel, nested workers, each with its own context.</li>
               <li>A <strong>pinned worker model</strong> and <strong>low or medium reasoning</strong> keep workers on cheaper settings than the main session.</li>
               <li>Claude Code loads only the first 200 lines of a <strong><code>MEMORY.md</code></strong>; the rest is invisible to it.</li>
-              <li>The Claude Code values can also be set in <code>settings.json</code>'s <code>env</code> block. A file Tokai cannot parse is named, and that tool's checks are skipped.</li>
+              <li>For Claude Code, Tokai looks in <code>settings.json</code>'s <code>env</code> block first, then at <code>autoCompactWindow</code>, and only then at the <code>CLAUDE_CODE_*</code> variables Tokai itself was started with (which may not be your shell's).</li>
+              <li>A context limit below the target passes: compacting earlier only saves more.</li>
+              <li>A file Tokai cannot parse is named, and that tool's checks are skipped.</li>
             </ul>
           </section>
 
@@ -333,12 +335,12 @@
               <table>
                 <thead><tr><th>Repair</th><th>What it writes</th></tr></thead>
                 <tbody>
-                  <tr><td>Claude Code: context limit 400k</td><td><code>"autoCompactWindow": 400000</code>, and <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> in <code>env</code> if it is already there</td></tr>
+                  <tr><td>Claude Code: context limit 400k</td><td><code>"autoCompactWindow": 400000</code>, and <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> in <code>env</code> if it is already there; only when the limit is unset or above 400k</td></tr>
                   <tr><td>Claude Code: concurrent subagents</td><td><code>env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = "3"</code></td></tr>
                   <tr><td>Claude Code: parallel tool calls</td><td><code>env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY = "4"</code></td></tr>
                   <tr><td>Claude Code: worker model</td><td><code>env.CLAUDE_CODE_SUBAGENT_MODEL = "sonnet"</code>, only if none is set</td></tr>
                   <tr><td>Claude Code: subagent nesting depth</td><td><code>env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH = "1"</code></td></tr>
-                  <tr><td>Codex: context limit 300k</td><td><code>model_auto_compact_token_limit = 300000</code></td></tr>
+                  <tr><td>Codex: context limit 300k</td><td><code>model_auto_compact_token_limit = 300000</code>, only when it is unset or above 300k</td></tr>
                   <tr><td>Codex: concurrent subagents</td><td><code>[agents] max_concurrent_threads_per_session = 3</code></td></tr>
                   <tr><td>Codex: worker reasoning</td><td><code>[agents] default_subagent_reasoning_effort = "medium"</code>, unless it is already lower</td></tr>
                   <tr><td>Codex: agent nesting depth</td><td><code>[agents] max_depth = 1</code></td></tr>
@@ -347,7 +349,8 @@
             </div>
             <ul>
               <li><strong>Backups first.</strong> Every file that will change is copied beside itself as <code>settings.json.tokai-backup</code> or <code>config.toml.tokai-backup</code> (<code>.1</code>, <code>.2</code>, … when that name is taken) before any file is written. The result screen lists each backup and each updated file.</li>
-              <li><strong>Lower stays lower.</strong> An existing limit below the cap, a pinned model, and a lower reasoning effort are kept.</li>
+              <li><strong>Lower stays lower.</strong> A lower context limit, an existing cap below the target, a pinned model and a lower reasoning effort are kept.</li>
+              <li><strong>All or nothing.</strong> If one file cannot be written, the files already written are put back as they were, and the message says so.</li>
               <li><strong>Your formatting stays.</strong> JSON keeps its key order; TOML keeps its comments and layout.</li>
               <li><strong>Restart</strong> your Claude Code and Codex sessions so they load the change.</li>
               <li><strong>Nesting depth:</strong> some versions of the tools reject a depth setting or stop starting subagents. Check after an upgrade, and untick it if you rely on nested agents.</li>
@@ -521,7 +524,7 @@ args = ["--mcp"]</pre>
             <div><dt>No tray icon on GNOME</dt><dd>Install or enable the AppIndicator extension; Tokai switches to the tray without a restart.</dd></div>
             <div><dt>The shortcut does nothing</dt><dd>On Wayland, bind <code>tokai --toggle</code> to a key in your desktop's keyboard settings.</dd></div>
             <div><dt>Analytics is slow to open</dt><dd>Only the first time, or after an update: Tokai reads the last 30 days of logs once.</dd></div>
-            <div><dt>A Checkup setting still fails after Auto Fix</dt><dd>Restart the tool's sessions, then Check again. A <code>CLAUDE_CODE_*</code> variable set in your shell overrides <code>settings.json</code>.</dd></div>
+            <div><dt>A Checkup setting still fails after Auto Fix</dt><dd>Restart the tool's sessions, then Check again. If the same <code>CLAUDE_CODE_*</code> variable is also exported in your shell profile, make it match <code>settings.json</code> or remove it.</dd></div>
             <div><dt>Undo Auto Fix</dt><dd>Copy <code>settings.json.tokai-backup</code> or <code>config.toml.tokai-backup</code> back over the file.</dd></div>
             <div><dt>Numbers look wrong</dt><dd><a href="https://github.com/rsaz/tokai/issues">Open an issue</a> with what the tool's own dashboard shows next to Tokai. Remove account names and emails first.</dd></div>
           </dl>

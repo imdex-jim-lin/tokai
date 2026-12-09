@@ -47,7 +47,22 @@ fn check(rule: &Rule, value: String, target: String, ok: bool, detail: String) -
         ok,
         detail,
         repair: Some(rule.id),
+        file: String::new(),
     }
+}
+
+/// A context limit passes at or below its target: compacting earlier only saves more.
+pub(super) fn within_context(n: Option<i64>, target: i64) -> bool {
+    n.is_some_and(|n| n > 0 && n <= target)
+}
+
+/// Every check of one tool names the settings file it read.
+fn with_file(mut checks: Vec<Check>, path: &std::path::Path) -> Vec<Check> {
+    let shown = super::shown_path(path);
+    for c in &mut checks {
+        c.file.clone_from(&shown);
+    }
+    checks
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -116,41 +131,23 @@ pub(super) fn claude_checks(inputs: &Inputs, errors: &mut Vec<String>) -> Vec<Ch
         key,
     };
 
-    // The process variable wins over everything, then the saved one, then the setting.
-    let window = inputs
-        .env
-        .get("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
-        .map(|v| (v.clone(), "environment"))
-        .or_else(|| {
-            claude_env(
-                &settings,
-                &HashMap::new(),
-                "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
-            )
-        })
-        .map(|(v, from)| (tokens(&v), from))
-        .or_else(|| {
-            settings
-                .get("autoCompactWindow")
-                .and_then(Value::as_i64)
-                .map(|n| (Some(n), "settings.json"))
-        });
-    let ok = window.is_some_and(|(n, _)| n == Some(CLAUDE_CONTEXT));
+    let window = compact_window(&settings, &inputs.env);
+    let ok = window.is_some_and(|(n, _, _)| within_context(n, CLAUDE_CONTEXT));
     let detail = match window {
         None => format!("autoCompactWindow is unset: compaction waits for the model window (about 1M on 1M models). Set \"autoCompactWindow\": {CLAUDE_CONTEXT}."),
-        Some((n, from)) => format!(
-            "autoCompactWindow is {} (from {from}): {}",
+        Some((n, key, from)) => format!(
+            "{key} is {} (from {from}): {}",
             n.map_or("unreadable".into(), k),
-            if ok { "ok.".into() } else { format!("use {}.", k(CLAUDE_CONTEXT)) }
+            if ok { "ok.".into() } else { format!("use at most {}.", k(CLAUDE_CONTEXT)) }
         ),
     };
-    let value = window.map_or("unset (model max)".into(), |(n, _)| {
+    let value = window.map_or("unset (model max)".into(), |(n, _, _)| {
         n.map_or("unreadable".into(), k)
     });
     let mut checks = vec![check(
         &rule("claude-context", "Auto-compact window", "autoCompactWindow"),
         value,
-        k(CLAUDE_CONTEXT),
+        format!("at most {}", k(CLAUDE_CONTEXT)),
         ok,
         detail,
     )];
@@ -187,8 +184,30 @@ pub(super) fn claude_checks(inputs: &Inputs, errors: &mut Vec<String>) -> Vec<Ch
             None => "CLAUDE_CODE_SUBAGENT_MODEL is unset: subagents inherit the main model. Pin a cheap worker (sonnet).".into(),
         },
     ));
+    let mut checks = with_file(checks, &file.path);
     checks.extend(memory_checks(&inputs.memory));
     checks
+}
+
+/// The compaction window Claude Code uses, in the same order as every other
+/// Claude check: `settings.json` `env`, then `autoCompactWindow`, then this
+/// process's environment (which may differ from the shell's).
+/// Returns (tokens, the key it came from, where).
+fn compact_window(
+    settings: &Value,
+    env: &HashMap<String, String>,
+) -> Option<(Option<i64>, &'static str, &'static str)> {
+    const KEY: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+    let saved = claude_env(settings, &HashMap::new(), KEY).map(|(v, from)| (tokens(&v), KEY, from));
+    let setting = || {
+        settings.get("autoCompactWindow").map(|v| {
+            let n = v.as_i64().or_else(|| text(v).and_then(|t| tokens(&t)));
+            (n, "autoCompactWindow", "settings.json")
+        })
+    };
+    saved
+        .or_else(setting)
+        .or_else(|| env.get(KEY).map(|v| (tokens(v), KEY, "environment")))
 }
 
 pub(super) fn memory_checks(memory: &[(String, usize)]) -> Vec<Check> {
@@ -208,6 +227,7 @@ pub(super) fn memory_checks(memory: &[(String, usize)]) -> Vec<Check> {
             ok: false,
             detail: format!("{path} has {n} lines: lines after {MEMORY_INDEX_LINES} are not loaded, so those memories are invisible. Shorten it and move detail into topic files."),
             repair: None,
+            file: super::shown_path(std::path::Path::new(path)),
         })
         .collect();
     if rows.is_empty() && !memory.is_empty() {
@@ -221,6 +241,7 @@ pub(super) fn memory_checks(memory: &[(String, usize)]) -> Vec<Check> {
             ok: true,
             detail: format!("Every MEMORY.md is within {MEMORY_INDEX_LINES} lines: ok."),
             repair: None,
+            file: String::new(),
         });
     }
     rows
@@ -293,7 +314,7 @@ pub(super) fn codex_checks(inputs: &Inputs, errors: &mut Vec<String>) -> Vec<Che
     let compact = doc
         .get("model_auto_compact_token_limit")
         .and_then(toml_edit::Item::as_integer);
-    let ok = compact == Some(CODEX_CONTEXT);
+    let ok = within_context(compact, CODEX_CONTEXT);
     let shown = compact.map_or("unset".into(), k);
     checks.push(check(
         &rule(
@@ -302,16 +323,16 @@ pub(super) fn codex_checks(inputs: &Inputs, errors: &mut Vec<String>) -> Vec<Che
             "model_auto_compact_token_limit",
         ),
         shown.clone(),
-        k(CODEX_CONTEXT),
+        format!("at most {}", k(CODEX_CONTEXT)),
         ok,
         format!(
             "model_auto_compact_token_limit is {shown}: {}",
             if ok {
                 "ok.".into()
             } else {
-                format!("set {CODEX_CONTEXT}.")
+                format!("set at most {CODEX_CONTEXT}.")
             }
         ),
     ));
-    checks
+    with_file(checks, &file.path)
 }

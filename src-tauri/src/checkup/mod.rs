@@ -48,6 +48,8 @@ pub(crate) struct Check {
     pub detail: String,
     /// The Auto Fix repair that sets this, if any.
     pub repair: Option<&'static str>,
+    /// The file this check read, with the home folder shown as `~`, for fix prompts.
+    pub file: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,9 +92,20 @@ pub(crate) fn collect() -> Checkup {
 }
 
 /// Applies the selected repairs (backups first) and returns what changed.
+/// Either every file changes or none does; the error says which it was.
 pub(crate) fn fix(ids: &[String]) -> Result<Applied, String> {
     let inputs = read_inputs();
-    repair::apply(repair::plan(&inputs, ids)?)
+    let changes = repair::plan(&inputs, ids).map_err(|e| format!("{e}. Nothing was changed."))?;
+    repair::apply(&changes)
+}
+
+/// A path with the home folder shown as `~`.
+fn shown_path(path: &std::path::Path) -> String {
+    let home = crate::providers::paths::home().ok();
+    match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) => std::path::Path::new("~").join(rest).display().to_string(),
+        None => path.display().to_string(),
+    }
 }
 
 // --- Reading ---------------------------------------------------------------

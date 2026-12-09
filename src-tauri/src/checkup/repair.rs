@@ -132,13 +132,23 @@ fn claude(text: Option<&str>, on: &dyn Fn(&str) -> bool) -> Result<Option<String
     };
     let original = root.clone();
     let had_env = root.contains_key("env");
+    // The window Claude Code uses: the saved variable, else the setting. A lower one stays.
+    let window = root
+        .get("env")
+        .and_then(|e| e.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW"))
+        .or_else(|| root.get("autoCompactWindow"))
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(super::judge::tokens))
+        });
+    let fix_context = on("claude-context") && !super::judge::within_context(window, CLAUDE_CONTEXT);
     let Value::Object(env) = root
         .entry("env")
         .or_insert_with(|| Value::Object(Map::new()))
     else {
         return Err("env is not an object".into());
     };
-    if on("claude-context") && env.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW") {
+    if fix_context && env.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW") {
         env.insert(
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(),
             CLAUDE_CONTEXT.to_string().into(),
@@ -174,7 +184,7 @@ fn claude(text: Option<&str>, on: &dyn Fn(&str) -> bool) -> Result<Option<String
     if !had_env && env.is_empty() {
         root.remove("env");
     }
-    if on("claude-context") {
+    if fix_context {
         root.insert("autoCompactWindow".into(), CLAUDE_CONTEXT.into());
     }
     if root == original {
@@ -206,7 +216,7 @@ fn codex(text: Option<&str>, on: &dyn Fn(&str) -> bool) -> Result<Option<String>
     let limit = doc
         .get("model_auto_compact_token_limit")
         .and_then(Item::as_integer);
-    if on("codex-context") && limit != Some(CODEX_CONTEXT) {
+    if on("codex-context") && !super::judge::within_context(limit, CODEX_CONTEXT) {
         set(
             doc.as_item_mut(),
             "model_auto_compact_token_limit",
@@ -267,30 +277,56 @@ fn backup_path(path: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(base))
 }
 
-/// Backs up every existing file first, then writes them all.
-pub(super) fn apply(changes: Vec<Change>) -> Result<Applied, String> {
+/// Backs up every existing file first, then writes them all. Either every
+/// file changes or none does: a write that fails puts back the files already
+/// written, and the error says whether that worked.
+pub(super) fn apply(changes: &[Change]) -> Result<Applied, String> {
     let mut applied = Applied {
         backups: Vec::new(),
         updated: Vec::new(),
     };
-    for change in &changes {
+    for change in changes {
         let Some(before) = &change.before else {
             continue;
         };
         let backup = backup_path(&change.path);
-        write_new(&backup, before).map_err(|e| format!("backup {}: {e}", backup.display()))?;
+        write_new(&backup, before)
+            .map_err(|e| format!("backup {}: {e}. Nothing was changed.", backup.display()))?;
         applied.backups.push(backup.display().to_string());
     }
-    for change in changes {
-        if let Some(dir) = change.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    for (n, change) in changes.iter().enumerate() {
+        if let Err(e) = write(change) {
+            let failed = format!("{}: {e}", change.path.display());
+            let stuck: Vec<String> = changes[..n].iter().filter_map(|c| undo(c).err()).collect();
+            return Err(if stuck.is_empty() {
+                format!("{failed}. Nothing was changed.")
+            } else {
+                format!(
+                    "{failed}. Could not put back {}: copy its .tokai-backup over it.",
+                    stuck.join(", ")
+                )
+            });
         }
-        // fs::write follows a symlinked dotfile instead of replacing the link.
-        std::fs::write(&change.path, &change.after)
-            .map_err(|e| format!("{}: {e}", change.path.display()))?;
         applied.updated.push(change.path.display().to_string());
     }
     Ok(applied)
+}
+
+fn write(change: &Change) -> std::io::Result<()> {
+    if let Some(dir) = change.path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    // fs::write follows a symlinked dotfile instead of replacing the link.
+    std::fs::write(&change.path, &change.after)
+}
+
+/// Put a written file back as it was (a file Auto Fix created is removed).
+fn undo(change: &Change) -> Result<(), String> {
+    match &change.before {
+        Some(before) => std::fs::write(&change.path, before),
+        None => std::fs::remove_file(&change.path),
+    }
+    .map_err(|_| change.path.display().to_string())
 }
 
 /// A new file only the user can read (settings can hold tokens in `env`).
