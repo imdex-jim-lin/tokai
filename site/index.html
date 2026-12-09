@@ -30,6 +30,7 @@
         </a>
         <nav class="nav__links" aria-label="Primary">
           <a href="#install">Install</a>
+          <a href="docs/">Guide</a>
           <a href="https://github.com/rsaz/tokai">GitHub</a>
           <a class="sponsor" href="https://github.com/sponsors/rsaz">
             <svg class="heart" width="14" height="14" aria-hidden="true"><use href="#heart"/></svg>
@@ -97,7 +98,7 @@
 
             <p class="install__note">
               Or grab an installer from the <a href="https://github.com/rsaz/tokai/releases/latest">releases page</a>.
-              Builds are unsigned for now, so the first launch may warn.
+              Builds are unsigned for now, so the first launch may warn. New to Tokai? The <a href="docs/">guide</a> walks through every screen.
             </p>
             <p class="visually-hidden" role="status" id="copy-status"></p>
           </div>
@@ -123,8 +124,8 @@
               <dd>Five tools side by side, model by model.</dd>
             </div>
             <div>
-              <dt>Read-only, nothing to set up</dt>
-              <dd>Uses each tool’s saved sign-in, never changes it.</dd>
+              <dt>Nothing to set up</dt>
+              <dd>Finds the tools you use and reads their saved sign-in, never changes it.</dd>
             </div>
           </dl>
         </div>
@@ -138,15 +139,15 @@
           <dl class="points">
             <div>
               <dt>Lives in your tray</dt>
-              <dd>Click away and it hides in the tray.</dd>
+              <dd>Click away and it hides in the tray. Only the tools you have get a tab.</dd>
             </div>
             <div>
               <dt>Alerts if you want them</dt>
-              <dd>Opt-in, as a limit nears its cap.</dd>
+              <dd>Opt-in, on your desktop or your phone, as a limit nears its cap.</dd>
             </div>
             <div>
-              <dt>Only your tools</dt>
-              <dd>Shows just the tools you have.</dd>
+              <dt>Ask it from an agent</dt>
+              <dd><code>tokai --mcp</code> tells Claude Code or Codex which limit resets you still hold.</dd>
             </div>
           </dl>
         </div>
@@ -159,7 +160,7 @@
             <p class="lead">When a limit runs out at today’s pace, and what spends it.</p>
           </div>
           <figure class="showcase__shot reveal" data-slot="live" data-kind="product" data-alt="The Analytics window, Live view">
-            <img src="img/live.png" width="1120" height="1300" alt="Live view: burn-rate gauge against the sustainable pace, a weekly quota chart with run-out projections, and active sessions" loading="lazy">
+            <img src="img/live.png" width="1120" height="1560" alt="Live view: burn-rate gauge against the sustainable pace, a weekly quota chart with run-out projections, active sessions with their subagents and warning flags, and the daily agent peaks" loading="lazy">
           </figure>
           <dl class="points">
             <div>
@@ -172,7 +173,33 @@
             </div>
             <div>
               <dt>Active agents</dt>
-              <dd>Sessions working now, their share of the burn, and a flag on any with a large context or a long run.</dd>
+              <dd>Sessions working now, their subagents, their share of the burn, and a flag on any that wastes tokens.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="showcase" aria-labelledby="checkup-title">
+        <div class="container">
+          <div class="showcase__head">
+            <h2 id="checkup-title">Find what wastes tokens</h2>
+            <p class="lead">Checkup reads your Claude Code and Codex settings and your recent sessions, and tells you what to change.</p>
+          </div>
+          <figure class="showcase__shot reveal" data-slot="checkup" data-kind="product" data-alt="The Checkup tab">
+            <img src="img/checkup.png" width="1120" height="1700" alt="Checkup: each Claude Code and Codex setting against its target, with a fix prompt to copy for every one that misses" loading="lazy">
+          </figure>
+          <dl class="points">
+            <div>
+              <dt>Settings against targets</dt>
+              <dd>Compaction, subagent caps, worker model and effort, memory size.</dd>
+            </div>
+            <div>
+              <dt>Auto Fix, with a backup</dt>
+              <dd>Tick the repairs you want. Each file is backed up before it changes.</dd>
+            </div>
+            <div>
+              <dt>Leaks over 30 days</dt>
+              <dd>Late compaction, self-reads, wakeups and loops, ranked by tokens.</dd>
             </div>
           </dl>
         </div>
@@ -186,6 +213,7 @@
           </div>
           <div class="hero__actions">
             <a class="button" href="https://github.com/rsaz/tokai/blob/main/CONTRIBUTING.md">Contribute</a>
+            <a class="text-link" href="docs/">Read the guide</a>
             <a class="text-link sponsor" href="https://github.com/sponsors/rsaz">
               <svg class="heart" width="16" height="16" aria-hidden="true"><use href="#heart"/></svg>
               Sponsor Tokai
@@ -199,13 +227,14 @@
       <div class="container footer__row">
         <a class="wordmark wordmark--small" href="./" aria-label="Tokai home">tokai</a>
         <ul class="footer__links">
+          <li><a href="docs/">Guide</a></li>
           <li><a href="https://github.com/rsaz/tokai">Source</a></li>
           <li><a href="https://github.com/rsaz/tokai/releases">Releases</a></li>
           <li><a href="https://github.com/rsaz/tokai/blob/main/CONTRIBUTING.md">Contribute</a></li>
           <li><a class="sponsor" href="https://github.com/sponsors/rsaz"><svg class="heart" width="12" height="12" aria-hidden="true"><use href="#heart"/></svg>Sponsor</a></li>
           <li><a href="https://github.com/rsaz/tokai/blob/main/LICENSE">MIT</a></li>
         </ul>
-        <p class="footer__legal">By Richard Zampieri. Not affiliated with Anthropic, OpenAI or Anysphere.</p>
+        <p class="footer__legal">By Richard Zampieri. Not affiliated with Anthropic, OpenAI, Anysphere, Anomaly or Google.</p>
       </div>
     </footer>
   </body>
