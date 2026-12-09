@@ -225,3 +225,18 @@ pub(crate) struct UsageSnapshot {
     pub confidence_note: String,
     pub trend_delta_label: String,
 }
+
+pub(crate) fn worse_confidence(a: Confidence, b: Confidence) -> Confidence {
+    use Confidence::*;
+    let rank = |c: &Confidence| match c {
+        High => 0,
+        Medium => 1,
+        Low => 2,
+        Unavailable => 3,
+    };
+    if rank(&b) > rank(&a) {
+        b
+    } else {
+        a
+    }
+}

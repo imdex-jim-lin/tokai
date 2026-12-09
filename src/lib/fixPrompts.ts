@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { LEAK_TITLES, type LeakIssue, leakMeasure } from "./insights";
 import type { SessionFlag } from "./sessionFlags";
 import { TOOL_NAMES } from "./sessions";
 import type { ActiveSession, ConfigCheck } from "./types";
@@ -59,6 +60,35 @@ export function sessionFixPrompt(s: ActiveSession, flag: SessionFlag, title: str
     "1. Read the transcript and find the turns behind the measurement above, such as the most repeated tool calls or the point where the context grew past the target.",
     `2. If the cause is specific to this task, fix it in this session: ${FIX[flag.kind]}`,
     `3. If the same mistake would repeat in other sessions, add a short rule to ${rules} instead (the project's, or the global one). Write it as an instruction to the agent.`,
+    "",
+    "Report what you changed, where, and how to check that it worked.",
+  ].join("\n");
+}
+
+/** Sessions listed in a history leak prompt; the rest are counted. */
+const LISTED = 10;
+
+export function leakFixPrompt(issue: LeakIssue): string {
+  const tool = TOOL_NAMES[issue.source];
+  const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const listed = issue.sessions.slice(0, LISTED);
+  const more = issue.sessions.length - listed.length;
+  return [
+    `Token leak to fix across ${issue.sessions.length} past ${tool} sessions: ${LEAK_TITLES[issue.kind]}.`,
+    `They used ${Math.round(issue.share * 100)}% of the weighted tokens of the last 30 days.`,
+    "",
+    `Why it costs tokens: ${WHY[issue.kind]}`,
+    "",
+    "Sessions, largest first:",
+    ...listed.map(
+      (s) => `- ${s.path} (${s.project || "unknown project"}, ${day(s.lastAt)}: ${leakMeasure(s, issue.kind)})`,
+    ),
+    ...(more > 0 ? [`- and ${more} more`] : []),
+    "",
+    "What to do:",
+    "1. Read the listed transcripts and find what they have in common, such as the most repeated tool calls or the point where the context grew past the target.",
+    `2. The usual fix: ${FIX[issue.kind]}`,
+    `3. Add a short rule to ${RULES[issue.source]} (the global one when the cause repeats across projects) so new sessions avoid it. Write it as an instruction to the agent.`,
     "",
     "Report what you changed, where, and how to check that it worked.",
   ].join("\n");

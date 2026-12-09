@@ -4,12 +4,12 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::providers::timefmt::parse_iso_to_unix;
 
-const PROBE_BYTES: u64 = 64 << 10;
+pub(super) const PROBE_BYTES: u64 = 64 << 10;
 /// Most a session read takes from the end of a transcript.
 pub(super) const TAIL_BYTES: u64 = 4 << 20;
 
@@ -80,4 +80,37 @@ pub(super) fn last_event(path: &Path) -> Option<i64> {
         }
     }
     None
+}
+
+/// `.jsonl` files under `root` modified at or after `since` (unix seconds).
+pub(super) fn recent_jsonl(root: &Path, since: i64) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    walk(root, since, &mut out, 0);
+    out
+}
+
+fn walk(dir: &Path, since: i64, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            walk(&path, since, out, depth + 1);
+        } else if path.extension().is_some_and(|ext| ext == "jsonl") {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if modified >= since {
+                out.push(path);
+            }
+        }
+    }
 }

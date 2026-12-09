@@ -13,8 +13,8 @@ use serde_json::Value;
 use super::sessions::MAX_LINE;
 use super::tail::{has, lines};
 
-#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
 pub(crate) struct Leaks {
     /// File and log reads the session ran itself (Read/Grep/Glob, cat, grep, sed -n, …).
     pub reads: u32,
@@ -118,21 +118,35 @@ struct ClaudeMessage {
 }
 
 pub(super) fn claude(tail: &[u8], skip_first: bool) -> Leaks {
-    let mut leaks = Leaks::default();
-    // One reply is written as several records (one per block) with the same id.
-    let mut replies = HashSet::new();
-    let mut calls = HashSet::new();
+    let mut scan = ClaudeScan::default();
     for raw in lines(tail, skip_first) {
+        scan.line(raw);
+    }
+    scan.leaks
+}
+
+/// Claude leak counts, one line at a time. The history reader feeds it appended lines.
+#[derive(Default)]
+pub(super) struct ClaudeScan {
+    pub leaks: Leaks,
+    // One reply is written as several records (one per block) with the same id.
+    replies: HashSet<String>,
+    calls: HashSet<String>,
+}
+
+impl ClaudeScan {
+    pub(super) fn line(&mut self, raw: &[u8]) {
         let user = has(raw, b"\"type\":\"user\"") && !has(raw, b"\"tool_result\"");
         if raw.len() > MAX_LINE || !(user || has(raw, b"\"type\":\"assistant\"")) {
-            continue;
+            return;
         }
         let Ok(line) = serde_json::from_slice::<ClaudeLine>(raw) else {
-            continue;
+            return;
         };
         let Some(message) = line.message else {
-            continue;
+            return;
         };
+        let (leaks, replies, calls) = (&mut self.leaks, &mut self.replies, &mut self.calls);
         let blocks = message.content.as_ref().and_then(Value::as_array);
         match line.kind.as_deref() {
             Some("assistant") => {
@@ -165,7 +179,6 @@ pub(super) fn claude(tail: &[u8], skip_first: bool) -> Leaks {
             _ => {}
         }
     }
-    leaks
 }
 
 /// The text blocks of a message, joined.
@@ -181,25 +194,52 @@ fn texts(blocks: Option<&Vec<Value>>) -> String {
 // --- Codex ---------------------------------------------------------------
 
 pub(super) fn codex(tail: &[u8], skip_first: bool) -> Leaks {
-    let mut leaks = Leaks::default();
-    // Codex logs a prompt twice (event_msg and response_item) in new versions,
-    // once in old ones: count the events when there are any.
-    let mut items = Leaks::default();
-    let mut last_total = None;
+    let mut scan = CodexScan::default();
     for raw in lines(tail, skip_first) {
-        if raw.len() > MAX_LINE
-            || !(has(raw, b"_call\"")
-                || has(raw, b"\"user_message\"")
-                || has(raw, b"\"role\":\"user\"")
-                || has(raw, b"\"token_count\""))
-        {
+        if raw.len() > MAX_LINE || !CODEX_NEEDLES.iter().any(|n| has(raw, n)) {
             continue;
         }
-        let Ok(line) = serde_json::from_slice::<Value>(raw) else {
-            continue;
-        };
+        if let Ok(line) = serde_json::from_slice::<Value>(raw) {
+            scan.value(&line);
+        }
+    }
+    scan.leaks.or_items(scan.items)
+}
+
+/// Lines that can carry a Codex leak count.
+pub(super) const CODEX_NEEDLES: [&[u8]; 4] = [
+    b"_call\"",
+    b"\"user_message\"",
+    b"\"role\":\"user\"",
+    b"\"token_count\"",
+];
+
+/// Codex leak counts, one parsed line at a time.
+#[derive(Default)]
+pub(super) struct CodexScan {
+    pub leaks: Leaks,
+    /// Prompts counted from response items. Codex logs a prompt twice
+    /// (event_msg and response_item) in new versions, once in old ones.
+    pub items: Leaks,
+    last_total: Option<u64>,
+}
+
+impl Leaks {
+    /// Prompt events when there are any, else the response-item counts.
+    pub(super) fn or_items(mut self, items: Leaks) -> Leaks {
+        if self.prompts + self.wakeups == 0 {
+            self.prompts = items.prompts;
+            self.wakeups = items.wakeups;
+        }
+        self
+    }
+}
+
+impl CodexScan {
+    pub(super) fn value(&mut self, line: &Value) {
+        let (leaks, items, last_total) = (&mut self.leaks, &mut self.items, &mut self.last_total);
         let Some(payload) = line.get("payload") else {
-            continue;
+            return;
         };
         match payload.get("type").and_then(Value::as_str) {
             Some("function_call" | "custom_tool_call") => {
@@ -223,19 +263,14 @@ pub(super) fn codex(tail: &[u8], skip_first: bool) -> Leaks {
                     .pointer("/info/total_token_usage/total_tokens")
                     .and_then(Value::as_u64);
                 // A quota update can repeat the last turn's running total.
-                if total.is_some() && total != last_total {
+                if total.is_some() && total != *last_total {
                     leaks.turns += 1;
-                    last_total = total;
+                    *last_total = total;
                 }
             }
             _ => {}
         }
     }
-    if leaks.prompts + leaks.wakeups == 0 {
-        leaks.prompts = items.prompts;
-        leaks.wakeups = items.wakeups;
-    }
-    leaks
 }
 
 /// Whether one Codex tool call ran a read: its `cmd`/`command` is a string or an argv list.

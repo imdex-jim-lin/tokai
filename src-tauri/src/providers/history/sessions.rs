@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::tail::{has, last_event, lines, modified, read_tail, read_window, TAIL_BYTES};
-use super::{agy, claude, codex, leaks, opencode, recent_jsonl};
+use super::{agents, agy, claude, codex, leaks, opencode, recent_jsonl};
 use crate::providers::timefmt::{now_unix_ms, parse_iso_to_unix};
 
 /// A session is active when its last event is this recent.
@@ -58,6 +58,8 @@ pub(crate) struct ActiveSession {
     pub context_tokens: u64,
     #[serde(flatten)]
     pub leaks: leaks::Leaks,
+    #[serde(flatten)]
+    pub agents: agents::Agents,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +102,7 @@ pub(crate) fn collect() -> ActiveSessions {
             break;
         }
     }
+    agents::link(&mut sessions);
     sessions.sort_by_key(|b| std::cmp::Reverse((b.hour_tokens, b.last_at)));
     sessions.truncate(MAX_SESSIONS);
     ActiveSessions {
@@ -316,6 +319,7 @@ fn claude_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> 
         hour_tokens,
         context_tokens,
         leaks: leaks::claude(&tail, tail_start > 0),
+        agents: agents::claude(path),
     })
 }
 
@@ -325,75 +329,6 @@ fn codex_files(since: i64) -> Vec<PathBuf> {
     codex::sessions_dir()
         .map(|dir| recent_jsonl(&dir, since))
         .unwrap_or_default()
-}
-
-/// What a Codex session log's head says: id, folder, start, first prompt, model.
-#[derive(Default)]
-struct CodexHead {
-    id: Option<String>,
-    cwd: Option<String>,
-    started: Option<i64>,
-    prompt: Option<String>,
-    model: Option<String>,
-}
-
-fn codex_head(head: &[u8]) -> CodexHead {
-    let mut meta = CodexHead::default();
-    for raw in lines(head, false) {
-        if raw.len() > MAX_LINE
-            || !(has(raw, b"\"session_meta\"")
-                || has(raw, b"\"role\":\"user\"")
-                || has(raw, b"\"turn_context\""))
-        {
-            continue;
-        }
-        let Ok(line) = serde_json::from_slice::<Value>(raw) else {
-            continue;
-        };
-        let payload = line.get("payload");
-        match line.get("type").and_then(Value::as_str) {
-            Some("session_meta") => {
-                meta.id = payload
-                    .and_then(|p| p.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                meta.cwd = payload
-                    .and_then(|p| p.get("cwd"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                meta.started = payload
-                    .and_then(|p| p.get("timestamp"))
-                    .and_then(Value::as_str)
-                    .and_then(parse_iso_to_unix);
-            }
-            Some("turn_context") if meta.model.is_none() => {
-                meta.model = payload
-                    .and_then(|p| p.get("model"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-            }
-            Some("response_item") if meta.prompt.is_none() => {
-                let is_user = payload.is_some_and(|p| {
-                    p.get("type").and_then(Value::as_str) == Some("message")
-                        && p.get("role").and_then(Value::as_str) == Some("user")
-                });
-                if is_user {
-                    meta.prompt = payload
-                        .and_then(|p| p.get("content"))
-                        .and_then(Value::as_array)
-                        .and_then(|blocks| {
-                            blocks
-                                .iter()
-                                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                                .find(|t| !t.trim().is_empty() && !t.trim_start().starts_with('<'))
-                        })
-                        .map(short_title);
-                }
-            }
-            _ => {}
-        }
-    }
-    meta
 }
 
 /// Tokens the tail grew by since `hour_start`, the last context size, and the
@@ -438,7 +373,7 @@ fn codex_tail(tail: &[u8], tail_start: u64, hour_start: i64) -> (codex::FileStat
 fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
     let (head, _) = read_window(path, 0, HEAD_BYTES).ok()?;
     let (tail, tail_start) = read_tail(path, TAIL_BYTES).ok()?;
-    let meta = codex_head(&head);
+    let meta = codex::head(&head);
     let (state, hour_tokens, context_tokens) = codex_tail(&tail, tail_start, now - HOUR_SECS);
     let id = meta.id.unwrap_or_else(|| file_stem(path));
     Some(ActiveSession {
@@ -454,6 +389,10 @@ fn codex_session(path: &Path, now: i64, last_at: i64) -> Option<ActiveSession> {
         hour_tokens,
         context_tokens,
         leaks: leaks::codex(&tail, tail_start > 0),
+        agents: agents::Agents {
+            parent_id: agents::codex_parent(&head),
+            ..Default::default()
+        },
     })
 }
 

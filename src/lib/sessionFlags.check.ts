@@ -24,6 +24,8 @@ const session = (over: Partial<ActiveSession>): ActiveSession => ({
   wakeups: 0,
   turns: 10,
   prompts: 1,
+  subagents: [],
+  subagentCount: 0,
   ...over,
 });
 const kinds = (s: ActiveSession) =>

@@ -11,6 +11,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::leaks::{CodexScan, CODEX_NEEDLES};
+use super::sessions::{project_name, short_title, MAX_LINE};
+use super::stats::FileStats;
+use super::tail::{has, lines};
 use super::{
     add_to, load_index, read_new_lines, recent_jsonl, save_index, FileCursor, HourBucket,
     SourceRead, Tokens, Totals,
@@ -18,7 +22,8 @@ use super::{
 use crate::providers::timefmt::parse_iso_to_unix;
 
 const INDEX: &str = "history-codex";
-const VERSION: u32 = 3;
+/// 4: file cursors carry session stats, so every log is read again once.
+const VERSION: u32 = 4;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
@@ -70,15 +75,84 @@ pub(super) fn thread_name(id: &str) -> Option<String> {
 
 fn thread_name_in(tail: &[u8], skip_first: bool, id: &str) -> Option<String> {
     let needle = format!("\"{id}\"");
-    super::tail::lines(tail, skip_first)
+    lines(tail, skip_first)
         .rev()
-        .filter(|raw| super::tail::has(raw, needle.as_bytes()))
+        .filter(|raw| has(raw, needle.as_bytes()))
         .filter_map(|raw| serde_json::from_slice::<Value>(raw).ok())
         .filter(|line| line.get("id").and_then(Value::as_str) == Some(id))
         .find_map(|line| {
             let name = line.get("thread_name")?.as_str()?.trim();
-            (!name.is_empty()).then(|| super::sessions::short_title(name))
+            (!name.is_empty()).then(|| short_title(name))
         })
+}
+
+/// What a Codex session log's head says: id, folder, start, first prompt, model.
+#[derive(Default)]
+pub(super) struct CodexHead {
+    pub(super) id: Option<String>,
+    pub(super) cwd: Option<String>,
+    pub(super) started: Option<i64>,
+    pub(super) prompt: Option<String>,
+    pub(super) model: Option<String>,
+}
+
+pub(super) fn head(head: &[u8]) -> CodexHead {
+    let mut meta = CodexHead::default();
+    for raw in lines(head, false) {
+        if raw.len() > MAX_LINE
+            || !(has(raw, b"\"session_meta\"")
+                || has(raw, b"\"role\":\"user\"")
+                || has(raw, b"\"turn_context\""))
+        {
+            continue;
+        }
+        let Ok(line) = serde_json::from_slice::<Value>(raw) else {
+            continue;
+        };
+        let payload = line.get("payload");
+        match line.get("type").and_then(Value::as_str) {
+            Some("session_meta") => {
+                meta.id = payload
+                    .and_then(|p| p.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                meta.cwd = payload
+                    .and_then(|p| p.get("cwd"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                meta.started = payload
+                    .and_then(|p| p.get("timestamp"))
+                    .and_then(Value::as_str)
+                    .and_then(parse_iso_to_unix);
+            }
+            Some("turn_context") if meta.model.is_none() => {
+                meta.model = payload
+                    .and_then(|p| p.get("model"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+            }
+            Some("response_item") if meta.prompt.is_none() => {
+                let is_user = payload.is_some_and(|p| {
+                    p.get("type").and_then(Value::as_str) == Some("message")
+                        && p.get("role").and_then(Value::as_str) == Some("user")
+                });
+                if is_user {
+                    meta.prompt = payload
+                        .and_then(|p| p.get("content"))
+                        .and_then(Value::as_array)
+                        .and_then(|blocks| {
+                            blocks
+                                .iter()
+                                .filter_map(|b| b.get("text").and_then(Value::as_str))
+                                .find(|t| !t.trim().is_empty() && !t.trim_start().starts_with('<'))
+                        })
+                        .map(short_title);
+                }
+            }
+            _ => {}
+        }
+    }
+    meta
 }
 
 pub(super) fn read(since: i64, _now: i64) -> SourceRead {
@@ -89,7 +163,10 @@ pub(super) fn read(since: i64, _now: i64) -> SourceRead {
     index.version = VERSION;
     let (buckets, files) = scan(&dir, &mut index, since);
     save_index(INDEX, &index);
-    SourceRead::ok("codex", buckets, format!("{files} sessions read"))
+    SourceRead {
+        stats: file_stats(&index),
+        ..SourceRead::ok("codex", buckets, format!("{files} sessions read"))
+    }
 }
 
 /// Reads what is new under `dir` into `index`; returns the buckets and the
@@ -109,21 +186,36 @@ fn scan(dir: &std::path::Path, index: &mut Index, since: i64) -> (Vec<HourBucket
             buckets: std::mem::take(&mut entry.buckets),
         }
         .into_map();
-        let _ = read_new_lines(
-            path,
-            &mut entry.cursor,
-            &[b"turn_context", b"token_count"],
-            |raw| {
-                let Ok(line) = serde_json::from_slice::<Value>(raw) else {
-                    return;
-                };
-                if let Some((at, model, tokens)) = step(&line, &mut state) {
-                    if at >= since {
-                        add_to(&mut added, "codex", &model, at, &tokens);
-                    }
+        let mut stats = std::mem::take(&mut entry.cursor.stats);
+        let mut leaks = CodexScan::default();
+        let mut needles: Vec<&[u8]> = vec![b"turn_context", b"\"session_meta\""];
+        needles.extend(CODEX_NEEDLES);
+        let _ = read_new_lines(path, &mut entry.cursor, &needles, |raw| {
+            if raw.len() > MAX_LINE {
+                return;
+            }
+            let Ok(line) = serde_json::from_slice::<Value>(raw) else {
+                return;
+            };
+            leaks.value(&line);
+            if line.get("type").and_then(Value::as_str) == Some("session_meta") {
+                let cwd = line.pointer("/payload/cwd").and_then(Value::as_str);
+                stats.project = project_name(cwd);
+            }
+            if let Some((at, model, tokens)) = step(&line, &mut state) {
+                if at >= since {
+                    add_to(&mut added, "codex", &model, at, &tokens);
+                    let context = line.pointer("/payload/info/last_token_usage/input_tokens");
+                    stats.turn(at, &tokens, context.and_then(Value::as_u64).unwrap_or(0));
                 }
-            },
-        );
+            }
+        });
+        // A rewritten log starts over: its old stats went with the old cursor.
+        if entry.cursor.offset > 0 {
+            stats.add_leaks(leaks.leaks, leaks.items);
+            stats.forget_before(since);
+            entry.cursor.stats = stats;
+        }
         entry.cursor.state = serde_json::to_value(&state).unwrap_or(Value::Null);
         entry.buckets = Totals::from_map(added, since).buckets;
         index.files.insert(key, entry);
@@ -154,6 +246,19 @@ fn scan(dir: &std::path::Path, index: &mut Index, since: i64) -> (Vec<HourBucket
         add_to(&mut totals, "codex", &b.model, b.hour, &tokens);
     }
     (totals.into_values().collect(), files.len())
+}
+
+/// Every log's session stats.
+fn file_stats(index: &Index) -> Vec<FileStats> {
+    index
+        .files
+        .iter()
+        .map(|(path, entry)| FileStats {
+            source: "codex",
+            path: path.clone(),
+            stats: entry.cursor.stats.clone(),
+        })
+        .collect()
 }
 
 /// Advance one line. Returns the tokens a `token_count` event added.
@@ -256,6 +361,45 @@ mod tests {
             total(&scan(&dir, &mut index, since).0),
             120,
             "rewrite kept the old count"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_stats_add_up_over_appended_reads() {
+        let dir = std::env::temp_dir().join(format!("tokai-h02-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("rollout.jsonl");
+        let since = parse_iso_to_unix("2026-12-01T00:00:00Z").unwrap();
+        let mut index = Index::default();
+        let meta = json!({"type": "session_meta", "payload": {"id": "s1", "cwd": "/home/u/tokai"}});
+        let prompt =
+            json!({"type": "event_msg", "payload": {"type": "user_message", "message": "fix it"}});
+        let read = json!({"type": "response_item", "payload": {"type": "function_call",
+            "arguments": "{\"cmd\":\"sed -n 1,9p a.rs\"}"}});
+        let first = format!("{meta}\n{prompt}\n{read}\n{}", log(&[100]));
+        std::fs::write(&file, &first).unwrap();
+        scan(&dir, &mut index, since);
+        std::fs::write(&file, format!("{first}{read}\n{}", log(&[150, 200]))).unwrap();
+        scan(&dir, &mut index, since);
+
+        let stats = &file_stats(&index)[0].stats;
+        assert_eq!(stats.project, "tokai");
+        assert_eq!(
+            (stats.leaks.reads, stats.leaks.prompts, stats.leaks.turns),
+            (2, 1, 3)
+        );
+        assert_eq!(stats.weight, 200.0);
+        assert_eq!(stats.slots.len(), 1);
+
+        // Rewritten shorter: the stats start over with the file.
+        std::fs::write(&file, log(&[50])).unwrap();
+        scan(&dir, &mut index, since);
+        let stats = &file_stats(&index)[0].stats;
+        assert_eq!(
+            (stats.leaks.reads, stats.leaks.turns, stats.project.as_str()),
+            (0, 1, "")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,8 +1,9 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { burnNow, projectWeekly, spanText, type Weekly, weeklyCurve, weeklyOf } from "../../lib/burn";
 import { compact } from "../../lib/history";
-import type { HourBucket, ProviderUsage, SourceId } from "../../lib/types";
+import type { HourBucket, ProviderUsage, SourceId, UsageHistory } from "../../lib/types";
 import ActiveAgents from "./ActiveAgents";
+import AgentPeaks from "./AgentPeaks";
 import "../../styles/live.css";
 
 const HOUR = 3600;
@@ -22,7 +23,7 @@ const seriesColor = (source: string) => `var(--series-${source}, var(--tokai-acc
 
 type LiveViewProps = {
   providers: ProviderUsage[];
-  buckets: HourBucket[];
+  history: UsageHistory | null;
   /** Milliseconds, ticks every 30 s. */
   now: number;
   /** The tool picked in the sidebar, or all. */
@@ -33,18 +34,22 @@ type LiveViewProps = {
 export default function LiveView(props: LiveViewProps) {
   const weeklies = createMemo(() => props.providers.map((p) => weeklyOf(p)).filter((w): w is Weekly => w !== null));
   const nowSecs = () => props.now / 1000;
+  const buckets = () => props.history?.buckets ?? [];
   return (
     <div class="live">
       <div class="live__top">
         <section class="card live__gauge">
-          <BurnGauge weeklies={weeklies()} buckets={props.buckets} now={nowSecs()} />
+          <BurnGauge weeklies={weeklies()} buckets={buckets()} now={nowSecs()} />
         </section>
         <section class="card live__quota">
-          <WeeklyQuota weeklies={weeklies()} buckets={props.buckets} now={nowSecs()} />
+          <WeeklyQuota weeklies={weeklies()} buckets={buckets()} now={nowSecs()} />
         </section>
       </div>
       <section class="card">
         <ActiveAgents source={props.source} now={props.now} />
+      </section>
+      <section class="card">
+        <AgentPeaks activity={props.history?.activity ?? []} now={nowSecs()} />
       </section>
     </div>
   );

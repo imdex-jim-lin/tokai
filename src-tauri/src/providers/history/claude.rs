@@ -9,6 +9,10 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::leaks::{ClaudeScan, Leaks};
+use super::sessions::project_name;
+use super::stats::FileStats;
+use super::tail::has;
 use super::{
     add_to, load_index, read_new_lines, recent_jsonl, save_index, FileCursor, SourceRead, Tokens,
     Totals,
@@ -16,7 +20,8 @@ use super::{
 use crate::providers::timefmt::parse_iso_to_unix;
 
 const INDEX: &str = "history-claude";
-const VERSION: u32 = 2;
+/// 3: file cursors carry session stats, so every transcript is read again once.
+const VERSION: u32 = 3;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
@@ -105,7 +110,17 @@ pub(super) fn read(since: i64, _now: i64) -> SourceRead {
         let key = path.to_string_lossy().to_string();
         let mut cursor = index.files.remove(&key).unwrap_or_default();
         let seen = &mut index.seen;
-        let result = read_new_lines(path, &mut cursor, &[b"\"usage\""], |raw| {
+        let mut scan = ClaudeScan::default();
+        let mut stats = std::mem::take(&mut cursor.stats);
+        let needles: [&[u8]; 2] = [b"\"usage\"", b"\"type\":\"user\""];
+        let result = read_new_lines(path, &mut cursor, &needles, |raw| {
+            scan.line(raw);
+            if stats.project.is_empty() && has(raw, b"\"cwd\"") {
+                stats.project = project_of(raw);
+            }
+            if !has(raw, b"\"usage\"") {
+                return;
+            }
             if let Some((hash, at, model, tokens)) = parse(raw, since) {
                 if let Some(hash) = hash {
                     if seen.contains_key(&hash) {
@@ -114,8 +129,16 @@ pub(super) fn read(since: i64, _now: i64) -> SourceRead {
                     seen.insert(hash, at);
                 }
                 add_to(&mut totals, "claude", &model, at, &tokens);
+                let context = tokens.input + tokens.cache_read + tokens.cache_write;
+                stats.turn(at, &tokens, context);
             }
         });
+        // A rewritten file starts over: its old stats went with the old cursor.
+        if cursor.offset > 0 {
+            stats.add_leaks(scan.leaks, Leaks::default());
+            stats.forget_before(since);
+            cursor.stats = stats;
+        }
         if result.is_err() {
             failed += 1;
         }
@@ -136,6 +159,15 @@ pub(super) fn read(since: i64, _now: i64) -> SourceRead {
     index.seen.retain(|_, hour| *hour >= since);
     index.totals = Totals::from_map(totals, since);
     save_index(INDEX, &index);
+    let stats = index
+        .files
+        .iter()
+        .map(|(path, cursor)| FileStats {
+            source: "claude",
+            path: path.clone(),
+            stats: cursor.stats.clone(),
+        })
+        .collect();
 
     let note = if failed > 0 {
         format!(
@@ -145,7 +177,20 @@ pub(super) fn read(since: i64, _now: i64) -> SourceRead {
     } else {
         format!("{} transcripts read", files.len())
     };
-    SourceRead::ok("claude", index.totals.buckets, note)
+    SourceRead {
+        stats,
+        ..SourceRead::ok("claude", index.totals.buckets, note)
+    }
+}
+
+/// The project folder a user line's `cwd` names.
+fn project_of(raw: &[u8]) -> String {
+    #[derive(Deserialize)]
+    struct Cwd {
+        cwd: Option<String>,
+    }
+    let cwd = serde_json::from_slice::<Cwd>(raw).ok().and_then(|l| l.cwd);
+    project_name(cwd.as_deref())
 }
 
 /// (dedup hash, unix seconds, model, tokens) for one assistant reply.

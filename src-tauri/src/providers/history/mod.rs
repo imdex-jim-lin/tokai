@@ -12,6 +12,7 @@
 //! reads only the lines appended since. Buckets are hourly in UTC; the UI
 //! groups them into local days.
 
+mod agents;
 mod agy;
 mod claude;
 mod codex;
@@ -20,14 +21,16 @@ mod leaks;
 mod opencode;
 mod proto;
 pub(crate) mod sqlite;
+mod stats;
 mod tail;
+
+use tail::recent_jsonl;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
@@ -93,13 +96,19 @@ pub(crate) struct HistorySource {
     pub note: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UsageHistory {
     pub buckets: Vec<HourBucket>,
     pub sources: Vec<HistorySource>,
     /// When the history was read, unix seconds.
     pub read_at: i64,
+    /// Claude Code and Codex sessions active per slot (30 minutes after each turn).
+    pub activity: Vec<stats::Activity>,
+    /// Sessions over a leak threshold, largest weight first.
+    pub leaks: Vec<stats::LeakSession>,
+    /// Weighted tokens of every session in range: the base of each leak's share.
+    pub leak_weight: f64,
 }
 
 /// One read at a time: the readers update shared index files.
@@ -135,27 +144,36 @@ pub(crate) fn collect(days: u32) -> UsageHistory {
 
     let mut buckets = Vec::new();
     let mut sources = Vec::new();
+    let mut files = Vec::new();
     for read in [claude, codex, cursor, opencode, agy] {
         buckets.extend(read.buckets.into_iter().filter(|b| b.hour >= since));
         sources.push(read.status);
+        files.extend(read.stats);
     }
+    let (activity, leaks, leak_weight) = stats::summarize(&files, since, now);
     buckets.sort_by(|a, b| (a.hour, &a.source, &a.model).cmp(&(b.hour, &b.source, &b.model)));
     UsageHistory {
         buckets,
         sources,
         read_at: now,
+        activity,
+        leaks,
+        leak_weight,
     }
 }
 
 pub(crate) struct SourceRead {
     pub buckets: Vec<HourBucket>,
     pub status: HistorySource,
+    /// Per-session stats (Claude Code and Codex only).
+    pub stats: Vec<stats::FileStats>,
 }
 
 impl SourceRead {
     fn ok(source: &str, buckets: Vec<HourBucket>, note: String) -> Self {
         Self {
             buckets,
+            stats: Vec::new(),
             status: HistorySource {
                 source: source.into(),
                 status: "ok".into(),
@@ -167,6 +185,7 @@ impl SourceRead {
     fn not_set_up(source: &str, note: &str) -> Self {
         Self {
             buckets: Vec::new(),
+            stats: Vec::new(),
             status: HistorySource {
                 source: source.into(),
                 status: "not_set_up".into(),
@@ -178,6 +197,7 @@ impl SourceRead {
     fn error(source: &str, note: &str) -> Self {
         Self {
             buckets: Vec::new(),
+            stats: Vec::new(),
             status: HistorySource {
                 source: source.into(),
                 status: "error".into(),
@@ -234,39 +254,9 @@ pub(crate) struct FileCursor {
     /// Reader-specific state carried between reads (Codex: model and running totals).
     #[serde(default)]
     pub state: serde_json::Value,
-}
-
-/// `.jsonl` files under `root` modified at or after `since` (unix seconds).
-pub(crate) fn recent_jsonl(root: &Path, since: i64) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    walk(root, since, &mut out, 0);
-    out
-}
-
-fn walk(dir: &Path, since: i64, out: &mut Vec<PathBuf>, depth: usize) {
-    if depth > 6 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else { continue };
-        if meta.is_dir() {
-            walk(&path, since, out, depth + 1);
-        } else if path.extension().is_some_and(|ext| ext == "jsonl") {
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            if modified >= since {
-                out.push(path);
-            }
-        }
-    }
+    /// What the lines read so far say about the session.
+    #[serde(default)]
+    pub stats: stats::SessionStats,
 }
 
 /// Feed each complete line after `cursor.offset` that contains `needle` to
@@ -282,8 +272,7 @@ pub(crate) fn read_new_lines(
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     if len < cursor.offset {
-        cursor.offset = 0;
-        cursor.state = serde_json::Value::Null;
+        *cursor = FileCursor::default();
     }
     if len == cursor.offset {
         return Ok(());
