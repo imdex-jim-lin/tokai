@@ -44,6 +44,10 @@ aes-gcm = "0.10"
 base64 = "0.22"
 toml_edit = "0.23"
 
+[target.'cfg(unix)'.dependencies]
+# Ends agy's whole process group on a timeout, so nothing it started outlives the read (already in the tree).
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 # Asks the session bus whether a tray host is running (already in the tree).
