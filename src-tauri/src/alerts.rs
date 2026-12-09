@@ -679,7 +679,7 @@ pub(crate) fn process(app: &AppHandle, snapshot: &UsageSnapshot) {
     crate::push::send(&settings, alerts.clone());
     deliver(&mut state, alerts, |title, body| notify(app, title, body));
     if let Err(err) = write_json(state_path(), &state) {
-        eprintln!("[tokai] alert state not saved: {err}");
+        log!("[tokai] alert state not saved: {err}");
     }
     check_spikes(app, snapshot, &settings);
     check_feed(app, &settings, now);
@@ -702,7 +702,7 @@ fn deliver(
         }));
     for mut alert in queue {
         if let Err(err) = send(&alert.title, &alert.body) {
-            eprintln!("[tokai] notification failed: {err}");
+            log!("[tokai] notification failed: {err}");
             alert.tries += 1;
             if alert.tries < MAX_TRIES {
                 state.pending.push(alert);
@@ -729,12 +729,12 @@ fn check_feed(app: &AppHandle, settings: &AlertSettings, now: i64) {
         let mut state: FeedState = read_json(feed_state_path());
         let alerts = feed_alerts(&mut state, &feed, fresh, &settings, now);
         if let Err(err) = write_json(feed_state_path(), &state) {
-            eprintln!("[tokai] feed alert state not saved: {err}");
+            log!("[tokai] feed alert state not saved: {err}");
         }
         crate::push::send_new(&settings, alerts.clone());
         for alert in alerts {
             if let Err(err) = notify(&app, &alert.title, &alert.body) {
-                eprintln!("[tokai] notification failed: {err}");
+                log!("[tokai] notification failed: {err}");
             }
         }
     });
@@ -766,7 +766,7 @@ fn check_spikes(app: &AppHandle, snapshot: &UsageSnapshot, settings: &AlertSetti
         crate::push::send_new(&settings, alerts.clone());
         for alert in alerts {
             if let Err(err) = notify(&app, &alert.title, &alert.body) {
-                eprintln!("[tokai] notification failed: {err}");
+                log!("[tokai] notification failed: {err}");
             }
         }
     });

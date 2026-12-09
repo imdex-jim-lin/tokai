@@ -3,11 +3,12 @@
 //! With a tray to come back to, dismissing the panel (clicking away, Esc, the
 //! X) hides it there, with no taskbar or Dock entry. Without one (GNOME with
 //! no AppIndicator extension), the panel minimizes and the X quits, since a
-//! hidden window would have no way back. The check runs each time, so turning
-//! a tray extension on or off takes effect without a restart.
+//! hidden window would have no way back. On Linux a background thread asks
+//! the session bus every few seconds, so turning a tray extension on or off
+//! takes effect without a restart, and the UI thread never waits on D-Bus.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use tauri::{
     image::Image,
@@ -28,34 +29,67 @@ pub(crate) const HIDDEN_ARG: &str = "--hidden";
 static TRAY_BUILT: AtomicBool = AtomicBool::new(false);
 static ICONS: OnceLock<(Image<'static>, Image<'static>)> = OnceLock::new();
 
-/// True when the panel can hide to a tray icon the user can see.
+/// True when the panel can hide to a tray icon the user can see. Cheap: it
+/// reads flags only, so the UI thread can ask on every focus change.
 pub(crate) fn tray_mode() -> bool {
     TRAY_BUILT.load(Ordering::SeqCst) && host_available()
 }
 
 /// Windows and macOS always show tray icons. On Linux an icon shows only when
 /// a StatusNotifier host is running (KDE, XFCE, Cinnamon, Ubuntu, GNOME with
-/// the AppIndicator extension); the tray library succeeds either way, so ask
-/// the session bus.
+/// the AppIndicator extension); the tray library succeeds either way, so the
+/// session bus is asked, by `watch_host`, never on the UI thread.
 #[cfg(target_os = "linux")]
 fn host_available() -> bool {
-    use zbus::blocking::{fdo::DBusProxy, Connection};
-    static BUS: OnceLock<Option<Connection>> = OnceLock::new();
-    let Some(conn) = BUS.get_or_init(|| Connection::session().ok()) else {
-        return false;
-    };
-    let Ok(proxy) = DBusProxy::new(conn) else {
-        return false;
-    };
-    let Ok(name) = "org.kde.StatusNotifierWatcher".try_into() else {
-        return false;
-    };
-    proxy.name_has_owner(name).unwrap_or(false)
+    HOST.load(Ordering::SeqCst)
 }
 
 #[cfg(not(target_os = "linux"))]
 fn host_available() -> bool {
     true
+}
+
+#[cfg(target_os = "linux")]
+static HOST: AtomicBool = AtomicBool::new(false);
+
+/// How often the tray host is looked for, and how long one D-Bus call may take.
+#[cfg(target_os = "linux")]
+const HOST_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(target_os = "linux")]
+const BUS_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Ask once now (bounded by `BUS_TIMEOUT`), then keep asking in the background.
+#[cfg(target_os = "linux")]
+fn watch_host() {
+    use zbus::blocking::{connection::Builder, fdo::DBusProxy, Connection};
+    let connect = || -> Option<Connection> {
+        Builder::session()
+            .ok()?
+            .method_timeout(BUS_TIMEOUT)
+            .build()
+            .ok()
+    };
+    let probe = |conn: &Connection| -> Option<bool> {
+        let proxy = DBusProxy::new(conn).ok()?;
+        let name = "org.kde.StatusNotifierWatcher".try_into().ok()?;
+        proxy.name_has_owner(name).ok()
+    };
+    let mut conn = connect();
+    HOST.store(
+        conn.as_ref().and_then(probe).unwrap_or(false),
+        Ordering::SeqCst,
+    );
+    let _ = std::thread::Builder::new()
+        .name("tray-host".into())
+        .spawn(move || loop {
+            std::thread::sleep(HOST_POLL);
+            // A bus that went away (or never came) is connected again.
+            let found = conn.as_ref().and_then(probe);
+            if found.is_none() {
+                conn = connect();
+            }
+            HOST.store(found.unwrap_or(false), Ordering::SeqCst);
+        });
 }
 
 pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -109,7 +143,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
                     autolaunch.enable()
                 };
                 if let Err(err) = result {
-                    eprintln!("[tokai] start at login: {err}");
+                    log!("[tokai] start at login: {err}");
                 }
                 let _ = login_item.set_checked(autolaunch.is_enabled().unwrap_or(false));
             }
@@ -132,23 +166,39 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     match built {
         Ok(_) => {
             TRAY_BUILT.store(true, Ordering::SeqCst);
-            eprintln!("[tokai] tray icon ready; tray mode: {}", tray_mode());
+            #[cfg(target_os = "linux")]
+            watch_host();
+            log!("[tokai] tray icon ready; tray mode: {}", tray_mode());
             #[cfg(target_os = "macos")]
             let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
         }
-        Err(err) => eprintln!("[tokai] tray unavailable: {err}"),
+        Err(err) => log!("[tokai] tray unavailable: {err}"),
     }
     Ok(())
 }
 
+/// What the tray shows now, so a refresh that changes nothing touches nothing.
+static SHOWN: Mutex<(Option<String>, Option<bool>)> = Mutex::new((None, None));
+
 /// Tooltip ("Tokai: Claude 42%, Codex 80%") and the warning dot past 80%.
+///
+/// Called after every refresh, so it only touches the tray when something
+/// changed. Replacing the icon is not free: on Linux each new icon is a new
+/// file and icon path for the indicator, which add up over a long run.
 pub(crate) fn set_status(app: &AppHandle, tooltip: &str, warn: bool) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    let _ = tray.set_tooltip(Some(tooltip));
-    // A macOS template icon is a mask: it cannot carry a coloured dot.
-    if cfg!(target_os = "macos") {
+    let mut shown = SHOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if shown.0.as_deref() != Some(tooltip) {
+        let _ = tray.set_tooltip(Some(tooltip));
+        shown.0 = Some(tooltip.to_string());
+    }
+    // A macOS template icon is a mask: it cannot carry a coloured dot. With
+    // no tray host the icon is not on screen, so it is set once one appears.
+    if cfg!(target_os = "macos") || !tray_mode() || shown.1 == Some(warn) {
         return;
     }
     let (normal, warning) = icons(app);
@@ -157,6 +207,7 @@ pub(crate) fn set_status(app: &AppHandle, tooltip: &str, warn: bool) {
     } else {
         normal.clone()
     }));
+    shown.1 = Some(warn);
 }
 
 /// The first time the panel hides to the tray, say where it went. Once.
@@ -182,7 +233,7 @@ pub(crate) fn hint_once(app: &AppHandle) {
         .body(format!("Open it again from its icon in {place}."))
         .show();
     if let Err(err) = shown {
-        eprintln!("[tokai] tray hint not shown: {err}");
+        log!("[tokai] tray hint not shown: {err}");
     }
     if let Some(dir) = marker.parent() {
         let _ = std::fs::create_dir_all(dir);

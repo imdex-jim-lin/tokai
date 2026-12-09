@@ -7,6 +7,8 @@ import AgentPeaks from "./AgentPeaks";
 import "../../styles/live.css";
 
 const HOUR = 3600;
+/** Most day lines the weekly quota chart draws. */
+const MAX_DAYS = 31;
 
 /** "Sun 11:54" in the user's locale, 24-hour clock. */
 function when(unixSecs: number): string {
@@ -217,7 +219,11 @@ function WeeklyQuota(props: { weeklies: Weekly[]; buckets: HourBucket[]; now: nu
     const out: number[] = [];
     const d = new Date(span().from * 1000);
     d.setHours(24, 0, 0, 0);
-    for (; d.getTime() / 1000 < span().to; d.setDate(d.getDate() + 1)) out.push(d.getTime() / 1000);
+    // A weekly chart spans about a week; the cap keeps a bad reset time
+    // (milliseconds, or a stale window) from building a huge grid.
+    for (; d.getTime() / 1000 < span().to && out.length < MAX_DAYS; d.setDate(d.getDate() + 1)) {
+      out.push(d.getTime() / 1000);
+    }
     return out;
   });
   const dayLabel = (t: number) =>

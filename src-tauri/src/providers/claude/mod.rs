@@ -20,7 +20,7 @@ pub(super) fn collect_claude() -> Result<ProviderBundle, ProviderError> {
         Ok(bundle) => return Ok(bundle),
         Err(err) => err,
     };
-    eprintln!("[tokai] claude oauth failed ({oauth_err}); falling back to local cache");
+    log!("[tokai] claude oauth failed ({oauth_err}); falling back to local cache");
     let local_err = match ClaudeLocalProvider.collect() {
         Ok(bundle) => return Ok(bundle),
         Err(err) => err,
@@ -30,7 +30,7 @@ pub(super) fn collect_claude() -> Result<ProviderBundle, ProviderError> {
     if signals.has_api && !has_plan_login {
         return Ok(map::api_only_bundle("Claude Console API login"));
     }
-    eprintln!("[tokai] claude local cache failed ({local_err})");
+    log!("[tokai] claude local cache failed ({local_err})");
     Err(match oauth_err {
         ProviderError::Missing(_) => ProviderError::Missing(if claude_installed() {
             "Claude Code is installed but not signed in. Run claude /login.".into()

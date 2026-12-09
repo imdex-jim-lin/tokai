@@ -295,13 +295,13 @@ mod tests {
         let bundle = match collect_cursor() {
             Ok(bundle) => bundle,
             Err(err) => {
-                eprintln!("cursor usage skipped: {err}");
+                log!("cursor usage skipped: {err}");
                 return;
             }
         };
         assert_eq!(bundle.provider.source, "cursor");
         assert!(!bundle.provider.plan.is_empty());
-        eprintln!(
+        log!(
             "cursor ok type={} plan={} api={} limits={:?}",
             bundle.provider.account_type,
             bundle.provider.plan,
@@ -319,7 +319,7 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         for row in &bundle.provider.info {
-            eprintln!("cursor info {}: {}", row.label, row.detail);
+            log!("cursor info {}: {}", row.label, row.detail);
         }
     }
 }

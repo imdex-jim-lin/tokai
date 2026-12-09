@@ -86,6 +86,12 @@ test("HOME and USERPROFILE are read only in providers/paths.rs", () => {
   assert.deepEqual(errorsFor({ "src-tauri/src/providers/paths.rs": 'let h = env::var_os("HOME");\n' }), []);
 });
 
+test("eprintln is rejected outside tests", () => {
+  assert.match(errorsFor({ "src-tauri/src/a.rs": 'fn f() { eprintln!("x"); }\n' })[0], /log!/);
+  const inTests = 'fn f() {}\n#[cfg(test)]\nmod tests { fn g() { eprintln!("x"); } }\n';
+  assert.deepEqual(errorsFor({ "src-tauri/src/a.rs": inTests }), []);
+});
+
 test("a sqlite3 binary is rejected", () => {
   assert.match(errorsFor({ "src-tauri/src/a.rs": 'Command::new("sqlite3").arg(db);\n' })[0], /rusqlite/);
 });

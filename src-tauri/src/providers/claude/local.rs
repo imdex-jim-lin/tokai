@@ -304,7 +304,7 @@ mod tests {
             "expected at least one plan window from {}",
             path.display()
         );
-        eprintln!(
+        log!(
             "claude local ok tier={:?} mode={:?} session={:?} weekly={:?} extra={:?} detail={:?} models={:?}",
             bundle.account.tier,
             bundle.account.plan_mode,

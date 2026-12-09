@@ -6,6 +6,7 @@
 mod agy;
 mod claude;
 mod codex;
+mod collect;
 mod cursor;
 pub(crate) mod history;
 mod jwt;
@@ -66,6 +67,8 @@ pub(crate) trait UsageProvider: Send + Sync {
 /// Collect from every registered adapter and merge into one snapshot.
 type Collected = Result<ProviderBundle, ProviderError>;
 
+pub(crate) use collect::{collect_sources, collect_usage_snapshot_with};
+
 /// A provider as the panel orders it.
 struct ProviderDef {
     source: &'static str,
@@ -108,93 +111,6 @@ const PROVIDERS: [ProviderDef; PROVIDER_COUNT] = [
         collect: agy::collect_agy,
     },
 ];
-
-/// Collects every provider side by side, so the slowest one sets the refresh
-/// time, not the sum. Each time one answers while others are still working,
-/// `on_partial` gets the snapshot so far, with the rest listed in `pending`:
-/// a first launch fills in tool by tool.
-pub(crate) fn collect_usage_snapshot_with(on_partial: impl Fn(&UsageSnapshot)) -> UsageSnapshot {
-    collect_all(
-        PROVIDERS.map(|def| def.collect),
-        COLLECT_DEADLINE,
-        on_partial,
-    )
-}
-
-/// Only the tools in `sources`; the rest count as not set up. For `tokai --mcp`.
-pub(crate) fn collect_sources(sources: &[&str]) -> UsageSnapshot {
-    let skip: fn() -> Collected = || Err(ProviderError::Missing(String::new()));
-    let collects = PROVIDERS.map(|d| {
-        if sources.contains(&d.source) {
-            d.collect
-        } else {
-            skip
-        }
-    });
-    collect_all(collects, COLLECT_DEADLINE, |_| {})
-}
-
-/// The panel waits 60 s for a refresh; collection stops waiting before that.
-const COLLECT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(50);
-
-fn collect_all(
-    collects: [fn() -> Collected; PROVIDER_COUNT],
-    deadline: std::time::Duration,
-    on_partial: impl Fn(&UsageSnapshot),
-) -> UsageSnapshot {
-    let mut results: [Option<Collected>; PROVIDER_COUNT] = Default::default();
-    let (tx, rx) = std::sync::mpsc::channel::<(usize, Collected)>();
-    for (index, collect) in collects.into_iter().enumerate() {
-        let source = PROVIDERS[index].source;
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(collect)
-                .unwrap_or_else(|_| Err(ProviderError::Io(format!("{source} collector panicked"))));
-            let _ = tx.send((index, result));
-        });
-    }
-    drop(tx);
-    let start = std::time::Instant::now();
-    while results.iter().any(Option::is_none) {
-        let left = deadline.saturating_sub(start.elapsed());
-        let Ok((index, result)) = rx.recv_timeout(left) else {
-            break;
-        };
-        log_result(PROVIDERS[index].source, &result);
-        results[index] = Some(result);
-        if results.iter().any(Option::is_none) {
-            on_partial(&merge_results(&results));
-        }
-    }
-    // Tools still working at the deadline count as failed for this refresh;
-    // their threads finish on their own and their answers are dropped.
-    for (index, slot) in results.iter_mut().enumerate() {
-        if slot.is_none() {
-            let source = PROVIDERS[index].source;
-            eprintln!("[tokai] provider {source} timed out");
-            *slot = Some(Err(ProviderError::Io(format!(
-                "{} did not answer in {} s",
-                PROVIDERS[index].name,
-                deadline.as_secs()
-            ))));
-        }
-    }
-    merge_results(&results)
-}
-
-fn log_result(source: &str, result: &Collected) {
-    match result {
-        Ok(bundle) => eprintln!(
-            "[tokai] provider {source} ok plan={:?} type={:?} limits={} models={} confidence={:?}",
-            bundle.provider.plan,
-            bundle.provider.account_type,
-            bundle.provider.limits.len(),
-            bundle.models.len(),
-            bundle.confidence
-        ),
-        Err(err) => eprintln!("[tokai] provider {source} failed: {err}"),
-    }
-}
 
 /// One snapshot from the providers that have answered; the others are `pending`.
 fn merge_results(results: &[Option<Collected>; PROVIDER_COUNT]) -> UsageSnapshot {
@@ -612,7 +528,9 @@ mod status_tests {
 
 #[cfg(test)]
 mod partial_tests {
+    use super::collect::collect_all;
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn a_partial_snapshot_lists_the_providers_still_working() {
@@ -642,12 +560,12 @@ mod partial_tests {
             std::thread::sleep(std::time::Duration::from_secs(5));
             Err(ProviderError::Missing("not here".into()))
         }
+        static RUNNING: [AtomicBool; PROVIDER_COUNT] =
+            [const { AtomicBool::new(false) }; PROVIDER_COUNT];
         let start = std::time::Instant::now();
-        let snap = collect_all(
-            [quick, quick, quick, quick, slow],
-            std::time::Duration::from_millis(300),
-            |_| {},
-        );
+        let collects = [quick, quick, quick, quick, slow];
+        let deadline = std::time::Duration::from_millis(300);
+        let snap = collect_all(collects, deadline, &RUNNING, |_| {});
         assert!(
             start.elapsed() < std::time::Duration::from_secs(2),
             "waited {:?}",
@@ -656,6 +574,13 @@ mod partial_tests {
         assert!(snap.pending.is_empty());
         let agy = snap.providers.iter().find(|p| p.source == "agy").unwrap();
         assert_eq!(agy.status, ProviderStatus::Error);
+        // The slow read is still going: the next refresh skips it instead of
+        // starting a second thread, and the quick tools are read again.
+        let again = collect_all(collects, deadline, &RUNNING, |_| {});
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        let agy = again.providers.iter().find(|p| p.source == "agy").unwrap();
+        assert!(agy.note.contains("still answering"), "{}", agy.note);
+        assert!(!RUNNING[0].load(Ordering::SeqCst));
     }
 
     #[test]
@@ -682,14 +607,14 @@ mod snapshot_ipc_tests {
         }
         let snap = super::collect_usage_snapshot_with(|_| {});
         let json = serde_json::to_string(&snap).expect("snapshot serializes");
-        eprintln!(
+        log!(
             "snapshot json bytes={} providers={}",
             json.len(),
             snap.providers.len()
         );
-        eprintln!("account note: {}", snap.account.plan_mode_note);
+        log!("account note: {}", snap.account.plan_mode_note);
         for p in &snap.providers {
-            eprintln!(
+            log!(
                 "provider {} status={:?} type={:?} plan={:?} conf={:?} limits={} info={} note={:?}",
                 p.source,
                 p.status,

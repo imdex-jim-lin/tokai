@@ -11,7 +11,8 @@
 // 2. Theme tokens: no raw #hex colors in src/ outside tokens, themes, mocks and
 //    theme.ts. Legacy files keep a ceiling count in the ratchet that may only fall.
 // 3. Boundaries: HOME/USERPROFILE only through providers/paths.rs, no sqlite3
-//    binary, src/mocks/ imported only by src/lib/{usage,history,sessions,checkup}.ts.
+//    binary, src/mocks/ imported only by src/lib/{usage,history,sessions,checkup}.ts,
+//    no eprintln! in Rust outside tests (log! instead).
 // 4. Suppressions: every Rust #[allow]/#[expect] carries `reason = "..."` (or a
 //    `// JUSTIFIED:` line above it); every biome-ignore states a reason after `:`.
 
@@ -96,6 +97,12 @@ function checkRust(path, text, errors) {
   }
   if (/Command::new\(\s*"sqlite3"/.test(text)) {
     errors.push(`${path}: use the bundled rusqlite, not a sqlite3 binary.`);
+  }
+  // eprintln! panics when stderr is gone (the terminal that started Tokai
+  // closed), which aborts a release build. Tests may use it.
+  const code = text.split(/^#\[cfg\(test\)\]/m)[0];
+  if (/\beprintln!\(/.test(code.replace(/^\s*\/\/.*$/gm, ""))) {
+    errors.push(`${path}: log with log!(...), not eprintln!, which panics when stderr is closed.`);
   }
   const lines = text.split("\n");
   lines.forEach((line, i) => {

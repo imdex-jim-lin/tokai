@@ -183,7 +183,7 @@ mod tests {
             return;
         }
         match collect_opencode() {
-            Ok(bundle) => eprintln!(
+            Ok(bundle) => log!(
                 "opencode ok plan={} limits={:?}",
                 bundle.provider.plan,
                 bundle
@@ -193,7 +193,7 @@ mod tests {
                     .map(|l| format!("{} {}% {}", l.label, l.used_percent, l.resets_in))
                     .collect::<Vec<_>>()
             ),
-            Err(err) => eprintln!("opencode usage skipped: {err}"),
+            Err(err) => log!("opencode usage skipped: {err}"),
         }
     }
 }
