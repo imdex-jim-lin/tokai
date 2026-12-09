@@ -59,21 +59,62 @@ fn missing_files_fail_every_setting_and_offer_every_repair() {
     assert!(c.errors.is_empty());
 }
 
+fn context(c: &Checkup, id: &str) -> Option<(bool, String)> {
+    c.checks
+        .iter()
+        .find(|c| c.id == id)
+        .map(|c| (c.ok, c.value.clone()))
+}
+
 #[test]
-fn the_process_variable_wins_and_accepts_k_suffixes() {
+fn settings_win_over_the_process_variable_which_is_only_a_fallback() {
+    // Every Claude check reads settings.json first; Tokai's own environment may not be the shell's.
     let mut i = inputs(Some(r#"{"autoCompactWindow":400000}"#), None);
     i.env
         .insert("CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(), "1m".into());
-    let c = checkup(&i);
-    let window = c
-        .checks
-        .iter()
-        .find(|c| c.id == "claude-context")
-        .map(|c| (c.ok, c.value.clone()));
-    assert_eq!(window, Some((false, "1000k".into())));
+    assert_eq!(
+        context(&checkup(&i), "claude-context"),
+        Some((true, "400k".into()))
+    );
+    let saved = r#"{"autoCompactWindow":400000,"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"900k"}}"#;
+    i.claude = inputs(Some(saved), None).claude;
+    assert_eq!(
+        context(&checkup(&i), "claude-context"),
+        Some((false, "900k".into()))
+    );
+    i.claude = inputs(Some("{}"), None).claude;
+    assert_eq!(
+        context(&checkup(&i), "claude-context"),
+        Some((false, "1000k".into()))
+    );
     assert_eq!(tokens("400k"), Some(400_000));
     assert_eq!(tokens("400"), Some(400_000));
     assert_eq!(tokens("x"), None);
+}
+
+#[test]
+fn a_lower_context_limit_passes_and_auto_fix_keeps_it() {
+    let claude = r#"{"autoCompactWindow":250000}"#;
+    let codex = "model_auto_compact_token_limit = 200000\n";
+    let c = checkup(&inputs(Some(claude), Some(codex)));
+    assert_eq!(context(&c, "claude-context"), Some((true, "250k".into())));
+    assert_eq!(context(&c, "codex-context"), Some((true, "200k".into())));
+    let ticked = ids(&["claude-context", "codex-context"]);
+    assert!(plan(&inputs(Some(claude), Some(codex)), &ticked)
+        .unwrap()
+        .is_empty());
+    // A saved variable under the target passes too, so the setting is not added.
+    let saved = r#"{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"300k"}}"#;
+    assert!(plan(&inputs(Some(saved), None), &ids(&["claude-context"]))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn checks_name_the_file_they_read() {
+    let c = checkup(&inputs(Some("{}"), Some("")));
+    assert!(c.checks.iter().all(|c| !c.file.is_empty()));
+    assert!(c.checks.iter().any(|c| c.file.ends_with("config.toml")));
 }
 
 #[test]
@@ -172,7 +213,7 @@ fn apply_backs_up_first_with_numbered_names() {
         before: None,
         after: "x = 1\n".into(),
     };
-    let applied = apply(vec![change, new_file]).unwrap();
+    let applied = apply(&[change, new_file]).unwrap();
     let backup = dir.join("settings.json.tokai-backup.1");
     assert_eq!(applied.backups, [backup.display().to_string()]);
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{}");
@@ -182,5 +223,38 @@ fn apply_backs_up_first_with_numbered_names() {
         "x = 1\n"
     );
     assert_eq!(applied.updated.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_write_puts_back_the_files_already_written() {
+    let dir = std::env::temp_dir().join(format!("tokai-checkup-undo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    std::fs::write(&path, "{}").unwrap();
+    // A plain file where the second change needs a folder: its write fails.
+    std::fs::write(dir.join("blocker"), "").unwrap();
+    let first = Change {
+        path: path.clone(),
+        before: Some("{}".into()),
+        after: "{\"a\":1}\n".into(),
+    };
+    let created = Change {
+        path: dir.join("new.toml"),
+        before: None,
+        after: "x = 1\n".into(),
+    };
+    let broken = Change {
+        path: dir.join("blocker").join("config.toml"),
+        before: None,
+        after: "y = 1\n".into(),
+    };
+    let err = apply(&[first, created, broken]).unwrap_err();
+    assert!(err.ends_with("Nothing was changed."), "{err}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+    assert!(!dir.join("new.toml").exists());
+    // The backup stays, so the user still has it.
+    assert!(dir.join("settings.json.tokai-backup").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

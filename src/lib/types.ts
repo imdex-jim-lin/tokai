@@ -258,6 +258,8 @@ export type ConfigCheck = {
   detail: string;
   /** The Auto Fix repair that sets it, if any. */
   repair: string | null;
+  /** The file it read, home shown as `~` (empty for the memory summary row). */
+  file: string;
 };
 
 /** A repair Auto Fix can apply now. */

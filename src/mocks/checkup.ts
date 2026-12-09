@@ -8,7 +8,17 @@ const row = (
   target: string,
   ok: boolean,
   detail: string,
-): ConfigCheck => ({ id, tool, name, value, target, ok, detail, repair: id.includes("memory") ? null : id });
+): ConfigCheck => ({
+  id,
+  tool,
+  name,
+  value,
+  target,
+  ok,
+  detail,
+  repair: id.includes("memory") ? null : id,
+  file: tool === "claude" ? "~/.claude/settings.json" : "~/.codex/config.toml",
+});
 
 const CHECKS: ConfigCheck[] = [
   row(
@@ -16,7 +26,7 @@ const CHECKS: ConfigCheck[] = [
     "claude-context",
     "Auto-compact window",
     "unset (model max)",
-    "400k",
+    "at most 400k",
     false,
     'autoCompactWindow is unset: compaction waits for the model window (about 1M on 1M models). Set "autoCompactWindow": 400000.',
   ),
@@ -97,7 +107,7 @@ const CHECKS: ConfigCheck[] = [
     "codex-context",
     "Auto-compact limit",
     "300k",
-    "300k",
+    "at most 300k",
     true,
     "model_auto_compact_token_limit is 300k: ok.",
   ),

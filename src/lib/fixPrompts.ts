@@ -96,7 +96,7 @@ export function leakFixPrompt(issue: LeakIssue): string {
 
 export function checkFixPrompt(c: ConfigCheck): string {
   const tool = TOOL_NAMES[c.tool];
-  const file = c.tool === "claude" ? "~/.claude/settings.json" : "~/.codex/config.toml";
+  const file = c.file || (c.tool === "claude" ? "~/.claude/settings.json" : "~/.codex/config.toml");
   const lines = [
     `${tool} setting to fix: ${c.name}.`,
     "",
@@ -114,7 +114,9 @@ export function checkFixPrompt(c: ConfigCheck): string {
   } else {
     lines.push(
       `1. Back up ${file}, then set ${c.name.toLowerCase()} to ${c.target}. Keep every other setting, and keep a value that is already lower.`,
-      `2. Check that no environment variable overrides it (for Claude Code, the shell's CLAUDE_CODE_* variables win over settings.json env).`,
+      c.tool === "claude"
+        ? "2. If the same CLAUDE_CODE_* variable is also exported in a shell profile, make it match or remove it, so the two do not disagree."
+        : `2. Check that no [profiles.*] table in ${file} sets it to something else.`,
       `3. Restart ${tool} sessions so they load the change.`,
     );
   }

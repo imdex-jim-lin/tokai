@@ -64,7 +64,7 @@ export default function AutoFix(props: { repairs: ConfigRepair[]; onClose: () =>
               )}
             </For>
             <Show when={error()}>
-              <p class="limits__note">Nothing was changed. {error()}</p>
+              <p class="limits__note">{error()}</p>
             </Show>
             <div class="checkup__actions">
               <button class="analytics__back" type="button" onClick={() => props.onClose()}>

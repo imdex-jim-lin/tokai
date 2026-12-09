@@ -116,11 +116,11 @@ Estimates are labelled as estimates. Limits come straight from each provider; to
 
 ### Checkup
 
-**Analytics → Checkup** compares your Claude Code `settings.json` and Codex `config.toml` with targets that keep token use down: compact before the context gets huge (Claude 400k, Codex 300k), at most 3 concurrent subagents nested at most 1 deep, a pinned worker model, low or medium worker reasoning, at most 4 parallel tool calls, and every `MEMORY.md` within the 200 lines Claude Code loads. Each setting that misses has **Copy fix prompt**, a prompt you paste into an agent.
+**Analytics → Checkup** compares your Claude Code `settings.json` and Codex `config.toml` with targets that keep token use down: compact before the context gets huge (at most 400k for Claude, 300k for Codex), at most 3 concurrent subagents nested at most 1 deep, a pinned worker model, low or medium worker reasoning, at most 4 parallel tool calls, and every `MEMORY.md` within the 200 lines Claude Code loads. Each setting that misses has **Copy fix prompt**, a prompt you paste into an agent.
 
 Below the settings, **Active sessions** lists the warnings on sessions running now, and **Leaks in the last 30 days** ranks four habits across your past sessions by their share of tokens: compacting late, the session reading files and logs itself, wakeups, and loops that run without a budget.
 
-**Auto Fix** lists every repair that would change a file, all ticked. Untick what you want to keep, then **Back up and apply**: each file is copied to `<file>.tokai-backup` first, an existing lower limit or a pinned model stays, JSON keeps its key order and TOML its comments. Nothing is written until you click.
+**Auto Fix** lists every repair that would change a file, all ticked. Untick what you want to keep, then **Back up and apply**: each file is copied to `<file>.tokai-backup` first, an existing lower limit or a pinned model stays, JSON keeps its key order and TOML its comments. Nothing is written until you click, and if one file cannot be written the others are put back.
 
 <p align="center">
   <img src="docs/screenshots/checkup.png" alt="Checkup: each Claude Code and Codex setting against its target, active-session warnings and the 30-day leak ranking" width="560">
