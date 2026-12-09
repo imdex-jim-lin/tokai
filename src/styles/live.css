@@ -339,6 +339,82 @@
   cursor: copy;
 }
 
+/* Subagents: a chip that opens the list of a session's workers. */
+.agents__workers-btn {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--tokai-border-soft);
+  background: transparent;
+  color: var(--tokai-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.agents__workers-btn[aria-expanded="true"] {
+  border-color: var(--tokai-accent);
+}
+
+.agents__workers {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 2px;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+}
+
+.agents__workers li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--tokai-muted);
+}
+
+.agents__worker-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tokai-border-soft);
+}
+
+.agents__workers li.is-active .agents__worker-dot {
+  background: var(--tokai-accent);
+}
+
+.agents__worker-name {
+  overflow: hidden;
+  color: var(--tokai-fg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agents__worker-meta {
+  flex: none;
+}
+
+/* Agent peaks: one line of daily peaks over the quota chart's grid. */
+.peaks__line {
+  color: var(--tokai-accent);
+}
+
+.peaks__dot {
+  fill: var(--tokai-accent);
+}
+
+.peaks__top {
+  margin: 0;
+  color: var(--tokai-muted);
+  font-size: 12px;
+}
+
+.peaks__top strong {
+  color: var(--tokai-fg);
+  font-size: 16px;
+}
+
 .agents__name {
   display: flex;
   align-items: center;

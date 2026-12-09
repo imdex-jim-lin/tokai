@@ -66,6 +66,42 @@ export type ActiveSession = {
   wakeups: number;
   turns: number;
   prompts: number;
+  /** Codex: the thread that spawned this session. */
+  parentId?: string;
+  /** Workers this session started, newest first (Claude: at most 12 probed). */
+  subagents: Subagent[];
+  /** Every worker found, including the ones not listed. */
+  subagentCount: number;
+};
+
+export type Subagent = {
+  id: string;
+  name: string;
+  /** Empty when the worker has not answered yet. */
+  model: string;
+  /** Last event, unix seconds. */
+  lastAt: number;
+};
+
+/** Claude Code and Codex sessions active in one slot (30 minutes after each turn). */
+export type ActivitySlot = { slot: number; sessions: number };
+
+/** A past session over at least one leak threshold. */
+export type LeakSession = {
+  source: "claude" | "codex";
+  /** The transcript file. */
+  path: string;
+  project: string;
+  firstAt: number;
+  lastAt: number;
+  /** Tokens weighted by list price; its share is weight / UsageHistory.leakWeight. */
+  weight: number;
+  peakContext: number;
+  reads: number;
+  wakeups: number;
+  turns: number;
+  prompts: number;
+  kinds: ("context" | "reads" | "wakeups" | "loop")[];
 };
 
 export type HistorySource = {
@@ -81,6 +117,12 @@ export type UsageHistory = {
   buckets: HourBucket[];
   sources: HistorySource[];
   readAt: number;
+  /** The next three are missing from a history an older Tokai saved. */
+  activity?: ActivitySlot[];
+  /** Sessions over a leak threshold, largest weight first. */
+  leaks?: LeakSession[];
+  /** Weighted tokens of every session in range. */
+  leakWeight?: number;
 };
 
 export type ProviderUsage = {

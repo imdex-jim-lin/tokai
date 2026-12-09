@@ -337,7 +337,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
             </Show>
 
             <Show when={section() === "live"}>
-              <LiveView providers={providers()} buckets={history()?.buckets ?? []} now={now()} source={source()} />
+              <LiveView providers={providers()} history={history()} now={now()} source={source()} />
             </Show>
 
             <Show when={section() === "models"}>
@@ -377,7 +377,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
           </Show>
 
           <Show when={tab() === "checkup"}>
-            <CheckupPane />
+            <CheckupPane history={history()} />
           </Show>
 
           <Show when={tab() === "sources"}>

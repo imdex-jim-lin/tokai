@@ -36,9 +36,13 @@ src-tauri/src/providers/
     sqlite.rs          #   read-only opens that create no -wal/-shm files
     tail.rs            #   bounded reads of big logs: window, tail, lines, last event time
     leaks.rs           #   per-session leak counts (caller reads, wakeups, turns, prompts) from the same tail read
+    agents.rs          #   subagents of active sessions: Claude <session>/subagents, Codex parent_thread_id
+    stats.rs           #   per-session stats on each history file cursor: active slots (agent peaks) and lifetime leak counts (Checkup ranking)
 ```
 
 Checkup (Analytics → Checkup) lives outside `providers/` in `src-tauri/src/checkup/`: `judge.rs` checks Claude Code `settings.json` and Codex `config.toml` against Token Furnace's targets; `repair.rs` is Auto Fix. Auto Fix is the only code that writes another tool's file: only those two settings files, only on an explicit click, always after a `<file>.tokai-backup[.n]` copy. It never touches sign-ins.
+
+`tokai --mcp` (`src-tauri/src/mcp.rs`) serves MCP on stdio instead of opening the panel: one read-only tool, `banked_resets`, that runs the Claude and Codex collectors (`providers::collect_sources`). Keep it read-only; it never redeems a reset.
 
 Each adapter implements `UsageProvider` and returns a `ProviderBundle` that merges into `UsageSnapshot` (`src/lib/types.ts`). Prefer event-driven collection over polling. Never call an LLM solely to measure usage. For Claude, prefer the OAuth usage endpoint Claude Code itself uses; keep the local cache only as redundancy.
 

@@ -5,8 +5,9 @@ import { checkFixPrompt, createCopy, sessionFixPrompt } from "../../lib/fixPromp
 import { sessionFlags } from "../../lib/sessionFlags";
 import { displayTitle, loadNames, sessionKey } from "../../lib/sessionNames";
 import { getActiveSessions, TOOL_NAMES } from "../../lib/sessions";
-import type { ActiveSession, Checkup, ConfigCheck } from "../../lib/types";
+import type { ActiveSession, Checkup, ConfigCheck, UsageHistory } from "../../lib/types";
 import AutoFix from "./AutoFix";
+import LeakRanking from "./LeakRanking";
 import "../../styles/checkup.css";
 
 /**
@@ -14,7 +15,7 @@ import "../../styles/checkup.css";
  * and the active sessions that leak tokens. Every problem copies a fix prompt
  * for an agent; Auto Fix applies the setting repairs after a backup.
  */
-export default function CheckupPane() {
+export default function CheckupPane(props: { history: UsageHistory | null }) {
   const [checkup, setCheckup] = createSignal<Checkup | null>(null);
   const [sessions, setSessions] = createSignal<ActiveSession[] | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -104,6 +105,7 @@ export default function CheckupPane() {
         )}
       </For>
       <SessionsToFix sessions={sessions()} />
+      <LeakRanking history={props.history} />
     </div>
   );
 }

@@ -23,6 +23,8 @@ const session = (source: ActiveSession["source"], hourTokens: number): ActiveSes
   wakeups: 0,
   turns: 0,
   prompts: 0,
+  subagents: [],
+  subagentCount: 0,
 });
 
 // A11: with Claude Code picked, only its sessions show, and its share is of its own tokens.

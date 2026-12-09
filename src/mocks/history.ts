@@ -1,4 +1,4 @@
-import type { HourBucket, UsageHistory } from "../lib/types";
+import type { HourBucket, LeakSession, UsageHistory } from "../lib/types";
 
 /**
  * Browser-preview history only (never inside the app): a fixed, labelled
@@ -48,5 +48,48 @@ export function sampleHistory(): UsageHistory {
       { source: "agy", status: "ok", note: "Sample data (browser preview)" },
     ],
     readAt: now,
+    ...sampleInsights(now),
+  };
+}
+
+/** Made-up agent activity and past leaks for the preview. */
+function sampleInsights(now: number): Pick<UsageHistory, "activity" | "leaks" | "leakWeight"> {
+  const activity: { slot: number; sessions: number }[] = [];
+  for (let slot = now - (now % 900) - 30 * 86_400; slot <= now; slot += 900) {
+    const d = new Date(slot * 1000);
+    if (d.getHours() < 9 || d.getHours() > 19 || d.getDay() % 6 === 0) continue;
+    const day = Math.floor(slot / 86_400);
+    activity.push({ slot, sessions: Math.max(1, Math.round(3 + 3 * Math.sin(day) + 2 * Math.sin(slot / 7_000))) });
+  }
+  const leak = (
+    source: "claude" | "codex",
+    project: string,
+    daysAgo: number,
+    weight: number,
+    counts: [peakContext: number, reads: number, wakeups: number, turns: number, prompts: number],
+    kinds: LeakSession["kinds"],
+  ) => ({
+    source,
+    path: `/home/you/.${source}/sessions/${project}-${daysAgo}.jsonl`,
+    project,
+    firstAt: now - daysAgo * 86_400 - 5 * 3600,
+    lastAt: now - daysAgo * 86_400,
+    weight,
+    peakContext: counts[0],
+    reads: counts[1],
+    wakeups: counts[2],
+    turns: counts[3],
+    prompts: counts[4],
+    kinds,
+  });
+  return {
+    activity,
+    leaks: [
+      leak("codex", "sync-worker", 2, 9_000_000, [312_000, 1_210, 0, 1_900, 6], ["context", "reads", "loop"]),
+      leak("claude", "storefront", 4, 7_500_000, [366_000, 940, 64, 1_280, 40], ["reads", "wakeups"]),
+      leak("claude", "world-editor", 1, 4_200_000, [452_000, 120, 0, 610, 12], ["context", "reads"]),
+      leak("codex", "data-pipeline", 9, 2_100_000, [180_000, 30, 0, 820, 3], ["loop"]),
+    ],
+    leakWeight: 150_000_000,
   };
 }

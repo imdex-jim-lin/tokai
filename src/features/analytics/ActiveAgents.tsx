@@ -5,7 +5,7 @@ import { compact, modelName } from "../../lib/history";
 import { type SessionFlag, sessionFlags } from "../../lib/sessionFlags";
 import { displayTitle, loadNames, rename, sessionKey, storeNames } from "../../lib/sessionNames";
 import { burnShares, getActiveSessions, idleText, sessionsFor, TOOL_NAMES } from "../../lib/sessions";
-import type { ActiveSession, SourceId } from "../../lib/types";
+import type { ActiveSession, SourceId, Subagent } from "../../lib/types";
 
 const SESSIONS_REFRESH_MS = 30_000;
 
@@ -51,6 +51,11 @@ export default function ActiveAgents(props: { source: SourceId; now: number }) {
 
   const [names, setNames] = createSignal(loadNames());
   const [editing, setEditing] = createSignal<string | null>(null);
+  const [open, setOpen] = createSignal<string | null>(null);
+  const parentTitle = (s: ActiveSession) => {
+    const parent = read()?.find((p) => p.source === s.source && p.id === s.parentId);
+    return parent ? title(parent) : `session ${s.parentId?.slice(0, 8)}`;
+  };
   const { copied, copy } = createCopy();
   const title = (s: ActiveSession) => displayTitle(s, names());
   function saveName(s: ActiveSession, name: string) {
@@ -110,6 +115,21 @@ export default function ActiveAgents(props: { source: SourceId; now: number }) {
                       <ModelMark source={s.source} />
                       {sourceName(s.source)}
                     </span>
+                    <Show when={s.parentId}>
+                      <span class="agents__badge" title={`Started by ${parentTitle(s)}`}>
+                        Subagent
+                      </span>
+                    </Show>
+                    <Show when={s.subagentCount}>
+                      <button
+                        class="agents__workers-btn"
+                        type="button"
+                        aria-expanded={open() === sessionKey(s)}
+                        onClick={() => setOpen(open() === sessionKey(s) ? null : sessionKey(s))}
+                      >
+                        {s.subagentCount} {s.subagentCount === 1 ? "subagent" : "subagents"}
+                      </button>
+                    </Show>
                     <For each={flags(s)}>
                       {(f) => (
                         <button
@@ -126,6 +146,9 @@ export default function ActiveAgents(props: { source: SourceId; now: number }) {
                       <span>{s.project}</span>
                     </Show>
                   </span>
+                  <Show when={open() === sessionKey(s)}>
+                    <Workers workers={s.subagents} count={s.subagentCount} now={props.now / 1000} />
+                  </Show>
                 </span>
                 <span class="agents__model" role="cell" title={s.model}>
                   {s.model ? modelName(s.model) : "–"}
@@ -159,6 +182,32 @@ export default function ActiveAgents(props: { source: SourceId; now: number }) {
         </div>
       </Show>
     </>
+  );
+}
+
+const ago = (secs: number) => (secs < 60 ? "active now" : `${idleText(secs)} ago`);
+
+/** A session's workers, newest first: active ones (a turn in the last 30 minutes) get a dot. */
+function Workers(props: { workers: Subagent[]; count: number; now: number }) {
+  return (
+    <ul class="agents__workers" aria-label="Subagents">
+      <For each={props.workers}>
+        {(w) => (
+          <li classList={{ "is-active": props.now - w.lastAt <= 1800 }}>
+            <span class="agents__worker-dot" aria-hidden="true" />
+            <span class="agents__worker-name" title={w.name}>
+              {w.name}
+            </span>
+            <span class="agents__worker-meta" title={w.model}>
+              {w.model ? modelName(w.model) : "no reply yet"} · {ago(props.now - w.lastAt)}
+            </span>
+          </li>
+        )}
+      </For>
+      <Show when={props.count > props.workers.length}>
+        <li class="agents__worker-more">and {props.count - props.workers.length} more</li>
+      </Show>
+    </ul>
   );
 }
 

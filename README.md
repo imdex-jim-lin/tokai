@@ -92,7 +92,7 @@ Open Analytics from the panel for the bigger picture, for today, 7 or 30 days, p
 <table>
   <tr>
     <td width="50%"><strong>Usage</strong>: tokens by day or hour, share by tool, top models, when you work, and your live limits.</td>
-    <td width="50%"><strong>Live</strong>: burn rate against the sustainable pace, a weekly quota chart with a run-out projection, and the sessions active in the last 30 minutes, flagged when their context is over target (Claude 400k, Codex 300k, OpenCode 128k, Antigravity 256k) or they run 12 hours or more.</td>
+    <td width="50%"><strong>Live</strong>: burn rate against the sustainable pace, a weekly quota chart with a run-out projection, and the sessions active in the last 30 minutes, flagged when their context is over target (Claude 400k, Codex 300k, OpenCode 128k, Antigravity 256k) or they run 12 hours or more. Each session lists its subagents and their models, and a chart shows the most sessions you ran at once each day.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/analytics.png" alt="Analytics, Usage view"></td>
@@ -129,6 +129,10 @@ To get the same alerts on your phone, switch on **ntfy** (a topic in the free nt
 <p align="center">
   <img src="docs/screenshots/settings.png" alt="Settings: notifications, each alert with its own switch" width="560">
 </p>
+
+### Ask Tokai from an agent (MCP)
+
+`tokai --mcp` serves one read-only [MCP](https://modelcontextprotocol.io) tool, `banked_resets`: the limit resets your Claude Code and Codex sign-ins still hold, and when each one expires. Add it to Claude Code with `claude mcp add tokai -- tokai --mcp` (use the full path to the app if `tokai` is not on your PATH). It never redeems a reset.
 
 ### Looks
 

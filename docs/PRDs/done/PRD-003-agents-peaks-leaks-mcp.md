@@ -1,6 +1,6 @@
 # PRD-003: Subagent tree, agent peaks, leak ranking and an MCP tool
 
-**Status:** IN PROGRESS
+**Status:** DONE
 **Owner:** João (agent: Claude Code)
 **Source:** Token Furnace (`~/projects/token-furnace`): PRD-033 (`services/session-agents.ts`), PRD-028 (agent activity history), `core/analyze/issues.ts` (`topIssues`), `src/mcp.ts`
 **Branch:** `feat/agents-peaks-leaks-mcp`, stacked on PR #10 (Checkup)
@@ -24,12 +24,16 @@ Active agents shows one row per transcript: it does not say which sessions are s
 
 ## Acceptance criteria
 
-- [ ] Active Claude rows list their subagents with name and model; Codex child rows name their parent and parent rows list active children. Rust tests cover both readers.
-- [ ] Analytics → Live shows daily active-agent peaks and the range's highest peak; a Rust test covers the 30-minute rule and overlapping sessions.
-- [ ] Checkup ranks history leaks by token share with a fix prompt; Rust tests cover the flags and the incremental (appended-lines) counts.
-- [ ] `tokai --mcp` answers `initialize`, `tools/list` and `tools/call banked_resets`; unknown methods and bad JSON get JSON-RPC errors. Rust tests cover the dispatcher; a real stdio run is recorded.
-- [ ] `npm run check`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass; the new UI is checked in the browser preview.
+- [x] Active Claude rows list their subagents with name and model; Codex child rows name their parent and parent rows list active children. Rust tests cover both readers.
+- [x] Analytics → Live shows daily active-agent peaks and the range's highest peak; a Rust test covers the 30-minute rule and overlapping sessions.
+- [x] Checkup ranks history leaks by token share with a fix prompt; Rust tests cover the flags and the incremental (appended-lines) counts.
+- [x] `tokai --mcp` answers `initialize`, `tools/list` and `tools/call banked_resets`; unknown methods and bad JSON get JSON-RPC errors. Rust tests cover the dispatcher; a real stdio run is recorded.
+- [x] `npm run check`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass; the new UI is checked in the browser preview.
 
 ## Progress log
 
 - 2026-12-08: PRD written; branch opened.
+- 2026-12-08: Done. Local verification: `npm run check` exit 0 (new `insights.check.ts`: daily peaks, leak grouping and ranking); `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` clean; `cargo test` 193 passed (new: 2 subagent, 3 stats, 1 Codex appended-read stats, 2 MCP dispatcher tests). Read-only probes on the real machine with a temporary cache folder: 7 days of history gave a peak of 34 sessions at once and 121 flagged sessions (top: a Codex session with 1,784 caller reads over 2,759 turns); a real stdio `tokai --mcp` run answered initialize, tools/list, a parse error and tools/call (Claude Code 4 resets, Codex 2). Browser preview: subagent chip and list, Codex "Subagent" badge, Agent peaks chart, leak ranking and its copied prompt checked by hand.
+- Cost: the index version bump reads the range again once. Cold 7-day scan in a debug build went from 156 s (old line filters) to 268 s with the leak lines; a warm refresh takes 0.48 s.
+- Not verified: the native window, and Claude subagent listing on a live session (no active session had workers during the probe; covered by a temp-folder test).
+
