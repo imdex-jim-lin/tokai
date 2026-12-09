@@ -68,13 +68,11 @@ pub(crate) fn position_bottom_right(window: &WebviewWindow) -> tauri::Result<()>
         (win.width, win.height),
         win_scale,
     ) else {
-        eprintln!(
-            "[tokai] panel position skipped: unstable size {}x{} at scale {win_scale:.2}",
-            win.width, win.height
-        );
+        let (w, h) = (win.width, win.height);
+        log!("[tokai] panel position skipped: unstable size {w}x{h} at scale {win_scale:.2}");
         return Err(tauri::Error::WindowNotFound);
     };
-    eprintln!(
+    log!(
         "[tokai] panel bottom-right monitor=({},{}) screen={}x{} win={}x{} -> ({x},{y}) scale={scale:.2}",
         origin.x, origin.y, screen.width, screen.height, win.width, win.height
     );
@@ -121,10 +119,8 @@ fn position_center_monitor(window: &WebviewWindow) -> tauri::Result<()> {
 
     let x = origin.x + (screen.width as i32 - win.width as i32) / 2;
     let y = origin.y + (screen.height as i32 - win.height as i32) / 2;
-    eprintln!(
-        "[tokai] analytics center monitor=({},{}) -> ({},{})",
-        origin.x, origin.y, x, y
-    );
+    let (ox, oy) = (origin.x, origin.y);
+    log!("[tokai] analytics center monitor=({ox},{oy}) -> ({x},{y})");
     window.set_position(PhysicalPosition::new(x, y))?;
     Ok(())
 }
@@ -143,7 +139,7 @@ fn schedule_reposition(window: WebviewWindow, kind: &'static str) {
         for delay_ms in [80_u64, 200, 450] {
             std::thread::sleep(Duration::from_millis(delay_ms));
             if superseded() {
-                eprintln!("[tokai] delayed {kind} position cancelled");
+                log!("[tokai] delayed {kind} position cancelled");
                 return;
             }
             let win = window.clone();
@@ -157,7 +153,7 @@ fn schedule_reposition(window: WebviewWindow, kind: &'static str) {
                     position_center_monitor(&win)
                 };
                 if let Err(err) = result {
-                    eprintln!("[tokai] delayed {kind} position skipped: {err}");
+                    log!("[tokai] delayed {kind} position skipped: {err}");
                 }
             });
         }
@@ -203,7 +199,7 @@ pub(crate) fn start_in_tray(app: &AppHandle) {
     PANEL_DISMISSED.store(true, Ordering::SeqCst);
     let _ = window.set_skip_taskbar(true);
     let _ = window.hide();
-    eprintln!("[tokai] started in the tray");
+    log!("[tokai] started in the tray");
 }
 
 /// What `show_panel` restores.
@@ -245,7 +241,7 @@ pub(crate) fn show_panel(app: &AppHandle) -> tauri::Result<()> {
             let _ = window.set_resizable(true);
             present_window(&window);
             let _ = window.set_always_on_top(false);
-            eprintln!("[tokai] show_panel -> analytics");
+            log!("[tokai] show_panel -> analytics");
             return Ok(());
         }
         ShowRoute::ResetPanel => {
@@ -263,7 +259,7 @@ pub(crate) fn show_panel(app: &AppHandle) -> tauri::Result<()> {
     arm_blur_grace(450);
     let _ = position_bottom_right(&window);
     schedule_reposition(window, "panel");
-    eprintln!("[tokai] show_panel");
+    log!("[tokai] show_panel");
     Ok(())
 }
 
@@ -278,7 +274,7 @@ pub(crate) fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
 
     if crate::tray::tray_mode() {
         // The tray icon brings it back: leave no taskbar or Dock entry.
-        eprintln!("[tokai] hide_panel -> tray");
+        log!("[tokai] hide_panel -> tray");
         window.hide()?;
         crate::tray::hint_once(app);
         return Ok(());
@@ -286,7 +282,7 @@ pub(crate) fn hide_panel(app: &AppHandle) -> tauri::Result<()> {
 
     // No tray: minimize so the dock can bring it back. Not hide(): a
     // withdrawn window has no dock entry and stops receiving the X11 hotkey.
-    eprintln!("[tokai] hide_panel -> minimize");
+    log!("[tokai] hide_panel -> minimize");
     let _ = window.minimize();
     Ok(())
 }
@@ -295,7 +291,7 @@ pub(crate) fn toggle_panel(app: &AppHandle) -> tauri::Result<()> {
     // Always trust our flag first. GTK often reports minimized Tokai as still
     // visible + not-minimized, which used to trap toggle in a permanent hide.
     if PANEL_DISMISSED.load(Ordering::SeqCst) {
-        eprintln!("[tokai] toggle -> show (dismissed flag)");
+        log!("[tokai] toggle -> show (dismissed flag)");
         show_panel(app)?;
         return Ok(());
     }
@@ -307,10 +303,10 @@ pub(crate) fn toggle_panel(app: &AppHandle) -> tauri::Result<()> {
     let minimized = window.is_minimized().unwrap_or(false);
     let visible = window.is_visible().unwrap_or(true);
     if minimized || !visible {
-        eprintln!("[tokai] toggle -> show (minimized={minimized} visible={visible})");
+        log!("[tokai] toggle -> show (minimized={minimized} visible={visible})");
         show_panel(app)?;
     } else {
-        eprintln!("[tokai] toggle -> hide");
+        log!("[tokai] toggle -> hide");
         hide_panel(app)?;
     }
     Ok(())
@@ -336,7 +332,7 @@ fn apply_pin_top(window: &WebviewWindow) {
     let pinned = PANEL_PINNED.load(Ordering::SeqCst);
     let _ = window.set_always_on_top(true);
     if pinned {
-        eprintln!("[tokai] pin active (always on top, no auto-hide)");
+        log!("[tokai] pin active (always on top, no auto-hide)");
     }
 }
 
@@ -346,7 +342,7 @@ pub(crate) fn set_panel_pinned(app: &AppHandle, pinned: bool) -> tauri::Result<(
         return Ok(());
     };
     apply_pin_top(&window);
-    eprintln!("[tokai] set_panel_pinned={pinned}");
+    log!("[tokai] set_panel_pinned={pinned}");
     Ok(())
 }
 
@@ -412,11 +408,11 @@ pub(crate) fn on_focus_changed(app: &AppHandle, focused: bool) {
                 // hide_panel dropped always-on-top; restore the panel's normal layer.
                 apply_pin_top(window);
             }
-            eprintln!("[tokai] panel restored outside toggle -> no longer dismissed");
+            log!("[tokai] panel restored outside toggle -> no longer dismissed");
         }
-        FocusAction::GraceIgnored => eprintln!("[tokai] focus lost ignored (show grace)"),
+        FocusAction::GraceIgnored => log!("[tokai] focus lost ignored (show grace)"),
         FocusAction::Hide => {
-            eprintln!("[tokai] focus lost (unpinned) -> hide");
+            log!("[tokai] focus lost (unpinned) -> hide");
             let _ = hide_panel(app);
         }
     }
@@ -436,7 +432,7 @@ pub(crate) fn fit_panel_height(app: &AppHandle, height: f64) -> tauri::Result<()
     };
 
     let clamped = height.clamp(380.0, 900.0);
-    eprintln!("[tokai] fit_panel_height -> {clamped:.0}");
+    log!("[tokai] fit_panel_height -> {clamped:.0}");
 
     // GTK ignores set_size while resizable=false on some builds; flip briefly.
     let _ = window.set_resizable(true);
@@ -457,9 +453,10 @@ pub(crate) fn fit_panel_height(app: &AppHandle, height: f64) -> tauri::Result<()
 
     let _ = window.set_resizable(false);
     if let Ok(size) = window.outer_size() {
-        eprintln!(
+        log!(
             "[tokai] fit_panel_height applied outer={}x{}",
-            size.width, size.height
+            size.width,
+            size.height
         );
     }
     // GTK grows/shrinks from the top-left; re-anchor bottom-right now and

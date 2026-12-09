@@ -244,7 +244,7 @@ pub(crate) fn drain(
             continue;
         }
         if let Err(err) = send(&item) {
-            eprintln!("[tokai] {err}");
+            log!("[tokai] {err}");
             item.tries += 1;
             if item.tries < MAX_TRIES {
                 left.push(item);
@@ -318,7 +318,7 @@ fn start(settings: &AlertSettings, alerts: Vec<Alert>, retry: bool) {
                 .and_then(|bytes| std::fs::write(&path, bytes))
         };
         if let Err(err) = saved {
-            eprintln!("[tokai] push queue not saved: {err}");
+            log!("[tokai] push queue not saved: {err}");
         }
     });
 }

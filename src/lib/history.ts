@@ -16,10 +16,33 @@ export async function getUsageHistory(days = HISTORY_DAYS): Promise<UsageHistory
     const { sampleHistory } = await import("../mocks/history");
     return sampleHistory();
   }
-  const history = mergeHistory(cachedHistory(), await invoke<UsageHistory>("get_usage_history", { days }));
-  rememberHistory(history);
-  return history;
+  // One native read at a time, shared by every caller (Analytics reopened,
+  // Sync, the 5-minute timer). A read that outlasts the timeout keeps
+  // running and is joined, never started again beside it.
+  reading ??= invoke<UsageHistory>("get_usage_history", { days })
+    .then((read) => {
+      const history = mergeHistory(cachedHistory(), read);
+      rememberHistory(history);
+      return history;
+    })
+    .finally(() => {
+      reading = null;
+    });
+  let timer = 0;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error("the history read is taking longer than usual")), TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([reading, timeout]);
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
+
+/** The native read in progress, if any. */
+let reading: Promise<UsageHistory> | null = null;
+/** Longest Analytics waits before showing an error; the read itself goes on. */
+const TIMEOUT_MS = 120_000;
 
 const CACHE_KEY = "tokai.history.v1";
 let lastHistory: UsageHistory | null = null;

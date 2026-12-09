@@ -638,7 +638,7 @@ mod tests {
         }
         let started = Instant::now();
         let found = collect();
-        eprintln!(
+        log!(
             "active sessions: {} in {:.2}s (partial: {})",
             found.sessions.len(),
             started.elapsed().as_secs_f64(),
@@ -648,14 +648,14 @@ mod tests {
         for (id, source) in SOURCES {
             let began = Instant::now();
             let (rows, _) = source(now, Instant::now() + DEADLINE);
-            eprintln!(
+            log!(
                 "  source {id}: {} sessions in {:.3}s",
                 rows.len(),
                 began.elapsed().as_secs_f64()
             );
         }
         for s in &found.sessions {
-            eprintln!(
+            log!(
                 "  {} model={} hour_tokens={} context={} idle={}s title_chars={}",
                 s.source,
                 s.model,

@@ -177,7 +177,7 @@ fn fetch_reset_grants(access: &str) -> Option<Value> {
         .set("User-Agent", RESET_GRANTS_USER_AGENT)
         .timeout(std::time::Duration::from_secs(10))
         .call()
-        .map_err(|e| eprintln!("[tokai] claude reset grants skipped: {e}"))
+        .map_err(|e| log!("[tokai] claude reset grants skipped: {e}"))
         .ok()?
         .into_json()
         .ok()?;
@@ -349,7 +349,7 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
                 .clamp(30, 3600);
             cache.backoff_until_ms = now + wait_secs * 1000;
             save_live_cache(&cache);
-            eprintln!("[tokai] claude oauth usage 429; backing off {wait_secs}s");
+            log!("[tokai] claude oauth usage 429; backing off {wait_secs}s");
             remembered(&cache).ok_or_else(|| {
                 ProviderError::Io(format!(
                     "oauth usage rate limited; retrying in {wait_secs}s"
@@ -357,7 +357,7 @@ fn live_or_cached(access: &str, account: &str, expired: bool) -> Result<Live, Pr
             })
         }
         Err(other) => {
-            eprintln!("[tokai] claude oauth usage failed: {other}");
+            log!("[tokai] claude oauth usage failed: {other}");
             remembered(&cache)
                 .ok_or_else(|| ProviderError::Io(format!("oauth usage request failed: {other}")))
         }
@@ -390,7 +390,7 @@ fn cache_identity(root: &Value) -> String {
 /// reply never replaces the last good figures.
 fn accept_usage(cache: &mut LiveCache, raw: Value, now: u64) -> Result<Live, ProviderError> {
     if let Err(e) = serde_json::from_value::<OauthUsage>(raw.clone()) {
-        eprintln!("[tokai] claude oauth usage body rejected: {e}");
+        log!("[tokai] claude oauth usage body rejected: {e}");
         return cache
             .usage
             .clone()
@@ -678,7 +678,7 @@ mod tests {
         let bundle = match ClaudeOauthProvider.collect() {
             Ok(b) => b,
             Err(err) => {
-                eprintln!("claude oauth skipped: {err}");
+                log!("claude oauth skipped: {err}");
                 return;
             }
         };
@@ -693,7 +693,7 @@ mod tests {
                 || !bundle.provider.limits.is_empty(),
             "expected live plan windows"
         );
-        eprintln!(
+        log!(
             "claude oauth ok tier={:?} mode={:?} session={:?} weekly={:?} extra={:?} detail={:?} models={:?}",
             bundle.account.tier,
             bundle.account.plan_mode,

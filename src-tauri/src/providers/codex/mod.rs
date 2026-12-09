@@ -121,7 +121,7 @@ fn collect_with_auth(
             None => ProviderError::Missing("Codex access token missing".into()),
         },
     };
-    eprintln!("[tokai] codex live usage failed ({live_err}); falling back to session logs");
+    log!("[tokai] codex live usage failed ({live_err}); falling back to session logs");
 
     let Some((rate_limits, at)) = latest_session_snapshot(&home.join("sessions")) else {
         return Err(live_err);
@@ -364,7 +364,7 @@ fn fetch_reset_grants(
     }
     request
         .call()
-        .map_err(|e| eprintln!("[tokai] codex reset expiries skipped: {e}"))
+        .map_err(|e| log!("[tokai] codex reset expiries skipped: {e}"))
         .ok()
         .and_then(|r| r.into_json::<Value>().ok())
         .and_then(|list| map::reset_grants(&list, count))
@@ -643,7 +643,7 @@ mod tests {
             return;
         }
         match collect_codex() {
-            Ok(bundle) => eprintln!(
+            Ok(bundle) => log!(
                 "codex ok type={} plan={} api={} hero={:?} info={:?} conf={:?} limits={:?}",
                 bundle.provider.account_type,
                 bundle.provider.plan,
@@ -658,7 +658,7 @@ mod tests {
                     .map(|l| format!("{} {}% {}", l.label, l.used_percent, l.resets_in))
                     .collect::<Vec<_>>()
             ),
-            Err(err) => eprintln!("codex skipped: {err}"),
+            Err(err) => log!("codex skipped: {err}"),
         }
     }
 }

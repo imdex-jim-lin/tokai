@@ -11,7 +11,7 @@
 pub(super) fn read(service: &str, account: &str) -> Result<Option<String>, String> {
     let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
     outcome(entry.get_password()).inspect_err(|err| {
-        eprintln!("[tokai] keyring read {service:?}: {err}");
+        log!("[tokai] keyring read {service:?}: {err}");
     })
 }
 

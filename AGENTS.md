@@ -16,6 +16,7 @@ Place collectors under:
 src-tauri/src/providers/
   snapshot.rs          # UsageSnapshot IPC contract
   mod.rs               # UsageProvider trait + merge
+  collect.rs           # all providers in parallel with a deadline; a read still running is skipped, never started twice
   claude/oauth.rs      # live GET /api/oauth/usage (preferred)
   claude/local.rs      # ~/.claude.json cache (fallback)
   codex/mod.rs         # live GET chatgpt.com/backend-api/wham/usage, session-log fallback
@@ -82,6 +83,9 @@ Codex account types and sources live in [`docs/codex-accounts.md`](docs/codex-ac
 - Background colors come from theme variables set in `src/lib/theme.ts` (`--tokai-panel-bg`, `--tokai-window-bg`, …), never hard-coded hex, so translucency and themes apply everywhere
 - Never make the Linux window transparent: WebKitGTK stops repainting. Linux translucency is whole-window opacity (`set_window_opacity`); only macOS/Windows configs set `transparent: true`
 - Linux runs through XWayland (`linux_display_defaults` in `lib.rs`): native Wayland cannot place the panel or keep it on top. Round corners come from an X11 window shape (`set_panel_shape`), not transparency
-- Tray mode (`tray.rs`): with a tray to come back to, dismissing the panel hides it there (`window.hide()`, skip taskbar); without one, the panel minimizes and the X quits. On Linux a tray exists only when `org.kde.StatusNotifierWatcher` is on the session bus, checked on each use. Linux trays do not report clicks, so every action must be in the tray menu
+- GTK only on the main thread. Plugin callbacks (single-instance second launch, global shortcut) run on other threads on Linux, so they post window work with `run_on_main_thread` and never wait for it. Touching GTK elsewhere corrupts the heap: hundreds of `tokai --toggle` launches crashed the old code every time
+- Nothing on the main thread waits on D-Bus or the network: sync commands run there. The tray-host check runs on a background thread (`tray::watch_host`); `tray_mode()` only reads a flag
+- Log with `log!(...)`, never `eprintln!`, which panics (and aborts a release build) when the terminal that started Tokai is gone. `check-arch.mjs` enforces it
+- Tray mode (`tray.rs`): with a tray to come back to, dismissing the panel hides it there (`window.hide()`, skip taskbar); without one, the panel minimizes and the X quits. On Linux a tray exists only when `org.kde.StatusNotifierWatcher` is on the session bus, checked every 5 seconds in the background. The tray tooltip and icon change only when their value does. Linux trays do not report clicks, so every action must be in the tray menu
 - Linux is the verified target for Milestone A
 - Do not expand scope into SQLite history, auth, or packaging unless asked. Notifications exist only as the opt-in alerts in `src-tauri/src/alerts.rs`; keep new alert conditions inside that module and its `evaluate` tests

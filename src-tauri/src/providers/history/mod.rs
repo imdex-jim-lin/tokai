@@ -360,17 +360,17 @@ mod tests {
                 e.3 += b.cache_write;
                 e.4 += b.requests;
             }
-            eprintln!(
+            log!(
                 "{run} read: {:.1}s, {} hourly buckets",
                 started.elapsed().as_secs_f64(),
                 history.buckets.len()
             );
             if run == "second" {
                 for s in &history.sources {
-                    eprintln!("  source {} {} {}", s.source, s.status, s.note);
+                    log!("  source {} {} {}", s.source, s.status, s.note);
                 }
                 for ((source, model), (i, o, cr, cw, n)) in by_source {
-                    eprintln!("  {source:7} {model:32} in={i} out={o} cache_read={cr} cache_write={cw} requests={n}");
+                    log!("  {source:7} {model:32} in={i} out={o} cache_read={cr} cache_write={cw} requests={n}");
                 }
             }
         }

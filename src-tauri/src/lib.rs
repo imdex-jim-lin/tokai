@@ -1,3 +1,14 @@
+/// A diagnostic line on stderr. Unlike `eprintln!`, it ignores a stderr that
+/// went away (the terminal that started Tokai was closed) instead of
+/// panicking, which aborts a release build. Defined before the modules so
+/// every one of them can use it.
+macro_rules! log {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 mod alerts;
 mod checkup;
 mod commands;
@@ -38,15 +49,28 @@ fn toggle_shortcut() -> Shortcut {
 }
 
 /// A second launch hands its arguments to the running instance.
+///
+/// On Linux this runs on the D-Bus thread of the single-instance plugin, and
+/// the X11 hotkey handler on its own thread. GTK may only be touched from the
+/// main thread (touching it elsewhere hangs or stops repainting the window),
+/// so the work is posted there and never waited for.
 fn on_second_launch(app: &tauri::AppHandle, argv: &[String]) {
     let wants_toggle = argv.iter().any(|a| a == "--toggle" || a == "toggle");
     if argv.iter().any(|a| a == tray::HIDDEN_ARG) {
         // A login start while Tokai already runs: nothing to show.
     } else if wants_toggle {
-        let _ = window::toggle_panel(app);
+        on_main(app, window::toggle_panel);
     } else {
-        let _ = window::show_panel(app);
+        on_main(app, window::show_panel);
     }
+}
+
+/// Run a window action on the main thread without waiting for it.
+fn on_main(app: &tauri::AppHandle, action: fn(&tauri::AppHandle) -> tauri::Result<()>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = action(&handle);
+    });
 }
 
 /// On GNOME Wayland, X11 global-hotkey grabs only work while the XWayland
@@ -56,13 +80,11 @@ fn register_toggle_shortcut(app: &tauri::App) {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var_os("XDG_SESSION_TYPE").is_some_and(|v| v == "wayland");
     if wayland {
-        eprintln!(
-            "[tokai] Wayland session: skipping in-app Ctrl+Shift+U grab (unreliable after hide)"
-        );
-        eprintln!("[tokai] use GNOME custom shortcut bound to scripts/tokai-toggle.sh");
+        log!("[tokai] Wayland session: skipping in-app Ctrl+Shift+U grab (unreliable after hide)");
+        log!("[tokai] use GNOME custom shortcut bound to scripts/tokai-toggle.sh");
     } else if let Err(err) = app.global_shortcut().register(toggle_shortcut()) {
-        eprintln!("[tokai] global shortcut Ctrl+Shift+U failed: {err}");
-        eprintln!("[tokai] bind a desktop shortcut to: scripts/tokai-toggle.sh");
+        log!("[tokai] global shortcut Ctrl+Shift+U failed: {err}");
+        log!("[tokai] bind a desktop shortcut to: scripts/tokai-toggle.sh");
     }
 }
 
@@ -137,7 +159,7 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
                     if shortcut == &toggle_shortcut() && event.state == ShortcutState::Pressed {
-                        let _ = window::toggle_panel(app);
+                        on_main(app, window::toggle_panel);
                     }
                 })
                 .build(),
@@ -170,7 +192,7 @@ pub fn run() {
         .setup(setup)
         .run(tauri::generate_context!());
     if let Err(err) = result {
-        eprintln!("[tokai] error while running tokai: {err}");
+        log!("[tokai] error while running tokai: {err}");
         std::process::exit(1);
     }
 }

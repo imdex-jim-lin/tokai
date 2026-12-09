@@ -241,7 +241,7 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
             return;
         }
         match collect_agy() {
-            Ok(bundle) => eprintln!(
+            Ok(bundle) => log!(
                 "agy ok limits={:?}",
                 bundle
                     .provider
@@ -250,7 +250,7 @@ Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
                     .map(|l| format!("{} {}% {}", l.label, l.used_percent, l.resets_in))
                     .collect::<Vec<_>>()
             ),
-            Err(err) => eprintln!("agy usage skipped: {err}"),
+            Err(err) => log!("agy usage skipped: {err}"),
         }
     }
 }

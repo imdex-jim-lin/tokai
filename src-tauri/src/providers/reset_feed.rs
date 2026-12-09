@@ -169,10 +169,10 @@ fn fetch() -> Option<Feed> {
         .set("User-Agent", "tokai")
         .timeout(TIMEOUT)
         .call()
-        .map_err(|e| eprintln!("[tokai] reset feed: {e}"))
+        .map_err(|e| log!("[tokai] reset feed: {e}"))
         .ok()?
         .into_json()
-        .map_err(|e| eprintln!("[tokai] reset feed json: {e}"))
+        .map_err(|e| log!("[tokai] reset feed json: {e}"))
         .ok()?;
     parse(&body)
 }
