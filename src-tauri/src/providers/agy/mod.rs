@@ -97,6 +97,9 @@ fn run_bounded(
     mut command: Command,
     timeout: Duration,
 ) -> Result<(std::process::ExitStatus, String), ProviderError> {
+    // Its own process group, so a timeout can end everything agy started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             ProviderError::Missing(NOT_INSTALLED.into())
@@ -123,7 +126,7 @@ fn run_bounded(
                 std::thread::sleep(Duration::from_millis(50))
             }
             Ok(None) => {
-                let _ = child.kill();
+                end_group(&mut child);
                 let _ = child.wait();
                 return Err(ProviderError::Io("agy /usage timed out".into()));
             }
@@ -132,8 +135,25 @@ fn run_bounded(
     };
     let text = rx
         .recv_timeout(timeout.saturating_sub(started.elapsed()))
-        .map_err(|_| ProviderError::Io("agy /usage output did not end in time".into()))?;
+        .map_err(|_| {
+            // agy exited but something it started still holds stdout: end it too.
+            end_group(&mut child);
+            ProviderError::Io("agy /usage output did not end in time".into())
+        })?;
     Ok((status, text))
+}
+
+/// Kill agy and, on Unix, every process left in its group.
+fn end_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: kill(2) takes plain integers; a negative pid names the process
+        // group agy leads (set by process_group(0)), and nothing else.
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
 }
 
 /// `agy` on PATH, else where its installer puts it (a GUI launch often lacks `~/.local/bin`).
@@ -191,9 +211,11 @@ mod tests {
     #[test]
     fn a_process_left_holding_stdout_cannot_outlast_the_deadline() {
         // The direct child exits at once; a background process keeps stdout open.
+        let pid_file = std::env::temp_dir().join(format!("tokai-agy-bg-{}", std::process::id()));
+        let script = format!("sleep 30 & echo $! > {}; echo hi", pid_file.display());
         let mut command = Command::new("sh");
         command
-            .args(["-c", "sleep 5 & echo hi"])
+            .args(["-c", &script])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -205,6 +227,19 @@ mod tests {
             "waited {:?}",
             started.elapsed()
         );
+        // The background process was ended with agy's group, not left running.
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let _ = std::fs::remove_file(&pid_file);
+        let gone = (0..40).any(|_| {
+            std::thread::sleep(Duration::from_millis(25));
+            // SAFETY: signal 0 only asks whether the process exists.
+            unsafe { libc::kill(pid, 0) != 0 }
+        });
+        assert!(gone, "the process agy started is still running");
     }
 
     const SAMPLE: &str = "Gemini Models\tWeekly Limit Remaining\t65%\t2026-12-12T23:18:51Z\n\

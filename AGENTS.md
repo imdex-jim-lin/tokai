@@ -24,7 +24,7 @@ src-tauri/src/providers/
   cursor/              # local state.vscdb session + GetCurrentPeriodUsage; Stripe view + credit grants for credits and plan status
     safe_storage.rs    #   token encrypted at rest (cursor-safe-storage:v1): AES-256-GCM, key from Local State via DPAPI, Windows only, read-only
   opencode/            # OpenCode Go meters: auth.json key -> opencode.ai/zen/go/v1/usage
-  agy/                 # Antigravity: agy -p /usage (no model call), cached 5 minutes
+  agy/                 # Antigravity: agy -p /usage (no model call), cached 5 minutes; runs in its own process group, ended whole on a timeout
   meter.rs             # shared bundle for plans that report only percent meters
   reset_feed.rs        # public agentresets.com feed (no sign-in), read only while its opt-in alerts are on
   history/             # measured token history for Analytics (get_usage_history)

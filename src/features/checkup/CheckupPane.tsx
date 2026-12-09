@@ -52,8 +52,8 @@ export default function CheckupPane(props: { history: UsageHistory | null }) {
         <div>
           <h1 class="analytics__title">Checkup</h1>
           <p class="analytics__subtitle">
-            Settings and habits that waste tokens, judged against Token Furnace's targets. Tokai only reads these files;
-            Auto Fix writes only when you apply it, after a backup.
+            Settings and habits that waste tokens, judged against targets that keep token use down. Tokai only reads
+            these files; Auto Fix writes only when you apply it, after a backup.
           </p>
         </div>
         <div class="checkup__actions">

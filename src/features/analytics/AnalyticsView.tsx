@@ -36,6 +36,7 @@ import { usageTone } from "../../lib/usageTone";
 import { dragFromBar } from "../../lib/windowMode";
 import CheckupPane from "../checkup/CheckupPane";
 import SettingsPane from "../settings/SettingsPane";
+import AnalyticsSidebar from "./AnalyticsSidebar";
 import LiveView from "./LiveView";
 import SourcesPane from "./SourcesPane";
 
@@ -72,6 +73,7 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
   const [tab, setTab] = createSignal<AnalyticsTab>(
     previewTab === "checkup" || previewTab === "sources" || previewTab === "settings" ? previewTab : "analytics",
   );
+  const onAnalytics = () => tab() === "analytics";
   const [source, setSource] = createSignal<SourceId>("all");
   // Browser preview only: `?section=models` or `?section=limits` opens that view.
   const previewSection = new URLSearchParams(window.location.search).get("section");
@@ -163,47 +165,19 @@ export default function AnalyticsView(props: AnalyticsViewProps) {
       </header>
 
       <div class="analytics__shell">
-        <aside class="analytics__sidebar">
-          <div>
-            <div class="side__group-label">Sources</div>
-            <For each={["all", ...SOURCE_ORDER] as SourceId[]}>
-              {(id) => (
-                <button
-                  class={`side__btn${source() === id ? " is-active" : ""}`}
-                  type="button"
-                  onClick={() => setSource(id)}
-                >
-                  <span class={`side__dot ${id}`} />
-                  {id === "all" ? "All Sources" : NAMES[id as ProviderSource]}
-                </button>
-              )}
-            </For>
-          </div>
-
-          <div>
-            <div class="side__group-label">Views</div>
-            <For
-              each={
-                [
-                  ["usage", "Usage"],
-                  ["live", "Live"],
-                  ["models", "Models"],
-                  ["limits", "Limits"],
-                ] as [AnalyticsSection, string][]
-              }
-            >
-              {([id, label]) => (
-                <button
-                  class={`side__btn${section() === id ? " is-active" : ""}`}
-                  type="button"
-                  onClick={() => setSection(id)}
-                >
-                  {label}
-                </button>
-              )}
-            </For>
-          </div>
-        </aside>
+        <AnalyticsSidebar
+          source={source()}
+          section={section()}
+          active={onAnalytics()}
+          onSource={(id) => {
+            setSource(id);
+            setTab("analytics");
+          }}
+          onSection={(id) => {
+            setSection(id);
+            setTab("analytics");
+          }}
+        />
 
         <main class="analytics__main">
           <Show when={tab() === "analytics"}>

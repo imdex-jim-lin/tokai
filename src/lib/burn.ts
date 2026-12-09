@@ -83,8 +83,10 @@ export function recentRate(
   hours: number,
   notBefore: number,
 ): { tokens: number; hours: number } {
-  // Buckets are whole hours, so the span starts on an hour edge and covers the current partial hour too.
-  const from = Math.max(Math.floor(now / HOUR) * HOUR - hours * HOUR, Math.floor(notBefore / HOUR) * HOUR);
+  // Buckets are 15-minute slots: start at the slot holding `now - hours`, so "the last hour" spans
+  // 60 to 75 minutes (it used to round to whole hours and could reach two).
+  const slotStart = (t: number) => Math.floor(t / SLOT) * SLOT;
+  const from = Math.max(slotStart(now - hours * HOUR), slotStart(notBefore));
   const span = Math.max((now - from) / HOUR, 1 / 6);
   return { tokens: tokensBetween(buckets, source, from, now), hours: span };
 }

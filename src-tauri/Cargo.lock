@@ -4434,6 +4434,7 @@ dependencies = [
  "dirs 6.0.0",
  "gtk",
  "keyring",
+ "libc",
  "memchr",
  "rusqlite",
  "serde",

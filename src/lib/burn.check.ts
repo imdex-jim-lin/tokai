@@ -90,6 +90,12 @@ near(burn.ratePct, 3.2, 1e-9, "burn %/h");
 near(burn.idealPct, 40 / 96, 1e-9, "ideal %/h");
 near(burn.multiple!, 3.2 / (40 / 96), 1e-9, "multiple of the sustainable pace");
 check(burnNow([], w, now) === null, "no tokens, no gauge");
+// Mid-hour, "the last hour" reaches back at most one 15-minute slot further, not to the previous hour edge.
+const midHour = now + 20 * 60;
+// At 12:20 the window starts at 11:15, so a burst in the 11:00 slot (80 minutes ago) is left out.
+const eightyMinutesAgo = bucket(now - HOUR, 50_000);
+const late = burnNow([...buckets, eightyMinutesAgo], w, midHour)!;
+check(late.tokensPerHour < 1_000, "a slot 80 minutes back is outside the last hour");
 check(burnNow(buckets, { ...w, limit: { ...weeklyLimit, usedPercent: 0 } }, now) === null, "0% used, no calibration");
 
 // The curve starts at 0, ends at the live meter, and never decreases.
