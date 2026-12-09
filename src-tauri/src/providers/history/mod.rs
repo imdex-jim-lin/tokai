@@ -15,6 +15,7 @@
 mod agents;
 mod agy;
 mod claude;
+mod claude_line;
 mod codex;
 mod cursor;
 mod leaks;

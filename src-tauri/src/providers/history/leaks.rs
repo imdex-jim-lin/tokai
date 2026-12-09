@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::claude_line::{ClaudeLine, Content};
 use super::sessions::MAX_LINE;
 use super::tail::{has, lines};
 
@@ -101,22 +102,6 @@ fn is_read(name: Option<&str>, command: &str) -> bool {
 
 // --- Claude Code ---------------------------------------------------------
 
-#[derive(Deserialize)]
-struct ClaudeLine {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    #[serde(rename = "isMeta")]
-    is_meta: Option<bool>,
-    message: Option<ClaudeMessage>,
-}
-
-#[derive(Deserialize)]
-struct ClaudeMessage {
-    id: Option<String>,
-    usage: Option<Value>,
-    content: Option<Value>,
-}
-
 pub(super) fn claude(tail: &[u8], skip_first: bool) -> Leaks {
     let mut scan = ClaudeScan::default();
     for raw in lines(tail, skip_first) {
@@ -125,7 +110,7 @@ pub(super) fn claude(tail: &[u8], skip_first: bool) -> Leaks {
     scan.leaks
 }
 
-/// Claude leak counts, one line at a time. The history reader feeds it appended lines.
+/// Claude leak counts, one line at a time. The history reader feeds it lines it already parsed.
 #[derive(Default)]
 pub(super) struct ClaudeScan {
     pub leaks: Leaks,
@@ -135,35 +120,57 @@ pub(super) struct ClaudeScan {
 }
 
 impl ClaudeScan {
-    pub(super) fn line(&mut self, raw: &[u8]) {
+    /// Whether a raw line can change the counts: a prompt or an assistant reply, not a tool result.
+    pub(super) fn wants(raw: &[u8]) -> bool {
         let user = has(raw, b"\"type\":\"user\"") && !has(raw, b"\"tool_result\"");
-        if raw.len() > MAX_LINE || !(user || has(raw, b"\"type\":\"assistant\"")) {
+        raw.len() <= MAX_LINE && (user || has(raw, b"\"type\":\"assistant\""))
+    }
+
+    pub(super) fn line(&mut self, raw: &[u8]) {
+        if !Self::wants(raw) {
             return;
         }
-        let Ok(line) = serde_json::from_slice::<ClaudeLine>(raw) else {
-            return;
-        };
-        let Some(message) = line.message else {
+        if let Ok(line) = serde_json::from_slice::<ClaudeLine>(raw) {
+            self.parsed(&line);
+        }
+    }
+
+    /// Count one parsed line. The caller checked `wants` on its raw bytes.
+    pub(super) fn parsed(&mut self, line: &ClaudeLine) {
+        let Some(message) = &line.message else {
             return;
         };
         let (leaks, replies, calls) = (&mut self.leaks, &mut self.replies, &mut self.calls);
-        let blocks = message.content.as_ref().and_then(Value::as_array);
+        let blocks = match &message.content {
+            Some(Content::Blocks(blocks)) => blocks.as_slice(),
+            _ => &[],
+        };
         match line.kind.as_deref() {
             Some("assistant") => {
-                if message.usage.is_some() && message.id.is_none_or(|id| replies.insert(id)) {
+                if message.usage.is_some()
+                    && message
+                        .id
+                        .as_ref()
+                        .is_none_or(|id| replies.insert(id.clone()))
+                {
                     leaks.turns += 1;
                 }
-                for call in blocks.into_iter().flatten() {
-                    if call.get("type").and_then(Value::as_str) != Some("tool_use")
+                for call in blocks {
+                    if call.kind.as_ref().and_then(Value::as_str) != Some("tool_use")
                         || !call
-                            .get("id")
+                            .id
+                            .as_ref()
                             .and_then(Value::as_str)
                             .is_none_or(|id| calls.insert(id.to_string()))
                     {
                         continue;
                     }
-                    let name = call.get("name").and_then(Value::as_str);
-                    let command = call.pointer("/input/command").and_then(Value::as_str);
+                    let name = call.name.as_ref().and_then(Value::as_str);
+                    let command = call
+                        .input
+                        .as_ref()
+                        .and_then(|i| i.command.as_ref())
+                        .and_then(Value::as_str);
                     if is_read(name, command.unwrap_or_default()) {
                         leaks.reads += 1;
                     }
@@ -171,8 +178,12 @@ impl ClaudeScan {
             }
             Some("user") if line.is_meta != Some(true) => {
                 let text = match &message.content {
-                    Some(Value::String(text)) => text.clone(),
-                    _ => texts(blocks),
+                    Some(Content::Text(text)) => text.clone(),
+                    _ => blocks
+                        .iter()
+                        .filter_map(|b| b.text.as_ref().and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
                 };
                 leaks.prompt(&text);
             }
@@ -339,6 +350,27 @@ mod tests {
             None
         );
         assert_eq!(classify("   "), None);
+    }
+
+    #[test]
+    fn odd_claude_content_shapes_parse_without_failing_the_line() {
+        let tail = [
+            r#"{"type":"user","message":{"content":{"unexpected":"object"}}}"#,
+            r#"{"type":"user","message":{"content":["a string", 3, null, [1], {"type":"text","text":"fix the build"}]}}"#,
+            r#"{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":["cat","f"],"description":"argv"}},{"type":"tool_use","id":"t2","name":"Grep","input":{"pattern":"x","path":{"deep":[1,2,{"x":"y"}]}}}]}}"#,
+            r#"{"type":"assistant","message":{"id":"m2","usage":{},"content":null}}"#,
+        ]
+        .join("\n");
+        let leaks = claude(tail.as_bytes(), false);
+        assert_eq!(
+            leaks,
+            Leaks {
+                reads: 1,
+                wakeups: 0,
+                turns: 2,
+                prompts: 1
+            }
+        );
     }
 
     #[test]
